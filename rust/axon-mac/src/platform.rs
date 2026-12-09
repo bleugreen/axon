@@ -1106,7 +1106,10 @@ impl NativeInput for MacBackend {
         }
         let root = Owned(unsafe { AXUIElementCreateApplication(process) });
         if root.0.is_null() {
-            return Err(op("capture window", "AXUIElementCreateApplication returned null"));
+            return Err(op(
+                "capture window",
+                "AXUIElementCreateApplication returned null",
+            ));
         }
         let windows = attribute(root.0, "AXWindows")
             .ok_or_else(|| op("capture window", "application exposes no AXWindows"))?;
@@ -1119,9 +1122,8 @@ impl NativeInput for MacBackend {
             .map(|element| Owned(unsafe { CFRetain(element) }));
         let mut matching = application_windows(entries, |entry| text_attribute(entry.0, "AXRole"))
             .filter(|element| {
-                frame(element.0).is_some_and(|frame| {
-                    frame.is_close(&at, axon_core::WINDOW_IDENTITY_TOLERANCE)
-                })
+                frame(element.0)
+                    .is_some_and(|frame| frame.is_close(&at, axon_core::WINDOW_IDENTITY_TOLERANCE))
             });
         let (Some(element), None) = (matching.next(), matching.next()) else {
             return Ok(None);

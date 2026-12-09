@@ -808,7 +808,10 @@ impl<
             .and_then(WindowContentSignature::of);
         let content = match reused {
             Some(content) => Ok(content),
-            None => match self.backend.capture_window_at(process as i32, geometry.frame) {
+            None => match self
+                .backend
+                .capture_window_at(process as i32, geometry.frame)
+            {
                 Ok(Some(captured)) => {
                     WindowContentSignature::of(&captured).ok_or("content-unverifiable")
                 }
@@ -3997,8 +4000,10 @@ mod tests {
                 &mut self,
                 window: u32,
             ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
-                Ok((window == PHOTOGRAPHED_WINDOW && self.photographed_on_screen)
-                    .then_some(self.capture_frame))
+                Ok(
+                    (window == PHOTOGRAPHED_WINDOW && self.photographed_on_screen)
+                        .then_some(self.capture_frame),
+                )
             }
             fn capture_window_at(
                 &mut self,
@@ -4938,8 +4943,12 @@ mod tests {
             // somewhere else, which the frame invariant answers for on its own.
             router.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
 
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
 
             assert_eq!(stale_reason(error), "window-moved");
             assert!(router.backend.activations.is_empty());
@@ -4957,8 +4966,12 @@ mod tests {
             let before = look_with_screenshot(&mut first);
             let after = look_with_screenshot(&mut restarted);
             assert_ne!(before, after);
-            let error = call(&mut restarted, "click", screenshot_click(&before, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut restarted,
+                "click",
+                screenshot_click(&before, 100.0, 75.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "observation-not-retained");
             assert!(restarted.backend.dispatches.is_empty());
         }
@@ -4968,8 +4981,12 @@ mod tests {
             let mut router = router(NativeFake::new());
             let observation = look_with_screenshot(&mut router);
             router.backend.truncate_window = true;
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "content-unverifiable");
 
             // Truncated when the image was taken: there was never a complete picture to match.
@@ -4980,8 +4997,12 @@ mod tests {
             )["since"]
                 .clone();
             router.backend.truncate_window = false;
-            let error = call(&mut router, "click", screenshot_click(&bounded, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&bounded, 100.0, 75.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "content-unverifiable");
             assert!(router.backend.dispatches.is_empty());
         }
@@ -5006,8 +5027,12 @@ mod tests {
             router.backend.snapshot.app.windows[0].root.children[0].children[0].frame =
                 Some(rect(100.0, -3000.0, 200.0, 16.0));
 
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
 
             assert_eq!(stale_reason(error), "content-changed");
             assert!(router.backend.dispatches.is_empty());
@@ -5019,12 +5044,20 @@ mod tests {
             let observation = look_with_screenshot(&mut router);
             router.backend.scroll_on_activation = Some(rect(100.0, -2400.0, 200.0, 5000.0));
 
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
 
             assert!(error.data.as_ref().unwrap()["foreground"].is_object());
             assert_eq!(stale_reason(error), "content-changed");
-            assert_eq!(router.backend.activations.len(), 2, "activated, then handed back");
+            assert_eq!(
+                router.backend.activations.len(),
+                2,
+                "activated, then handed back"
+            );
             assert!(router.backend.dispatches.is_empty());
         }
 
@@ -5033,8 +5066,12 @@ mod tests {
             let mut router = router(NativeFake::new());
             let observation = look_with_screenshot(&mut router);
             router.backend.photographed_on_screen = false;
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "window-gone");
             assert!(router.backend.activations.is_empty());
             assert!(router.backend.dispatches.is_empty());
@@ -5068,16 +5105,24 @@ mod tests {
             let mut router = router(NativeFake::new());
             router.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
             let unattributed = look_with_screenshot(&mut router);
-            let error = call(&mut router, "click", screenshot_click(&unattributed, 1.0, 2.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&unattributed, 1.0, 2.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "source-window-unattributed");
 
             // The application relaunched: the same name is now another process.
             let mut router = router(NativeFake::new());
             let observation = look_with_screenshot(&mut router);
             router.backend.apps[0].0 = 4242;
-            let error = call(&mut router, "click", screenshot_click(&observation, 1.0, 2.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 1.0, 2.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "observation-of-another-process");
 
             // A change check returns no image, so its token anchors no pixel.
@@ -5089,8 +5134,12 @@ mod tests {
                 json!({"app": "TextEdit", "since": first}),
             )["since"]
                 .clone();
-            let error = call(&mut router, "click", screenshot_click(&change_check, 1.0, 2.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&change_check, 1.0, 2.0),
+            )
+            .unwrap_err();
             assert_eq!(stale_reason(error), "observation-has-no-screenshot");
             assert!(router.backend.dispatches.is_empty());
         }
