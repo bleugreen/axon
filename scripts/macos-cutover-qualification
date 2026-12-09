@@ -16,7 +16,8 @@ and rolls itself back on any carry failure. Run it only in a window the operator
 production is the thread's bridge.
 
 It does every step a program can do itself: launchctl, socket calls, codesign, the TCC dumps and
-diff, and the tccd log scan. It asks the thread only for what needs hands (the HID hand tool) or
+diff, and the tccd log scan (both the system TCC database and the unified log fall back to
+`sudo -n` when the direct read is refused). It asks the thread only for what needs hands (the HID hand tool) or
 eyes (UserNotificationCenter's windows, read through the bridge). Every step lands in
 transcript.jsonl in a per-run directory under the evidence directory. Every subprocess and
 socket call is in commands.log beside it. A one-line summary of each run is appended to
@@ -776,19 +777,50 @@ def menu_rows(rows, state):
             and (is_axon_client(row.split("\t")[2], menus) or "Axon Menu.app" in row)]
 
 
+def tcc_log_argv(start, end):
+    return ["/usr/bin/log", "show", "--style", "ndjson", "--info", "--debug", "--start", start, "--end", end,
+            "--predicate", TCC_LOG_PREDICATE]
+
+
+def sudo_argv(argv):
+    # The bench's sudoers rule is `dev ALL=(root) NOPASSWD: /usr/bin/log show *`, so what follows
+    # `sudo -n` must be the identical argument list, starting exactly `/usr/bin/log show`.
+    return ["/usr/bin/sudo", "-n", *argv]
+
+
+def log_read_failed(returncode, stderr, events):
+    """A `log show` that exited non-zero, or returned no events while complaining, read nothing.
+
+    No events with a clean stderr is a quiet window, which is a successful read."""
+    return returncode != 0 or (not events and bool((stderr or "").strip()))
+
+
 def tcc_log_scan(step, start, state):
-    """Classified tccd events attributed to Axon between `start` and now."""
+    """Classified tccd events attributed to Axon between `start` and now.
+
+    The unified log has the same fallback as the system TCC database in tcc_dump: an administrator
+    or a Full-Disk-Access ssh session reads it directly, and otherwise `log show` exits 77 ("Could
+    not open local log store"), so the identical command is retried through `sudo -n`. The route is
+    recorded as direct, sudo, or unreadable, and only unreadable is a gap."""
     end = log_time()
-    result = sh("/usr/bin/log", "show", "--style", "ndjson", "--info", "--debug", "--start", start, "--end", end,
-                "--predicate", TCC_LOG_PREDICATE, timeout=600)
-    (RUN["dir"] / f"tcc-log-{step}.ndjson").write_text(result.stdout or "")
+    argv = tcc_log_argv(start, end)
+    result = sh(*argv, timeout=600)
     events = parse_ndjson(result.stdout)
-    if result.returncode != 0 or (not events and result.stderr.strip()):
-        gap("tcc-log-unreadable", f"{step}-tcc-log", start=start, end=end, exit=result.returncode,
-            stderr=result.stderr.strip()[-400:])
+    route, direct = "direct", None
+    if log_read_failed(result.returncode, result.stderr, events):
+        direct = result
+        result = sh(*sudo_argv(argv), timeout=600)
+        events = parse_ndjson(result.stdout)
+        route = "unreadable" if log_read_failed(result.returncode, result.stderr, events) else "sudo"
+    (RUN["dir"] / f"tcc-log-{step}.ndjson").write_text(result.stdout or "")
+    if route == "unreadable":
+        gap("tcc-log-unreadable", f"{step}-tcc-log", start=start, end=end, logRoute=route,
+            exit=direct.returncode, stderr=direct.stderr.strip()[-400:],
+            sudoExit=result.returncode, sudoStderr=result.stderr.strip()[-400:])
         return {"readable": False, "firstGrant": [], "reminders": [], "counts": {}}
     summary = summarize_tcc_log(group_tcc_events(events), identities(state), state.get("allowed", set()))
-    informational(f"{step}-tcc-log", start=start, end=end, events=len(events), **summary)
+    extra = {"directExit": direct.returncode, "directStderr": direct.stderr.strip()[-400:]} if direct else {}
+    informational(f"{step}-tcc-log", start=start, end=end, logRoute=route, events=len(events), **extra, **summary)
     for reminder in summary["reminders"]:
         informational(f"{step}-screen-recording-reauthorization", at=reminder["at"], text=reminder["text"])
     return {"readable": True, **summary}
@@ -1588,6 +1620,14 @@ def self_test():
           zero_first_grant({"readable": True, "firstGrant": []})
           and not zero_first_grant({"readable": False, "firstGrant": []})
           and not zero_first_grant({"readable": True, "firstGrant": [{"at": "t"}]}))
+    store_refused = "log: Could not open local log store: Operation not permitted\n"
+    check("log route: a refused store, or no events with an error, is a failed read; a quiet window is not",
+          log_read_failed(77, store_refused, []) and log_read_failed(0, store_refused, [])
+          and log_read_failed(1, "", [{"eventMessage": "x"}])
+          and not log_read_failed(0, "", []) and not log_read_failed(0, "noise", [{"eventMessage": "x"}]))
+    direct = tcc_log_argv("2026-12-08 20:00:00", "2026-12-08 20:05:00")
+    check("log route: the sudo retry is the identical command and matches the sudoers rule",
+          sudo_argv(direct)[:4] == ["/usr/bin/sudo", "-n", "/usr/bin/log", "show"] and sudo_argv(direct)[2:] == direct)
 
     axon_ids = [AXON_ID, MENU_ID, "/Users/dev/AxonBench/axn125/abc123/Axon.app"]
     csreq_a, csreq_b = "FADE0C00000000AA", "FADE0C00000000BB"
