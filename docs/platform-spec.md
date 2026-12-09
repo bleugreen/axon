@@ -34,7 +34,9 @@ points.
 - A recording may attach locator evidence to `{app, name}` for replay. The
   evidence is subordinate to the name and is invalid as a standalone target.
 - A **point** uses screen, window, or screenshot coordinates. It is an explicit
-  escape hatch with no element identity or occlusion guarantee.
+  escape hatch with no element identity or occlusion guarantee. A screenshot
+  point names the observation whose image it was measured on, and is refused as
+  stale when that window's accessibility content has changed since.
 - A **text location** resolves visible text from accessibility data or screenshot
   text into a pointer location. It represents explicit visual intent rather than
   a competing element identity.
