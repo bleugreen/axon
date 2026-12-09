@@ -34,7 +34,7 @@ delivery policy.
 | `socket-look-calculator-macos.json` | `look` with `childDepth: 0`, so windows without their subtrees |
 | `socket-look-since-calculator-macos.json` | `look(since:)` after two keypresses — `changed: false`, because the check reads window signatures rather than values |
 | `socket-click-calculator-macos.json` | a semantic `click` the accessibility layer verified |
-| `socket-click-unverified-macos.json` | a screen-point `click` delivered as background pixel input: `success: false` with no refusal |
+| `socket-click-unverified-macos.json` | a screen-point `click` delivered as background pixel input: `success: false` with no refusal. The retired Swift daemon's behavior, kept because it is still a real action that did not succeed; the Rust daemon refuses this request under `backgroundOnly`, since a click posted to a process never lands on macOS (`docs/tool-surface.md`, "Act without stealing focus") |
 | `socket-save-calculator-macos.json` | `save` exporting a history session as a version-2 `.axn` |
 
 ## Adding one

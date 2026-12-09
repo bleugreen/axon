@@ -4842,6 +4842,68 @@ mod tests {
             assert!(router.backend.invokes.is_empty());
         }
 
+        /// The field failure this ladder exists to prevent: the 0.3.6 Swift daemon posted a
+        /// background click to Firefox's process and answered `dispatchSuccess:true`,
+        /// `refusal:null`, and an unverified outcome for events that arrive with window number 0
+        /// and land nowhere. Under `backgroundOnly` every pointer form must instead refuse before
+        /// anything is posted, say how to opt in, and score as undispatched in replay; the same
+        /// request opted in activates once, posts once, and still claims no verified outcome.
+        #[test]
+        fn a_background_click_refuses_instead_of_reporting_a_dispatch_that_cannot_land() {
+            let mut router = router(NativeFake::new());
+            let text_area = element(&mut router, TEXT_AREA);
+            for target in [
+                json!({"app": "com.apple.TextEdit", "point": {"x": 150, "y": 150}}),
+                text_area,
+                json!({"location": {"app": "TextEdit", "text": "Save"}}),
+            ] {
+                let background = json!({"target": target});
+                let refused = ok(&mut router, "click", background.clone());
+                assert_eq!(refused["dispatchSuccess"], false, "{target}");
+                assert_eq!(refused["delivery"], Value::Null, "{target}");
+                assert_eq!(refused["strategy"], "refused", "{target}");
+                assert_eq!(refused["refusal"]["reason"], "foregroundNotPermitted");
+                let message = refused["refusal"]["message"].as_str().unwrap();
+                assert!(
+                    message.contains("deliveryPolicy foregroundPermitted"),
+                    "{message}"
+                );
+                assert!(
+                    also_refused(&refused).contains("CGEventPostToPid"),
+                    "{}",
+                    also_refused(&refused)
+                );
+                let outcome = ToolDispatcher::dispatch(
+                    &mut router,
+                    "click",
+                    background.as_object().unwrap(),
+                );
+                assert!(!outcome.success, "{target}");
+                assert!(!outcome.dispatched_without_semantic_verification, "{target}");
+                assert!(router.backend.dispatches.is_empty(), "{target}");
+                assert!(router.backend.activations.is_empty(), "{target}");
+
+                let permitted = ok(
+                    &mut router,
+                    "click",
+                    json!({"target": target, "deliveryPolicy": "foregroundPermitted"}),
+                );
+                assert_eq!(permitted["delivery"], "foreground", "{target}");
+                assert_eq!(permitted["dispatchSuccess"], true, "{target}");
+                assert_eq!(permitted["success"], false, "{target}");
+                assert_eq!(permitted["verification"]["verified"], false, "{target}");
+                assert_eq!(permitted["foreground"]["activationProved"], true, "{target}");
+                assert_eq!(router.backend.dispatches.len(), 1, "{target}");
+                assert_eq!(
+                    router.backend.activations.first().map(String::as_str),
+                    Some("com.apple.TextEdit"),
+                    "{target}"
+                );
+                router.backend.dispatches.clear();
+                router.backend.activations.clear();
+            }
+        }
+
         #[test]
         fn a_recorded_point_fallback_resolves_its_bundle_identifier_and_restores_the_pointer() {
             let mut router = router(NativeFake::new());

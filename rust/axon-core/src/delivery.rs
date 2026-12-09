@@ -458,8 +458,10 @@ pub fn select_delivery(
                     DeliveryRefusalReason::ForegroundNotPermitted,
                     candidate.rung,
                     Some(candidate.capability),
+                    // The caller can act on this one, so the message says how.
                     format!(
-                        "{} requires foreground delivery; this action ran under {}",
+                        "{} requires foreground delivery, which {} forbids; retry this action \
+                         with deliveryPolicy foregroundPermitted to allow it",
                         candidate.mechanism,
                         policy.key()
                     ),

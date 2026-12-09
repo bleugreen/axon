@@ -339,7 +339,7 @@ public enum DeliveryPlanner {
                     reason: .foregroundNotPermitted,
                     requiredRung: candidate.rung,
                     capability: candidate.capability,
-                    message: "\(candidate.strategy) requires foreground delivery; this action ran under \(policy.rawValue)"
+                    message: "\(candidate.strategy) requires foreground delivery, which \(policy.rawValue) forbids; retry this action with deliveryPolicy foregroundPermitted to allow it"
                 ))
                 continue
             }

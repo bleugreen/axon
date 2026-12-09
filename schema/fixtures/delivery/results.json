@@ -31,7 +31,7 @@
         "reason": "foregroundNotPermitted",
         "requiredRung": "foreground",
         "capability": "globalInput",
-        "message": "SendInput requires foreground delivery; this action ran under backgroundOnly",
+        "message": "SendInput requires foreground delivery, which backgroundOnly forbids; retry this action with deliveryPolicy foregroundPermitted to allow it",
         "alsoRefused": []
       }
     },
@@ -57,7 +57,7 @@
         "reason": "foregroundNotPermitted",
         "requiredRung": "foreground",
         "capability": "globalInput",
-        "message": "XTest pointer requires foreground delivery; this action ran under backgroundOnly",
+        "message": "XTest pointer requires foreground delivery, which backgroundOnly forbids; retry this action with deliveryPolicy foregroundPermitted to allow it",
         "alsoRefused": [
           {
             "rung": "pixel",

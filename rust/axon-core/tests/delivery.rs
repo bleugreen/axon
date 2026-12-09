@@ -478,3 +478,26 @@ fn a_refusal_result_carries_the_whole_envelope_without_claiming_a_dispatch() {
     assert_eq!(result["dispatch"]["success"], json!(false));
     assert_eq!(result["verification"]["verified"], json!(false));
 }
+
+#[test]
+fn a_policy_refusal_tells_the_caller_which_policy_would_allow_the_action() {
+    let DeliverySelection::Refusal(refusal) = select_delivery(
+        &[DeliveryCandidate::available(
+            DeliveryRung::Foreground,
+            DeliveryCapability::GlobalInput,
+            "CGEventPost(kCGHIDEventTap)",
+        )],
+        DeliveryPolicy::BackgroundOnly,
+        None,
+    ) else {
+        panic!("backgroundOnly cannot select the foreground rung");
+    };
+    assert_eq!(refusal.reason, DeliveryRefusalReason::ForegroundNotPermitted);
+    assert!(
+        refusal
+            .message
+            .contains("retry this action with deliveryPolicy foregroundPermitted"),
+        "{}",
+        refusal.message
+    );
+}
