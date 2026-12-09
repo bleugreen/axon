@@ -5102,46 +5102,48 @@ mod tests {
         #[test]
         fn observations_that_cannot_anchor_a_pixel_refuse_with_their_reason() {
             // An image of a window accessibility does not report at that frame.
-            let mut router = router(NativeFake::new());
-            router.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
-            let unattributed = look_with_screenshot(&mut router);
+            let mut misframed = router(NativeFake::new());
+            misframed.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
+            let unattributed = look_with_screenshot(&mut misframed);
             let error = call(
-                &mut router,
+                &mut misframed,
                 "click",
                 screenshot_click(&unattributed, 1.0, 2.0),
             )
             .unwrap_err();
             assert_eq!(stale_reason(error), "source-window-unattributed");
+            assert!(misframed.backend.dispatches.is_empty());
 
             // The application relaunched: the same name is now another process.
-            let mut router = router(NativeFake::new());
-            let observation = look_with_screenshot(&mut router);
-            router.backend.apps[0].0 = 4242;
+            let mut relaunched = router(NativeFake::new());
+            let observation = look_with_screenshot(&mut relaunched);
+            relaunched.backend.apps[0].0 = 4242;
             let error = call(
-                &mut router,
+                &mut relaunched,
                 "click",
                 screenshot_click(&observation, 1.0, 2.0),
             )
             .unwrap_err();
             assert_eq!(stale_reason(error), "observation-of-another-process");
+            assert!(relaunched.backend.dispatches.is_empty());
 
             // A change check returns no image, so its token anchors no pixel.
-            let mut router = router(NativeFake::new());
-            let first = look_with_screenshot(&mut router);
+            let mut checked = router(NativeFake::new());
+            let first = look_with_screenshot(&mut checked);
             let change_check = ok(
-                &mut router,
+                &mut checked,
                 "look",
                 json!({"app": "TextEdit", "since": first}),
             )["since"]
                 .clone();
             let error = call(
-                &mut router,
+                &mut checked,
                 "click",
                 screenshot_click(&change_check, 1.0, 2.0),
             )
             .unwrap_err();
             assert_eq!(stale_reason(error), "observation-has-no-screenshot");
-            assert!(router.backend.dispatches.is_empty());
+            assert!(checked.backend.dispatches.is_empty());
         }
 
         #[test]
