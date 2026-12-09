@@ -187,25 +187,51 @@ pub const WINDOW_IDENTITY_TOLERANCE: f64 = 4.0;
 /// focus repaints a ring, not the layout, and activating an application to click it can move focus
 /// by itself.
 ///
-/// It cannot see what accessibility does not report: pixels drawn into a canvas, image, video, or
-/// mirrored surface that exposes one opaque element, content below the capture's depth bound or
-/// beyond its node budget, and changes to elements that report no frame and no text.
+/// It exists only for a complete capture: a window any of whose nodes was cut off by a depth bound
+/// or a node budget has no signature, because comparing two partial captures can only prove that
+/// the parts that were read did not change, and "nothing to compare" must never pass as
+/// "unchanged". It cannot see what accessibility does not report: pixels drawn into a canvas,
+/// image, video, or mirrored surface that exposes one opaque element, and changes to elements that
+/// report no frame and no text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowContentSignature(SnapshotWindowSummary);
 
 impl WindowContentSignature {
-    pub fn of(window: &Window) -> Self {
+    /// The signature of a completely captured window, or `None` when the capture was truncated.
+    pub fn of(window: &Window) -> Option<Self> {
+        fn complete(node: &crate::Node) -> bool {
+            node.truncation_reason.is_none() && node.children.iter().all(complete)
+        }
         fn unfocus(node: &mut crate::Node) {
             node.focused = None;
             node.children.iter_mut().for_each(unfocus);
         }
+        if !complete(&window.root) {
+            return None;
+        }
         let mut root = window.root.clone();
         unfocus(&mut root);
-        Self(SnapshotWindowSummary {
+        Some(Self(SnapshotWindowSummary {
             title: window.title.clone(),
             root,
-        })
+        }))
     }
+}
+
+/// Whether a pointer target is a point measured in `screenshot` space, wherever it says so.
+///
+/// Such a target names an observation that exists only in the daemon that issued it, so it can
+/// never be replayed later.
+pub fn targets_screenshot_space(target: &Value) -> bool {
+    let says_screenshot = |object: &Value| {
+        object
+            .get("coordinateSpace")
+            .or_else(|| object.get("space"))
+            .and_then(Value::as_str)
+            == Some("screenshot")
+    };
+    pointer_target_is_point(target)
+        && (says_screenshot(target) || target.get("point").is_some_and(says_screenshot))
 }
 
 /// The window of a capture that an image with bounds `frame` photographed: the one whose
@@ -401,6 +427,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn screenshot_space_is_recognized_on_the_point_or_its_wrapper() {
+        assert!(targets_screenshot_space(
+            &json!({"app":"A","coordinateSpace":"screenshot","point":{"x":1,"y":2}})
+        ));
+        assert!(targets_screenshot_space(
+            &json!({"point":{"x":1,"y":2,"space":"screenshot"}})
+        ));
+        assert!(!targets_screenshot_space(
+            &json!({"x":1,"y":2,"coordinateSpace":"window","app":"A"})
+        ));
+        assert!(!targets_screenshot_space(
+            &json!({"app":"A","name":"B","coordinateSpace":"screenshot"})
+        ));
+    }
+
     fn window(scroll: f64, focused: Option<bool>) -> Window {
         serde_json::from_value(json!({
             "title": "policy.hujson",
@@ -421,6 +463,17 @@ mod tests {
             WindowContentSignature::of(&window(-1200.0, Some(false))),
             WindowContentSignature::of(&window(-1200.0, Some(true)))
         );
+        assert!(WindowContentSignature::of(&window(0.0, None)).is_some());
+    }
+
+    #[test]
+    fn a_truncated_window_has_no_signature() {
+        let mut cut = window(-1200.0, None);
+        cut.root.children[0].truncation_reason = Some("node limit reached".into());
+        assert!(WindowContentSignature::of(&cut).is_none());
+        let mut cut_at_root = window(-1200.0, None);
+        cut_at_root.root.truncation_reason = Some("depth limit reached".into());
+        assert!(WindowContentSignature::of(&cut_at_root).is_none());
     }
 
     #[test]

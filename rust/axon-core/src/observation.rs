@@ -665,6 +665,28 @@ impl SinceToken {
     }
 }
 
+/// Where one daemon instance starts numbering its observations.
+///
+/// A token names an observation only inside the daemon that issued it, but snapshot ids and
+/// observation counters both restart with the process, so two daemon lifetimes that capture in the
+/// same order would otherwise mint byte-identical tokens. A caller holding a token from before a
+/// restart would then have it resolved against a different, newer observation, which is exactly
+/// the reinterpretation a token exists to prevent. Starting each instance at an unpredictable point
+/// in a 62-bit range makes a collision across lifetimes negligible while leaving the token format
+/// unchanged.
+pub fn observation_sequence_origin() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default(),
+    );
+    hasher.write_u32(std::process::id());
+    hasher.finish() >> 2
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
