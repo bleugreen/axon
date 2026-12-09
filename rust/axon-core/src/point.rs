@@ -262,6 +262,7 @@ mod tests {
             y: 20.0,
             space: PointSpace::Window,
             app: Some("TextEdit".into()),
+            observation: None,
         };
         for target in [
             json!({"point":{"x":10,"y":20,"coordinateSpace":"window","app":"TextEdit"}}),
@@ -295,10 +296,16 @@ mod tests {
         assert_eq!(top.space, PointSpace::Screen);
     }
 
+    fn token() -> String {
+        SinceToken::new("com.apple.Safari", &crate::SnapshotId("s7".into()), 3)
+            .as_str()
+            .to_owned()
+    }
+
     #[test]
     fn the_legacy_space_key_is_read_and_an_empty_app_is_absent() {
         let point = parse(
-            json!({"x":1,"y":2,"space":"screenshot","app":"Safari"}),
+            json!({"x":1,"y":2,"space":"screenshot","app":"Safari","observation":token()}),
             None,
         )
         .unwrap();
@@ -325,6 +332,108 @@ mod tests {
                 .contains("numeric")
         );
         assert!(parse(json!({"point":5}), None).is_err());
+    }
+
+    #[test]
+    fn a_screenshot_point_is_bound_to_its_observation_from_the_point_or_its_wrapper() {
+        let on_point = parse(
+            json!({"point":{"x":1,"y":2,"coordinateSpace":"screenshot","observation":token()}}),
+            Some("Safari"),
+        )
+        .unwrap();
+        assert_eq!(on_point.observation.unwrap().as_str(), token());
+        let on_wrapper = parse(
+            json!({"app":"Safari","coordinateSpace":"screenshot","observation":token(),
+                   "point":{"x":1,"y":2}}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(on_wrapper.observation.unwrap().as_str(), token());
+    }
+
+    #[test]
+    fn unbound_screenshot_points_and_misplaced_observations_are_refused() {
+        assert_eq!(
+            parse(
+                json!({"x":1,"y":2,"coordinateSpace":"screenshot","app":"Safari"}),
+                None
+            )
+            .unwrap_err(),
+            UNBOUND_SCREENSHOT_POINT
+        );
+        assert!(
+            parse(
+                json!({"x":1,"y":2,"coordinateSpace":"window","app":"Safari","observation":token()}),
+                None
+            )
+            .unwrap_err()
+            .contains("not measured on an image")
+        );
+        assert!(
+            parse(
+                json!({"x":1,"y":2,"coordinateSpace":"screenshot","app":"Safari","observation":"s7"}),
+                None
+            )
+            .unwrap_err()
+            .contains("since token")
+        );
+    }
+
+    #[test]
+    fn screenshot_pixels_scale_per_axis_and_pixels_outside_the_image_are_refused() {
+        let geometry = ScreenshotGeometry {
+            width: 1280,
+            height: 720,
+            frame: Rect {
+                x: 100.0,
+                y: 50.0,
+                width: 1600.0,
+                height: 1000.0,
+            },
+        };
+        assert_eq!(geometry.to_screen((640.0, 360.0)).unwrap(), (900.0, 550.0));
+        assert_eq!(geometry.to_screen((0.0, 0.0)).unwrap(), (100.0, 50.0));
+        for outside in [(1280.0, 10.0), (10.0, 720.0), (-1.0, 10.0), (f64::NAN, 1.0)] {
+            assert!(geometry.to_screen(outside).is_err(), "{outside:?}");
+        }
+    }
+
+    fn window(scroll: f64, focused: Option<bool>) -> Window {
+        serde_json::from_value(json!({
+            "title": "policy.hujson",
+            "root": {"role": "AXWindow", "frame": {"x":0,"y":0,"width":800,"height":600},
+                     "children": [{"role": "AXTextArea", "focused": focused,
+                                   "frame": {"x":0,"y":scroll,"width":800,"height":9000}}]}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_content_signature_sees_scrolling_and_ignores_focus() {
+        assert_ne!(
+            WindowContentSignature::of(&window(-1200.0, None)),
+            WindowContentSignature::of(&window(-4000.0, None))
+        );
+        assert_eq!(
+            WindowContentSignature::of(&window(-1200.0, Some(false))),
+            WindowContentSignature::of(&window(-1200.0, Some(true)))
+        );
+    }
+
+    #[test]
+    fn an_image_is_attributed_to_exactly_one_window_or_none() {
+        let frame = Rect {
+            x: 2.0,
+            y: 1.0,
+            width: 801.0,
+            height: 600.0,
+        };
+        let one = [window(0.0, None)];
+        assert!(window_depicted_by(&one, &frame).is_some());
+        let two = [window(0.0, None), window(5.0, None)];
+        assert!(window_depicted_by(&two, &frame).is_none());
+        let far = Rect { x: 300.0, ..frame };
+        assert!(window_depicted_by(&one, &far).is_none());
     }
 
     #[test]
