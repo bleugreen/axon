@@ -1087,6 +1087,14 @@ impl NativeInput for MacBackend {
             .into_iter()
             .find_map(|name| attribute(root.0, name).and_then(|window| frame(window.0))))
     }
+    /// An application with no on-screen window, or a window list that cannot be read, is no
+    /// answer rather than a moved window; the ownership hit test decides that case.
+    fn screenshot_window_frame(&mut self, app: &AppQuery) -> Result<Option<Rect>, BackendError> {
+        let Some(application) = self.resolve_process(app)? else {
+            return Ok(None);
+        };
+        Ok(window_capture::window_frame(application.process_id).ok())
+    }
     fn scroll_wheel(
         &mut self,
         point: (f64, f64),

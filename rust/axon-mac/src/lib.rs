@@ -646,7 +646,6 @@ impl<
     /// A point target converted to screen coordinates, with the application it named.
     fn point_target(
         &mut self,
-        tool: &str,
         target: &Value,
         params: &Map<String, Value>,
     ) -> Result<(ClickTarget, (f64, f64)), JsonRpcError> {
@@ -677,7 +676,6 @@ impl<
                 return self.screenshot_point(observation, app, (point.x, point.y));
             }
         };
-        let _ = tool;
         Ok((ClickTarget::Point(point.app), screen))
     }
 
@@ -1192,7 +1190,7 @@ impl<
                     );
                 }
                 if let Some(target) = params.get("target").filter(|t| pointer_target_is_point(t)) {
-                    let (target, point) = self.point_target("click", &target.clone(), params)?;
+                    let (target, point) = self.point_target(&target.clone(), params)?;
                     return self.deliver_pointer(
                         policy,
                         PointerAction::Click,
@@ -1405,7 +1403,7 @@ impl<
         }
         match params.get("target") {
             Some(target) if pointer_target_is_point(target) => {
-                let (target, point) = self.point_target("scroll", &target.clone(), params)?;
+                let (target, point) = self.point_target(&target.clone(), params)?;
                 self.deliver_pointer(policy, action, target, point, Value::Null)
             }
             Some(_) => {

@@ -191,6 +191,11 @@ impl Drop for Owned {
     }
 }
 
+/// The bounds, in screen points, of the window [`capture`] would photograph for `pid` now.
+pub(crate) fn window_frame(pid: i32) -> Result<Rect, BackendError> {
+    window_for_pid(pid).map(|window| window.frame)
+}
+
 pub(crate) fn screen_capture_enabled() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
 }
