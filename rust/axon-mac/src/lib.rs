@@ -121,10 +121,28 @@ pub struct Router<B> {
 struct RetainedObservation {
     snapshot: Snapshot,
     names: Vec<SemanticElementName>,
-    /// The bound the capture was taken under, so a later capture compared with it is comparable.
-    child_depth: Option<usize>,
     /// The image the observation returned, if any: what a screenshot point's pixels index.
-    screenshot: Option<ScreenshotGeometry>,
+    screenshot: Option<RetainedScreenshot>,
+}
+
+/// A returned screenshot, and what a point measured on it is later checked against.
+struct RetainedScreenshot {
+    geometry: ScreenshotGeometry,
+    /// The photographed window's number and its complete content when the image was taken, or the
+    /// refusal reason that a point measured on this image will receive because neither could be
+    /// stated.
+    source: Result<(u32, WindowContentSignature), &'static str>,
+}
+
+/// A screenshot point that resolved: everything dispatch needs to prove, immediately before the
+/// post, that the pixel still depicts what it depicted when it was measured.
+struct ScreenshotTarget {
+    app: String,
+    observation: SinceToken,
+    process: i32,
+    window: u32,
+    frame: axon_core::Rect,
+    content: WindowContentSignature,
 }
 
 fn visual_observation_result(
@@ -211,6 +229,8 @@ pub trait ReadableStateProvider {
 pub struct VisualObservation {
     pub screenshot: Option<axon_core::Screenshot>,
     pub recognized_text: Option<Vec<axon_core::RecognizedText>>,
+    /// The window server's number for the window the image photographed.
+    pub window: Option<u32>,
 }
 
 pub trait VisualObservationProvider {
@@ -254,12 +274,21 @@ pub trait NativeInput: PlatformBackend {
         app: &AppQuery,
     ) -> Result<Option<axon_core::Rect>, axon_core::BackendError>;
 
-    /// The window-server bounds of the window a screenshot of `app` would photograph now, in
-    /// screen points. `Ok(None)` when the window server gives no answer.
-    fn screenshot_window_frame(
+    /// The current bounds, in screen points, of the window the window server numbers `window`.
+    /// `Ok(None)` means it is no longer on screen; an error means the window list could not be read.
+    fn photographed_window_frame(
         &mut self,
-        app: &AppQuery,
+        window: u32,
     ) -> Result<Option<axon_core::Rect>, axon_core::BackendError>;
+
+    /// The one accessibility window of `process` at frame `at`, captured on its own: from a fresh
+    /// node budget, to the backend's full depth, without replacing the handle cache. `Ok(None)`
+    /// when no window, or more than one, is at that frame.
+    fn capture_window_at(
+        &mut self,
+        process: i32,
+        at: axon_core::Rect,
+    ) -> Result<Option<axon_core::Window>, axon_core::BackendError>;
 
     /// Posts a pixel-unit wheel burst at `point` through the HID tap, returning the `(x, y)` steps
     /// that were posted. Distinct from `PlatformBackend::scroll`, which stays the semantic
@@ -457,9 +486,8 @@ enum ClickTarget {
     Recognized(AppQuery, axon_core::Rect),
     /// A caller-supplied point, and the application it named, if any.
     Point(Option<String>),
-    /// A pixel of an observation's screenshot, converted through the window that image depicts:
-    /// the application named, and that window's frame when it was photographed.
-    Screenshot(String, axon_core::Rect),
+    /// A pixel of an observation's screenshot, converted through the window that image depicts.
+    Screenshot(Box<ScreenshotTarget>),
 }
 
 /// The pointer actions this router posts, each through the same ladder and transaction.
@@ -509,7 +537,7 @@ impl<
             snapshot: None,
             semantic_names: SemanticNameRegistry::default(),
             observations: HashMap::new(),
-            observation_sequence: 0,
+            observation_sequence: axon_core::observation_sequence_origin(),
             observation_redaction: Default::default(),
             daemon: Default::default(),
             recorder: None,
@@ -686,11 +714,11 @@ impl<
     /// depicts the window it photographed.
     ///
     /// The pixel converts only through the image it names. Then, before anything is activated or
-    /// posted, the window is captured again under the observation's own bound and its content
-    /// signature compared with the one the observation recorded: a window whose frame never moved
-    /// can still have scrolled, reflowed, or replaced what the pixel showed, and the same numbers
-    /// then name different content. Whether the window itself is still where it was is a separate
-    /// question, asked inside the dispatch transaction.
+    /// posted, the photographed window must still be on screen where it was, and its content,
+    /// captured again on its own, must match what the observation recorded: a window whose frame
+    /// never moved can still have scrolled, reflowed, or replaced what the pixel showed. The same
+    /// checks run again inside the dispatch transaction, after activation has settled, because
+    /// activating an application can itself scroll or move what it shows.
     fn screenshot_point(
         &mut self,
         observation: &SinceToken,
@@ -701,30 +729,23 @@ impl<
             stale_screenshot_point(
                 observation,
                 "observation-not-retained",
-                "this daemon retains no observation by that token, so it cannot know what the \
+                "this daemon issued no observation by that token, so it cannot know what the \
                  pixels showed; observations do not survive a daemon restart",
             )
         })?;
-        let geometry = retained.screenshot.ok_or_else(|| {
+        let screenshot = retained.screenshot.as_ref().ok_or_else(|| {
             stale_screenshot_point(
                 observation,
                 "observation-has-no-screenshot",
                 "that observation returned no screenshot to measure pixels on",
             )
         })?;
+        let geometry = screenshot.geometry;
+        let (window, content) = screenshot.source.clone().map_err(|reason| {
+            stale_screenshot_point(observation, reason, content_gap_detail(reason))
+        })?;
         let observed_process = retained.snapshot.app.process_id;
         let observed_app = retained.snapshot.app.name.clone();
-        let child_depth = retained.child_depth;
-        let then = window_depicted_by(&retained.snapshot.app.windows, &geometry.frame)
-            .map(WindowContentSignature::of)
-            .ok_or_else(|| {
-                stale_screenshot_point(
-                    observation,
-                    "source-window-unattributed",
-                    "that observation's screenshot could not be matched to exactly one window \
-                     of its accessibility capture, so there is no content to prove unchanged",
-                )
-            })?;
         let screen = geometry
             .to_screen(pixel)
             .map_err(|error| rpc_error(-32602, error))?;
@@ -748,39 +769,57 @@ impl<
                 ),
             ));
         }
-        let current = self
-            .backend
-            .capture_bounded(
-                &AppQuery {
-                    process_id: Some(process.process_identifier as u32),
-                    name: None,
-                    identifier: None,
-                },
-                axon_core::CaptureBounds { child_depth },
-            )
-            .map_err(backend_error)?;
-        let now = window_depicted_by(&current.app.windows, &geometry.frame)
-            .map(WindowContentSignature::of);
-        // The fresh capture is now the backend's handle cache, so it becomes the router's too.
-        self.snapshot = Some(current);
-        if now.as_ref() != Some(&then) {
-            return Err(stale_screenshot_point(
-                observation,
-                "content-changed",
-                if now.is_none() {
-                    "the window that screenshot depicts is no longer at the frame it was \
-                     photographed at"
-                } else {
-                    "the window that screenshot depicts has changed since it was taken: its \
-                     content scrolled, moved, or was replaced, so the same pixel can now show \
-                     something else"
-                },
-            ));
+        let target = ScreenshotTarget {
+            app: app.to_owned(),
+            observation: observation.clone(),
+            process: process.process_identifier,
+            window,
+            frame: geometry.frame,
+            content,
+        };
+        screenshot_window_in_place(&mut self.backend, &target, screen)?;
+        screenshot_content_holds(&mut self.backend, &target)?;
+        Ok((ClickTarget::Screenshot(Box::new(target)), screen))
+    }
+
+    /// What a returned screenshot leaves behind for a point later measured on it.
+    ///
+    /// The look's own capture already is the photographed window's signature when it was taken to
+    /// the full depth and the window came out complete. Otherwise, because the caller bounded the
+    /// depth or the window was starved of the node budget the whole application shares, the window
+    /// is captured again on its own, as every later comparison will capture it.
+    fn retain_screenshot(
+        &mut self,
+        snapshot: &Snapshot,
+        child_depth: Option<usize>,
+        geometry: ScreenshotGeometry,
+        window: Option<u32>,
+    ) -> RetainedScreenshot {
+        let (Some(window), Some(process)) = (window, snapshot.app.process_id) else {
+            return RetainedScreenshot {
+                geometry,
+                source: Err("source-window-unattributed"),
+            };
+        };
+        let reused = child_depth
+            .is_none()
+            .then(|| window_depicted_by(&snapshot.app.windows, &geometry.frame))
+            .flatten()
+            .and_then(WindowContentSignature::of);
+        let content = match reused {
+            Some(content) => Ok(content),
+            None => match self.backend.capture_window_at(process as i32, geometry.frame) {
+                Ok(Some(captured)) => {
+                    WindowContentSignature::of(&captured).ok_or("content-unverifiable")
+                }
+                Ok(None) => Err("source-window-unattributed"),
+                Err(_) => Err("content-unverifiable"),
+            },
+        };
+        RetainedScreenshot {
+            geometry,
+            source: content.map(|content| (window, content)),
         }
-        Ok((
-            ClickTarget::Screenshot(app.to_owned(), geometry.frame),
-            screen,
-        ))
     }
 
     /// Where a pointer action aims at a resolved element: the centre of the part of it that is
@@ -832,9 +871,18 @@ impl<
         };
         let aim = match &target {
             ClickTarget::Element(_) | ClickTarget::Recognized(..) => Some(self.snapshot_aim()?),
-            ClickTarget::Point(Some(app)) | ClickTarget::Screenshot(app, _) => Some(
+            ClickTarget::Point(Some(app)) => Some(
                 self.backend
                     .application_process(&query_for_app(app))
+                    .map_err(backend_error)?
+                    .map(|process| PointerAim {
+                        identity: process.identity,
+                        process_identifier: process.process_identifier,
+                    }),
+            ),
+            ClickTarget::Screenshot(screenshot) => Some(
+                self.backend
+                    .application_process(&query_for_app(&screenshot.app))
                     .map_err(backend_error)?
                     .map(|process| PointerAim {
                         identity: process.identity,
@@ -877,6 +925,10 @@ impl<
             verification,
             move |backend| {
                 let (fresh, stale) = match &target {
+                    ClickTarget::Screenshot(screenshot) => {
+                        verify_screenshot_target(backend, screenshot, point, owner, tool)?;
+                        (Ok(true), "")
+                    }
                     ClickTarget::Element(handle) => (
                         backend.verify_pointer_target(handle, point),
                         "target moved, is covered, or no longer matches the resolved element",
@@ -888,11 +940,6 @@ impl<
                     ClickTarget::Point(_) => (
                         point_belongs(backend, point, owner),
                         "the point is not over a window of the application it was aimed at",
-                    ),
-                    ClickTarget::Screenshot(app, frame) => (
-                        screenshot_window_holds(backend, &query_for_app(app), *frame, point, owner),
-                        "the window the screenshot depicts moved, resized, or no longer holds \
-                         the point",
                     ),
                 };
                 if !fresh.map_err(backend_error)? {
@@ -1835,7 +1882,6 @@ impl<
                 RetainedObservation {
                     snapshot: snapshot.clone(),
                     names,
-                    child_depth,
                     screenshot: None,
                 },
             );
@@ -1860,13 +1906,21 @@ impl<
             } else {
                 (None, None, None)
             };
-        let screenshot_geometry = visuals
+        let retained_screenshot = visuals
             .as_ref()
-            .and_then(|result| result.screenshot.as_ref())
-            .map(|screenshot| ScreenshotGeometry {
-                width: screenshot.width,
-                height: screenshot.height,
-                frame: screenshot.frame,
+            .and_then(|result| {
+                let screenshot = result.screenshot.as_ref()?;
+                Some((
+                    ScreenshotGeometry {
+                        width: screenshot.width,
+                        height: screenshot.height,
+                        frame: screenshot.frame,
+                    },
+                    result.window,
+                ))
+            })
+            .map(|(geometry, window)| {
+                self.retain_screenshot(&snapshot, child_depth, geometry, window)
             });
         if let Some(screenshot) = visuals
             .as_ref()
@@ -1920,8 +1974,7 @@ impl<
             RetainedObservation {
                 snapshot: snapshot.clone(),
                 names,
-                child_depth,
-                screenshot: screenshot_geometry,
+                screenshot: retained_screenshot,
             },
         );
         self.snapshot = Some(snapshot);
@@ -2407,28 +2460,105 @@ fn point_belongs<B: NativeInput>(
     let owner = backend.point_owner(point)?;
     Ok(owner.is_some() && owner.map(i64::from) == expected)
 }
-/// Whether a screenshot point still lands in the window its image photographed: the point is over
-/// the named application, and that application's photographed window is still at the frame the
-/// pixels were converted through. Window geometry the window server does not answer for is not
-/// evidence either way; the ownership hit test still stands.
-fn screenshot_window_holds<B: NativeInput>(
-    backend: &mut B,
-    app: &AppQuery,
-    frame: axon_core::Rect,
-    point: (f64, f64),
-    expected: Option<i32>,
-) -> Result<bool, axon_core::BackendError> {
-    if !point_belongs(backend, point, expected)? {
-        return Ok(false);
+/// Why an observation's screenshot could not be given a content signature, worded for a refusal.
+fn content_gap_detail(reason: &str) -> &'static str {
+    match reason {
+        "source-window-unattributed" => {
+            "that observation's screenshot could not be matched to exactly one window of the \
+             application, so there is no content to prove unchanged"
+        }
+        _ => {
+            "the photographed window could not be captured completely, within the depth and node \
+             limits, so an unchanged capture would prove nothing about the parts left out"
+        }
     }
-    Ok(match backend.screenshot_window_frame(app)? {
-        Some(live) => live.is_close(&frame, WINDOW_IDENTITY_TOLERANCE) && live.contains(point),
-        None => true,
-    })
 }
 
-/// A screenshot point refused before anything was activated or posted, because the image its
-/// pixels index is not known to show what is on screen now.
+/// Whether the window a screenshot photographed is still on screen where it was, holding the
+/// point. A window list that cannot be read is not evidence either way; a window that is no longer
+/// listed is, because it was closed, minimized, or hidden.
+fn screenshot_window_in_place<B: NativeInput>(
+    backend: &mut B,
+    target: &ScreenshotTarget,
+    point: (f64, f64),
+) -> Result<(), JsonRpcError> {
+    match backend.photographed_window_frame(target.window) {
+        Ok(Some(live))
+            if live.is_close(&target.frame, WINDOW_IDENTITY_TOLERANCE) && live.contains(point) =>
+        {
+            Ok(())
+        }
+        Ok(Some(_)) => Err(stale_screenshot_point(
+            &target.observation,
+            "window-moved",
+            "the window that screenshot photographed has moved or resized, or no longer holds \
+             the point",
+        )),
+        Ok(None) => Err(stale_screenshot_point(
+            &target.observation,
+            "window-gone",
+            "the window that screenshot photographed is no longer on screen: it was closed, \
+             minimized, or hidden",
+        )),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Whether the photographed window, captured again on its own, still has the content the
+/// observation recorded.
+fn screenshot_content_holds<B: NativeInput>(
+    backend: &mut B,
+    target: &ScreenshotTarget,
+) -> Result<(), JsonRpcError> {
+    let captured = backend
+        .capture_window_at(target.process, target.frame)
+        .map_err(backend_error)?;
+    let Some(captured) = captured else {
+        return Err(stale_screenshot_point(
+            &target.observation,
+            "content-changed",
+            "no window of the application is at the frame that screenshot photographed any more",
+        ));
+    };
+    match WindowContentSignature::of(&captured) {
+        None => Err(stale_screenshot_point(
+            &target.observation,
+            "content-unverifiable",
+            content_gap_detail("content-unverifiable"),
+        )),
+        Some(now) if now != target.content => Err(stale_screenshot_point(
+            &target.observation,
+            "content-changed",
+            "the window that screenshot photographed has changed since it was taken: its \
+             content scrolled, moved, or was replaced, so the same pixel can now show something \
+             else",
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The last word on a screenshot point, inside the transaction after activation has settled and
+/// immediately before the post: over the named application, in the photographed window, and over
+/// the content the pixel was measured on.
+fn verify_screenshot_target<B: NativeInput>(
+    backend: &mut B,
+    target: &ScreenshotTarget,
+    point: (f64, f64),
+    owner: Option<i32>,
+    tool: &str,
+) -> Result<(), JsonRpcError> {
+    if !point_belongs(backend, point, owner).map_err(backend_error)? {
+        return Err(rpc_error(
+            -32003,
+            format!("{tool} the point is not over a window of the application it was aimed at"),
+        ));
+    }
+    screenshot_window_in_place(backend, target, point)?;
+    screenshot_content_holds(backend, target)
+}
+
+/// A screenshot point refused before anything was posted, because the image its pixels index is
+/// not known to show what is on screen now.
 fn stale_screenshot_point(observation: &SinceToken, reason: &str, detail: &str) -> JsonRpcError {
     JsonRpcError {
         code: -32003,
