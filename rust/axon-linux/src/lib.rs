@@ -1819,10 +1819,7 @@ impl<
     }
 }
 
-/// How far a window may have drifted between capture and dispatch and still be recognized as the
-/// same window. Matches the tolerance macOS capture uses to pair an accessibility frame with the
-/// window it photographed.
-const WINDOW_IDENTITY_TOLERANCE: f64 = 4.0;
+use axon_core::WINDOW_IDENTITY_TOLERANCE;
 
 /// A rectangle as a refusal quotes it.
 fn describe_rect(rect: axon_core::Rect) -> String {
