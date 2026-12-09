@@ -403,7 +403,11 @@ export interface ClickParams {
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
   /**
-   * Point target object: { point: { x, y, coordinateSpace, app } }, { app, coordinateSpace, point: { x, y } }, or { x, y, coordinateSpace }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the returned encoded image after capture and any downscaling; Axon converts them by the encoded-image-to-window size ratios, never by assuming a fixed display scale. app and coordinateSpace may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
+  /**
+   * Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
    */
   point: {
   /**
@@ -414,6 +418,10 @@ export interface ClickParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -440,6 +448,10 @@ export interface ClickParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -604,7 +616,11 @@ export interface ScrollParams {
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
   /**
-   * Point target object: { point: { x, y, coordinateSpace, app } }, { app, coordinateSpace, point: { x, y } }, or { x, y, coordinateSpace }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the returned encoded image after capture and any downscaling; Axon converts them by the encoded-image-to-window size ratios, never by assuming a fixed display scale. app and coordinateSpace may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
+  /**
+   * Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
    */
   point: {
   /**
@@ -615,6 +631,10 @@ export interface ScrollParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -641,6 +661,10 @@ export interface ScrollParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -741,7 +765,11 @@ export interface DragParams {
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
   /**
-   * Point target object: { point: { x, y, coordinateSpace, app } }, { app, coordinateSpace, point: { x, y } }, or { x, y, coordinateSpace }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the returned encoded image after capture and any downscaling; Axon converts them by the encoded-image-to-window size ratios, never by assuming a fixed display scale. app and coordinateSpace may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
+  /**
+   * Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
    */
   point: {
   /**
@@ -752,6 +780,10 @@ export interface DragParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -778,6 +810,10 @@ export interface DragParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -854,7 +890,11 @@ export interface DragParams {
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
   /**
-   * Point target object: { point: { x, y, coordinateSpace, app } }, { app, coordinateSpace, point: { x, y } }, or { x, y, coordinateSpace }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the returned encoded image after capture and any downscaling; Axon converts them by the encoded-image-to-window size ratios, never by assuming a fixed display scale. app and coordinateSpace may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
+  /**
+   * Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Background delivery needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. A caller-supplied screen point therefore reaches its target through foreground delivery, activating the named app and proving it before dispatch, and refuses under backgroundOnly rather than posting into a process that may accept the events and do nothing. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
    */
   point: {
   /**
@@ -865,6 +905,10 @@ export interface DragParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
@@ -891,6 +935,10 @@ export interface DragParams {
    * Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
    */
   coordinateSpace?: "screen" | "window" | "screenshot";
+  /**
+   * The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+   */
+  observation?: string;
   /**
    * Legacy alias for coordinateSpace.
    */
