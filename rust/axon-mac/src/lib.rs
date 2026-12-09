@@ -2957,10 +2957,17 @@ mod tests {
         ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
             unreachable!()
         }
-        fn screenshot_window_frame(
+        fn photographed_window_frame(
             &mut self,
-            _: &AppQuery,
+            _: u32,
         ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
+            unreachable!()
+        }
+        fn capture_window_at(
+            &mut self,
+            _: i32,
+            _: axon_core::Rect,
+        ) -> Result<Option<axon_core::Window>, axon_core::BackendError> {
             unreachable!()
         }
         fn scroll_wheel(
@@ -3569,6 +3576,12 @@ mod tests {
             /// The window-server bounds of the window a screenshot photographs, which the fake's
             /// screenshots are taken of.
             capture_frame: axon_core::Rect,
+            /// Whether the photographed window is still in the window server's on-screen list.
+            photographed_on_screen: bool,
+            /// Whether a solo capture of the photographed window comes back cut off.
+            truncate_window: bool,
+            /// Where activating the application scrolls the text area to, once.
+            scroll_on_activation: Option<axon_core::Rect>,
             target_alive: bool,
             denylist: &'static [DenylistEntry],
             /// The window server's modifier state, and whether a keyboard post leaves Command
@@ -3637,6 +3650,9 @@ mod tests {
                     point_owner: Some(TEXTEDIT),
                     window_origin: (0.0, 0.0),
                     capture_frame: rect(0.0, 0.0, 800.0, 600.0),
+                    photographed_on_screen: true,
+                    truncate_window: false,
+                    scroll_on_activation: None,
                     target_alive: true,
                     denylist: background::DENYLIST,
                     // The non-coalesced bit an idle session reports, which is not a held key.
@@ -3896,6 +3912,9 @@ mod tests {
             ) -> Result<bool, axon_core::BackendError> {
                 self.activations.push(identity.into());
                 self.frontmost = Some(identity.into());
+                if let Some(frame) = self.scroll_on_activation.take() {
+                    self.snapshot.app.windows[0].root.children[0].frame = Some(frame);
+                }
                 Ok(true)
             }
             fn application_process_identifier(&mut self, identity: &str) -> Option<i64> {
@@ -3947,6 +3966,7 @@ mod tests {
                         frame: self.capture_frame,
                     }),
                     recognized_text: None,
+                    window: Some(PHOTOGRAPHED_WINDOW),
                 })
             }
         }
@@ -3973,11 +3993,23 @@ mod tests {
                     .find(app)
                     .map(|_| rect(self.window_origin.0, self.window_origin.1, 800.0, 600.0)))
             }
-            fn screenshot_window_frame(
+            fn photographed_window_frame(
                 &mut self,
-                app: &AppQuery,
+                window: u32,
             ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
-                Ok(self.find(app).map(|_| self.capture_frame))
+                Ok((window == PHOTOGRAPHED_WINDOW && self.photographed_on_screen)
+                    .then_some(self.capture_frame))
+            }
+            fn capture_window_at(
+                &mut self,
+                _: i32,
+                at: axon_core::Rect,
+            ) -> Result<Option<axon_core::Window>, axon_core::BackendError> {
+                let mut window = window_depicted_by(&self.snapshot.app.windows, &at).cloned();
+                if let (Some(window), true) = (window.as_mut(), self.truncate_window) {
+                    window.root.children[0].truncation_reason = Some("node limit reached".into());
+                }
+                Ok(window)
             }
             fn scroll_wheel(
                 &mut self,
@@ -4831,6 +4863,8 @@ mod tests {
             );
             assert_eq!(router.backend.dispatches, vec!["click 150,150".to_string()]);
         }
+
+        const PHOTOGRAPHED_WINDOW: u32 = 7;
 
         /// A click at pixel `(x, y)` of the screenshot `observation` returned.
         fn screenshot_click(observation: &Value, x: f64, y: f64) -> Value {
