@@ -348,7 +348,8 @@ query would ground a working action on a transient fault. A point the caller
 supplied has no provenance to check, and is unaffected.
 
 On macOS the frame check guards `screenshot` points: the window server is asked
-for the bounds of the window a screenshot of the application would photograph now.
+for the current bounds of the photographed window itself, by the number capture
+recorded with the image.
 Recognized text and `window` coordinates are proved only to land over a window of
 the named application's process.
 
@@ -377,55 +378,80 @@ returned beside the screenshot:
 same precedence as `app` and `coordinateSpace`. It is required for `screenshot`
 coordinates and refused for `screen` and `window` ones, which are not measured on
 an image. A `screenshot` point without it is malformed (`-32602`) rather than
-converted through whatever screenshot is newest. Recorded `.axn` artifacts carry
-screen points only, so replay never depends on an observation.
+converted through whatever screenshot is newest.
 
-The daemon keeps each observation it returned for as long as it runs. Converting
-a screenshot point uses that observation's own encoded image size and the window
-frame its capture recorded. Then, before anything is activated or posted, the
-daemon captures the application's accessibility tree again under the
-observation's own `childDepth` and compares a content signature of the depicted
-window with the one from the observation. The depicted window is the one whose
-accessibility frame agrees with the window-server bounds of the photographed
-window, which is also why a moved window fails this check. The signature is the
-window's title plus its whole captured subtree: structure, roles, text, values,
-enabled and editable states, and every element frame. Focus is left out, because
-moving focus repaints a ring rather than the layout, and activating the
-application to click it can move focus by itself.
+A token names an observation only inside the daemon instance that issued it. Each
+instance starts its observation numbering at an unpredictable point, so a daemon
+that restarts and captures in the same order does not re-issue an old token, and
+a point carried across a restart is refused rather than resolved against a newer
+image. For the same reason a screenshot point never replays: `save` refuses to
+export a history range containing a screenshot-point action, naming the record,
+so the caller either saves a range that excludes it or acts on a semantic name.
+Converting the pixel to a screen point instead would produce exactly the unbound
+coordinate this contract exists to prevent.
 
-Any difference refuses the point before dispatch with `-32003`, whose `data`
-carries `code: "stale-point"`, the `observation`, and a `reason`. The remedy is
-the same for every reason: call `look` again and measure on its screenshot, or
-target a semantic name.
+The daemon keeps each observation it returned for as long as it runs. When a
+`look` returns a screenshot, it also records the window server's number for the
+photographed window and a content signature of that window. The window is the
+one whose accessibility frame agrees with the photographed bounds, and its
+signature comes from a complete capture of it alone. The look's own capture serves
+when it was taken to the full depth and the window came out complete. Otherwise,
+because the caller passed `childDepth` or the application's other windows used
+up the shared node budget, the window is captured again on its own, from a fresh
+budget and to the full depth. The signature is the window's title plus its whole
+subtree: structure, roles, text, values, enabled and editable states, and every
+element frame. Focus is left out, because moving focus repaints a ring rather
+than the layout, and activating the application to click it can move focus by
+itself. A capture that is still cut off by the depth or node limit has no
+signature at all. Comparing two partial captures proves only that the parts that
+were read did not change, so "nothing to compare" is refused rather than passed.
+
+A screenshot point converts through that observation's own encoded image size and
+photographed frame. Before anything is activated, the photographed window must
+still be on screen at that frame and hold the point, and a fresh solo capture of
+it must have the recorded signature. Both checks run again inside the dispatch
+transaction, after activation has settled and immediately before the post,
+together with the check that the point is over the named application. Activating
+an application can itself scroll or move what it shows, for example an editor
+scrolling to its caret.
+
+A failed check refuses the point with `-32003`, whose `data` carries
+`code: "stale-point"`, the `observation`, and a `reason`; a refusal inside the
+transaction also carries the `foreground` hand-back evidence. Nothing is posted
+in either case. The remedy is the same for every reason: call `look` again and
+measure on its screenshot, or target a semantic name.
 
 | `reason` | Meaning |
 | --- | --- |
 | `observation-not-retained` | This daemon issued no observation by that token, or issued it before a restart. |
 | `observation-has-no-screenshot` | The observation returned no image, such as a `screenshot: false` look or a `since` change check. |
 | `observation-of-another-process` | The token's observation depicts a different process from the one `app` names now, for example after a relaunch. |
-| `source-window-unattributed` | The observation's image could not be paired with exactly one window of its capture. |
-| `content-changed` | The depicted window's content signature differs, or no window is at the photographed frame any more. |
+| `source-window-unattributed` | The observation's image could not be paired with exactly one accessibility window. |
+| `content-unverifiable` | The photographed window could not be captured completely, either when the image was taken or now. |
+| `content-changed` | The photographed window's content signature differs, or no accessibility window is at its frame any more. |
+| `window-moved` | The photographed window is on screen at a different frame, or no longer holds the point. |
+| `window-gone` | The photographed window is no longer on screen: closed, minimized, or hidden. A window list that cannot be read is not counted either way. |
 
 The signature detects what accessibility reports: scrolling (scrolled content
 reports its elements at new frames, and virtualized editors and lists also change
 which elements exist), reflow, elements appearing or disappearing, changed text,
 values, and titles, and a window that moved or resized. It cannot detect what
 accessibility does not describe. That includes pixels drawn into a canvas, image,
-video, game, remote desktop, or mirrored device that exposes one opaque element;
-content below the capture's depth bound or past its node budget; and elements that
-report neither a frame nor text. In the other direction, a window whose
-accessibility content changes continuously, such as a ticking timer, refuses every
-screenshot point, and a semantic name is the path there. The check costs one
-accessibility capture per screenshot-point action, the same as an imageless
-`look`.
+video, game, remote desktop, or mirrored device that exposes one opaque element,
+and elements that report neither a frame nor text. In the other direction, two
+kinds of window refuse every screenshot point, and a semantic name is the path
+there. One is a window whose accessibility content changes continuously, such as
+a ticking timer. The other is a window too large to capture within the depth and
+node limits, such as a very long web page. Each screenshot-point action costs two
+solo captures of the photographed window: one before activation and one
+immediately before the post.
 
-Passing the check is a statement about the window, not about the pixel: the
+Passing the checks is a statement about the window, not about the pixel: the
 window is as it was pictured. A screenshot point is still a coordinate with no
 element identity, and it does not identify a caret position. After clicking into a
 code editor, look again to confirm the caret line before typing. The window-frame
-check remains its own invariant, asked inside the dispatch transaction
-immediately before the post, because a window can move after the content check
-and before the event lands.
+check and the content check are separate invariants, and neither stands in for
+the other.
 
 A refusal is an action result, not a transport error: the request was well
 formed and the target resolved, and the daemon declined. It carries a stable
