@@ -5,12 +5,12 @@ use axon_core::{
     DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection,
     DiffPolicy, DispatchOutcome, ExpectedFact, ForegroundTarget, JsonRpcError, JsonRpcId,
     JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointSpace, PointTarget,
-    PointerContract, ResolutionStatus, RunEnvelope, SemanticElementName, SemanticNameRegistry,
-    SemanticRegistrationCoverage, SemanticSelection, SinceToken, Snapshot, SnapshotHandle,
-    TextLocationResolver, TextLocationSource, TextLocationTarget, TextRecognitionProvider,
-    ToolDispatcher, classify_semantic_diff, dispatch_in_foreground, goal_success,
-    look_since_response, pointer_target_is_point, prepare_run, select_delivery,
-    ScreenshotGeometry, WINDOW_IDENTITY_TOLERANCE, WindowContentSignature, window_depicted_by,
+    PointerContract, ResolutionStatus, RunEnvelope, ScreenshotGeometry, SemanticElementName,
+    SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection, SinceToken, Snapshot,
+    SnapshotHandle, TextLocationResolver, TextLocationSource, TextLocationTarget,
+    TextRecognitionProvider, ToolDispatcher, WINDOW_IDENTITY_TOLERANCE, WindowContentSignature,
+    classify_semantic_diff, dispatch_in_foreground, goal_success, look_since_response,
+    pointer_target_is_point, prepare_run, select_delivery, window_depicted_by,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -672,7 +672,10 @@ impl<
                     .observation
                     .as_ref()
                     .expect("parsing binds every screenshot point to an observation");
-                let app = point.app.as_deref().expect("a screenshot point names its app");
+                let app = point
+                    .app
+                    .as_deref()
+                    .expect("a screenshot point names its app");
                 return self.screenshot_point(observation, app, (point.x, point.y));
             }
         };
@@ -729,7 +732,12 @@ impl<
             .backend
             .application_process(&query_for_app(app))
             .map_err(backend_error)?
-            .ok_or_else(|| rpc_error(-32002, format!("no single running application matches {app}")))?;
+            .ok_or_else(|| {
+                rpc_error(
+                    -32002,
+                    format!("no single running application matches {app}"),
+                )
+            })?;
         if observed_process != Some(process.process_identifier as u32) {
             return Err(stale_screenshot_point(
                 observation,
@@ -769,7 +777,10 @@ impl<
                 },
             ));
         }
-        Ok((ClickTarget::Screenshot(app.to_owned(), geometry.frame), screen))
+        Ok((
+            ClickTarget::Screenshot(app.to_owned(), geometry.frame),
+            screen,
+        ))
     }
 
     /// Where a pointer action aims at a resolved element: the centre of the part of it that is
@@ -4720,8 +4731,12 @@ mod tests {
             router.backend.snapshot.app.windows[0].root.children[0].frame =
                 Some(rect(100.0, -2400.0, 200.0, 5000.0));
 
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
 
             assert_eq!(stale_reason(error), "content-changed");
             assert!(router.backend.dispatches.is_empty());
@@ -4740,7 +4755,11 @@ mod tests {
             assert_eq!(refused["refusal"]["reason"], "foregroundNotPermitted");
             assert!(router.backend.dispatches.is_empty());
 
-            let result = ok(&mut router, "click", screenshot_click(&observation, 100.0, 75.0));
+            let result = ok(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            );
             assert_eq!(result["delivery"], "foreground");
             assert_eq!(result["dispatchSuccess"], true);
             // A 400x300 image of an 800x600 window: each pixel is two points on each axis.
@@ -4755,11 +4774,19 @@ mod tests {
             // somewhere else, which the frame invariant answers for on its own.
             router.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
 
-            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
-                .unwrap_err();
+            let error = call(
+                &mut router,
+                "click",
+                screenshot_click(&observation, 100.0, 75.0),
+            )
+            .unwrap_err();
 
             assert_eq!(error.code, -32003);
-            assert!(error.message.contains("screenshot depicts moved"), "{}", error.message);
+            assert!(
+                error.message.contains("screenshot depicts moved"),
+                "{}",
+                error.message
+            );
             assert!(router.backend.dispatches.is_empty());
         }
 
@@ -4776,23 +4803,28 @@ mod tests {
             assert_eq!(unbound.code, -32602);
             assert_eq!(unbound.message, axon_core::UNBOUND_SCREENSHOT_POINT);
 
-            let forgotten = json!(
-                SinceToken::new("com.apple.TextEdit", &axon_core::SnapshotId("gone".into()), 99)
-            );
-            let error = call(&mut router, "click", screenshot_click(&forgotten, 1.0, 2.0))
-                .unwrap_err();
+            let forgotten = json!(SinceToken::new(
+                "com.apple.TextEdit",
+                &axon_core::SnapshotId("gone".into()),
+                99
+            ));
+            let error =
+                call(&mut router, "click", screenshot_click(&forgotten, 1.0, 2.0)).unwrap_err();
             assert_eq!(stale_reason(error), "observation-not-retained");
 
-            let imageless =
-                ok(&mut router, "look", json!({"app": "TextEdit", "screenshot": false}))["since"]
-                    .clone();
-            let error = call(&mut router, "click", screenshot_click(&imageless, 1.0, 2.0))
-                .unwrap_err();
+            let imageless = ok(
+                &mut router,
+                "look",
+                json!({"app": "TextEdit", "screenshot": false}),
+            )["since"]
+                .clone();
+            let error =
+                call(&mut router, "click", screenshot_click(&imageless, 1.0, 2.0)).unwrap_err();
             assert_eq!(stale_reason(error), "observation-has-no-screenshot");
 
             let current = ok(&mut router, "look", json!({"app": "TextEdit"}))["since"].clone();
-            let outside = call(&mut router, "click", screenshot_click(&current, 400.0, 2.0))
-                .unwrap_err();
+            let outside =
+                call(&mut router, "click", screenshot_click(&current, 400.0, 2.0)).unwrap_err();
             assert_eq!(outside.code, -32602);
             assert!(router.backend.dispatches.is_empty());
         }

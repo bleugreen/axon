@@ -155,7 +155,10 @@ impl ScreenshotGeometry {
     /// nothing of the window, so it is refused rather than extrapolated.
     pub fn to_screen(&self, (x, y): (f64, f64)) -> Result<(f64, f64), String> {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
-        if !(x.is_finite() && y.is_finite() && (0.0..width).contains(&x) && (0.0..height).contains(&y))
+        if !(x.is_finite()
+            && y.is_finite()
+            && (0.0..width).contains(&x)
+            && (0.0..height).contains(&y))
         {
             return Err(format!(
                 "screenshot point {x},{y} is outside the {}x{} image it names",
