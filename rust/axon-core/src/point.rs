@@ -5,7 +5,12 @@
 //! `{point:{x,y,coordinateSpace,app}}`, `{app,coordinateSpace,point:{x,y}}`, and
 //! `{x,y,coordinateSpace}`, with the same precedence the Swift daemon used until 0.4.0, so a
 //! `{app, point}` fallback recorded by either daemon means the same thing.
+//!
+//! A `screenshot` point additionally names the observation whose image its pixels were measured
+//! on. Pixels mean something only against one particular picture, so a screenshot point without
+//! that name is refused rather than read against whichever capture happens to be newest.
 
+use crate::{Rect, SinceToken, SnapshotWindowSummary, Window};
 use serde_json::{Map, Value};
 
 /// Which coordinate system a point's `x` and `y` are in.
@@ -37,7 +42,16 @@ pub struct PointTarget {
     pub space: PointSpace,
     /// The application the point names, from the most specific place that named one.
     pub app: Option<String>,
+    /// The observation whose screenshot a `screenshot` point was measured on: the `since` token
+    /// of that `look`. Present exactly when the space is `Screenshot`.
+    pub observation: Option<SinceToken>,
 }
+
+/// Why a `screenshot` point with no observation is refused, worded for the caller who sent one.
+pub const UNBOUND_SCREENSHOT_POINT: &str = "a screenshot point must name the observation whose \
+     image it was measured on: pass the since token of that look as observation. Coordinates \
+     without one are not converted through a newer screenshot, because the same pixels can show \
+     different content there; call look again and measure on its screenshot";
 
 /// Whether a target value is shaped like a point rather than a semantic name or a text location.
 pub fn pointer_target_is_point(target: &Value) -> bool {
@@ -88,7 +102,122 @@ impl PointTarget {
                 space.key()
             ));
         }
-        Ok(PointTarget { x, y, space, app })
+        let observation = match point
+            .get("observation")
+            .or_else(|| wrapper.and_then(|wrapper| wrapper.get("observation")))
+        {
+            None => None,
+            Some(raw) => Some(
+                raw.as_str()
+                    .and_then(|raw| SinceToken::parse(raw).ok())
+                    .ok_or_else(|| {
+                        "point observation must be the since token returned by the look whose \
+                         screenshot the point was measured on"
+                            .to_string()
+                    })?,
+            ),
+        };
+        match (space, &observation) {
+            (PointSpace::Screenshot, None) => return Err(UNBOUND_SCREENSHOT_POINT.into()),
+            (PointSpace::Screen | PointSpace::Window, Some(_)) => {
+                return Err(format!(
+                    "point observation binds screenshot pixels to the image they were measured \
+                     on; a {} point is not measured on an image",
+                    space.key()
+                ));
+            }
+            _ => {}
+        }
+        Ok(PointTarget {
+            x,
+            y,
+            space,
+            app,
+            observation,
+        })
+    }
+}
+
+/// The image a screenshot point's pixels index, as capture recorded it: the encoded size, and the
+/// frame in screen points of the window the image depicts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenshotGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub frame: Rect,
+}
+
+impl ScreenshotGeometry {
+    /// The screen point a pixel of this image depicts.
+    ///
+    /// Each axis scales by its own image-to-window ratio: downscaling rounds the two dimensions
+    /// separately, and a display's scale factor is never assumed. A pixel outside the image depicts
+    /// nothing of the window, so it is refused rather than extrapolated.
+    pub fn to_screen(&self, (x, y): (f64, f64)) -> Result<(f64, f64), String> {
+        let (width, height) = (f64::from(self.width), f64::from(self.height));
+        if !(x.is_finite() && y.is_finite() && (0.0..width).contains(&x) && (0.0..height).contains(&y))
+        {
+            return Err(format!(
+                "screenshot point {x},{y} is outside the {}x{} image it names",
+                self.width, self.height
+            ));
+        }
+        Ok((
+            self.frame.x + x * self.frame.width / width,
+            self.frame.y + y * self.frame.height / height,
+        ))
+    }
+}
+
+/// How far a window may drift between capture and dispatch and still be the same window, and how
+/// closely an accessibility window frame must agree with the window-server bounds of the window an
+/// image photographed for the two to be paired.
+pub const WINDOW_IDENTITY_TOLERANCE: f64 = 4.0;
+
+/// What one window showed, as accessibility reported it, for deciding whether pixels measured on
+/// an image of it still depict the same content.
+///
+/// It is the window's title and its whole captured subtree — structure, roles, text, values,
+/// states, and every frame — with focus removed. Frames are what make it sensitive to scrolling:
+/// content scrolled inside an unchanged window reports its elements at new positions, and
+/// virtualized lists and editors also change which elements exist. Focus is removed because moving
+/// focus repaints a ring, not the layout, and activating an application to click it can move focus
+/// by itself.
+///
+/// It cannot see what accessibility does not report: pixels drawn into a canvas, image, video, or
+/// mirrored surface that exposes one opaque element, content below the capture's depth bound or
+/// beyond its node budget, and changes to elements that report no frame and no text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowContentSignature(SnapshotWindowSummary);
+
+impl WindowContentSignature {
+    pub fn of(window: &Window) -> Self {
+        fn unfocus(node: &mut crate::Node) {
+            node.focused = None;
+            node.children.iter_mut().for_each(unfocus);
+        }
+        let mut root = window.root.clone();
+        unfocus(&mut root);
+        Self(SnapshotWindowSummary {
+            title: window.title.clone(),
+            root,
+        })
+    }
+}
+
+/// The window of a capture that an image with bounds `frame` photographed: the one whose
+/// accessibility frame agrees with them. `None` when no window agrees, or more than one does and
+/// the image cannot be attributed without a guess.
+pub fn window_depicted_by<'a>(windows: &'a [Window], frame: &Rect) -> Option<&'a Window> {
+    let mut matching = windows.iter().filter(|window| {
+        window
+            .root
+            .frame
+            .is_some_and(|root| root.is_close(frame, WINDOW_IDENTITY_TOLERANCE))
+    });
+    match (matching.next(), matching.next()) {
+        (Some(window), None) => Some(window),
+        _ => None,
     }
 }
 
