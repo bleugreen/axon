@@ -2816,6 +2816,12 @@ mod tests {
         ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
             unreachable!()
         }
+        fn screenshot_window_frame(
+            &mut self,
+            _: &AppQuery,
+        ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
+            unreachable!()
+        }
         fn scroll_wheel(
             &mut self,
             _: (f64, f64),
@@ -3419,6 +3425,9 @@ mod tests {
             stale_page_failures: usize,
             point_owner: Option<i32>,
             window_origin: (f64, f64),
+            /// The window-server bounds of the window a screenshot photographs, which the fake's
+            /// screenshots are taken of.
+            capture_frame: axon_core::Rect,
             target_alive: bool,
             denylist: &'static [DenylistEntry],
             /// The window server's modifier state, and whether a keyboard post leaves Command
@@ -3486,6 +3495,7 @@ mod tests {
                     stale_page_failures: 0,
                     point_owner: Some(TEXTEDIT),
                     window_origin: (0.0, 0.0),
+                    capture_frame: rect(0.0, 0.0, 800.0, 600.0),
                     target_alive: true,
                     denylist: background::DENYLIST,
                     // The non-coalesced bit an idle session reports, which is not a held key.
@@ -3780,13 +3790,23 @@ mod tests {
             }
         }
         impl VisualObservationProvider for NativeFake {
+            /// A half-size image of the window, the way a Retina capture downscaled to fit is.
             fn observe_visuals(
                 &mut self,
                 _: &AppQuery,
-                _: bool,
+                screenshot: bool,
                 _: bool,
             ) -> Result<VisualObservation, axon_core::BackendError> {
-                unreachable!()
+                Ok(VisualObservation {
+                    screenshot: screenshot.then(|| axon_core::Screenshot {
+                        bytes: Vec::new(),
+                        media_type: "image/png".into(),
+                        width: 400,
+                        height: 300,
+                        frame: self.capture_frame,
+                    }),
+                    recognized_text: None,
+                })
             }
         }
         impl ReadableStateProvider for NativeFake {
@@ -3811,6 +3831,12 @@ mod tests {
                 Ok(self
                     .find(app)
                     .map(|_| rect(self.window_origin.0, self.window_origin.1, 800.0, 600.0)))
+            }
+            fn screenshot_window_frame(
+                &mut self,
+                app: &AppQuery,
+            ) -> Result<Option<axon_core::Rect>, axon_core::BackendError> {
+                Ok(self.find(app).map(|_| self.capture_frame))
             }
             fn scroll_wheel(
                 &mut self,
@@ -4665,8 +4691,114 @@ mod tests {
             assert_eq!(router.backend.dispatches, vec!["click 150,150".to_string()]);
         }
 
+        /// A click at pixel `(x, y)` of the screenshot `observation` returned.
+        fn screenshot_click(observation: &Value, x: f64, y: f64) -> Value {
+            json!({
+                "target": {
+                    "app": "TextEdit",
+                    "coordinateSpace": "screenshot",
+                    "observation": observation,
+                    "point": {"x": x, "y": y}
+                },
+                "deliveryPolicy": "foregroundPermitted"
+            })
+        }
+
+        fn stale_reason(error: JsonRpcError) -> Value {
+            assert_eq!(error.code, -32003, "{}", error.message);
+            let data = error.data.unwrap();
+            assert_eq!(data["code"], "stale-point");
+            data["reason"].clone()
+        }
+
+        /// The field failure: content scrolled inside a window whose frame never moved, between
+        /// the look a pixel was read from and the click that used it.
         #[test]
-        fn a_window_point_is_offset_by_the_focused_window_and_a_screenshot_point_is_refused() {
+        fn a_screenshot_point_over_content_that_scrolled_since_its_look_posts_nothing() {
+            let mut router = router(NativeFake::new());
+            let observation = ok(&mut router, "look", json!({"app": "TextEdit"}))["since"].clone();
+            router.backend.snapshot.app.windows[0].root.children[0].frame =
+                Some(rect(100.0, -2400.0, 200.0, 5000.0));
+
+            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
+                .unwrap_err();
+
+            assert_eq!(stale_reason(error), "content-changed");
+            assert!(router.backend.dispatches.is_empty());
+            assert!(router.backend.activations.is_empty());
+            assert_eq!(router.backend.pointer, (5.0, 5.0));
+        }
+
+        #[test]
+        fn a_screenshot_point_from_the_current_observation_takes_the_policy_ladder() {
+            let mut router = router(NativeFake::new());
+            let observation = ok(&mut router, "look", json!({"app": "TextEdit"}))["since"].clone();
+
+            let mut quiet = screenshot_click(&observation, 100.0, 75.0);
+            quiet.as_object_mut().unwrap().remove("deliveryPolicy");
+            let refused = ok(&mut router, "click", quiet);
+            assert_eq!(refused["refusal"]["reason"], "foregroundNotPermitted");
+            assert!(router.backend.dispatches.is_empty());
+
+            let result = ok(&mut router, "click", screenshot_click(&observation, 100.0, 75.0));
+            assert_eq!(result["delivery"], "foreground");
+            assert_eq!(result["dispatchSuccess"], true);
+            // A 400x300 image of an 800x600 window: each pixel is two points on each axis.
+            assert_eq!(router.backend.dispatches, vec!["click 200,150".to_string()]);
+        }
+
+        #[test]
+        fn a_screenshot_point_whose_window_moved_is_refused_inside_the_transaction() {
+            let mut router = router(NativeFake::new());
+            let observation = ok(&mut router, "look", json!({"app": "TextEdit"}))["since"].clone();
+            // The accessibility content is unchanged; only the window server places the window
+            // somewhere else, which the frame invariant answers for on its own.
+            router.backend.capture_frame = rect(300.0, 0.0, 800.0, 600.0);
+
+            let error = call(&mut router, "click", screenshot_click(&observation, 100.0, 75.0))
+                .unwrap_err();
+
+            assert_eq!(error.code, -32003);
+            assert!(error.message.contains("screenshot depicts moved"), "{}", error.message);
+            assert!(router.backend.dispatches.is_empty());
+        }
+
+        #[test]
+        fn screenshot_points_without_a_retained_image_are_refused_before_dispatch() {
+            let mut router = router(NativeFake::new());
+
+            let unbound = call(
+                &mut router,
+                "click",
+                json!({"target": {"app": "TextEdit", "coordinateSpace": "screenshot", "x": 1, "y": 2}}),
+            )
+            .unwrap_err();
+            assert_eq!(unbound.code, -32602);
+            assert_eq!(unbound.message, axon_core::UNBOUND_SCREENSHOT_POINT);
+
+            let forgotten = json!(
+                SinceToken::new("com.apple.TextEdit", &axon_core::SnapshotId("gone".into()), 99)
+            );
+            let error = call(&mut router, "click", screenshot_click(&forgotten, 1.0, 2.0))
+                .unwrap_err();
+            assert_eq!(stale_reason(error), "observation-not-retained");
+
+            let imageless =
+                ok(&mut router, "look", json!({"app": "TextEdit", "screenshot": false}))["since"]
+                    .clone();
+            let error = call(&mut router, "click", screenshot_click(&imageless, 1.0, 2.0))
+                .unwrap_err();
+            assert_eq!(stale_reason(error), "observation-has-no-screenshot");
+
+            let current = ok(&mut router, "look", json!({"app": "TextEdit"}))["since"].clone();
+            let outside = call(&mut router, "click", screenshot_click(&current, 400.0, 2.0))
+                .unwrap_err();
+            assert_eq!(outside.code, -32602);
+            assert!(router.backend.dispatches.is_empty());
+        }
+
+        #[test]
+        fn a_window_point_is_offset_by_the_focused_window() {
             let mut backend = NativeFake::new();
             backend.window_origin = (100.0, 50.0);
             let mut router = router(backend);
@@ -4679,18 +4811,6 @@ mod tests {
                 }),
             );
             assert_eq!(router.backend.dispatches, vec!["click 110,70".to_string()]);
-
-            let error = call(
-                &mut router,
-                "click",
-                json!({"target": {"app": "TextEdit", "coordinateSpace": "screenshot", "x": 1, "y": 2}}),
-            )
-            .unwrap_err();
-            assert_eq!(error.code, -32004);
-            assert_eq!(
-                error.data.unwrap()["capability"],
-                "screenshot-coordinate-space"
-            );
         }
 
         #[test]
