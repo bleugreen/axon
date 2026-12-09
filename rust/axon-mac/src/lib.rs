@@ -5117,7 +5117,7 @@ mod tests {
             // The application relaunched: the same name is now another process.
             let mut relaunched = router(NativeFake::new());
             let observation = look_with_screenshot(&mut relaunched);
-            relaunched.backend.apps[0].0 = 4242;
+            relaunched.backend.apps[0].0 = TEXTEDIT + 1;
             let error = call(
                 &mut relaunched,
                 "click",
