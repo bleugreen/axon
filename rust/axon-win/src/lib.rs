@@ -1001,6 +1001,7 @@ impl<
 
     /// Dispatches one action at the selected rung, inside a foreground transaction when the rung is
     /// the foreground one.
+    #[allow(clippy::too_many_arguments)]
     fn foreground_dispatch(
         &mut self,
         policy: DeliveryPolicy,

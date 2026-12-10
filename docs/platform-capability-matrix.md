@@ -67,6 +67,17 @@ Locations below are stable source files rather than line numbers. A “success r
 | N-W | `excluded_tools_have_structured_errors_before_backend_dispatch` covers `navigate`, `windows`, `tabs`, `permit`, and `drag`: `-32004`, capability-specific data, reason `not-implemented`; `capture_queries` remains empty. | `rust/axon-win/src/lib.rs` `EXCLUDED` guard precedes validation, capture, and backend routing. | Runtime health is irrelevant: these tools are statically absent. |
 | N-L | `unimplemented_tools_have_structured_errors_before_backend_dispatch` covers `navigate`, `windows`, `tabs`, `permit`, `drag`, and `scroll`: `-32004`, capability-specific data, reason `not-implemented`; scroll dispatch count remains zero. | `rust/axon-linux/src/lib.rs` `EXCLUDED` guard precedes validation and backend routing. | Runtime health is irrelevant: these tools are statically absent. |
 
+## Input completion
+
+Every posted click, keystroke, and wheel burst runs the shared input completion barrier (`rust/axon-core/src/input_settle.rs`, called from `dispatch_in_foreground` and the macOS application rung) and reports `inputSettlement`. What it can observe differs by platform:
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| focused-state reader | Accessibility: `AXFocusedUIElement` of the target process (or the frontmost one), its `AXValue` length and digest, `AXNumberOfCharacters` as the secure-field fallback, `AXSelectedTextRange` | none yet (UIA `TextPattern` is the follow-up) | none yet (AT-SPI `Text` is the follow-up) |
+| what a post waits for | the predicted effect, stillness, or the 1 s cap | the 40 ms floor, reported `unobservable` | the 40 ms floor, reported `unobservable` |
+
+The macOS reader's basis was measured on bgsrv-mac for axn/274 (Safari 26.6 text and `type=number` inputs, an AppKit `NSTextField`). All three attributes are exposed and track select-all, typing, and Tab. An effect was readable 1 to 15 ms after the matching DOM or AppKit event, and one read cost 0.4 ms on average. The system-wide `AXFocusedUIElement` answered nothing in the same session, so the reader asks the application element.
+
 ## Linux session distinctions
 
 Observing input and delivering it are separate questions on this platform, and they are asked separately. Delivery needs XTEST and an EWMH window manager; observation needs the RECORD extension and nothing else X11 offers, so a session with neither a window manager nor XTEST can still record what the user types. Naming what is under a screen point needs only a display, because the process is read from the client's own `_NET_WM_PID` rather than from the manager's client list. Wayland refuses all three, and refuses observation for its own reason: there is no listen-only global input protocol to ask for, by design.

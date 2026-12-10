@@ -289,6 +289,40 @@ Every action result carries four stable top-level fields alongside `success`,
 that carried it, whether the mechanism accepted it (`dispatchSuccess`), and a
 `refusal` when Axon declined to act.
 
+#### Input completion
+
+A `click`, `keyboard`, or wheel `scroll` that posts input returns once its
+effect was **observed or bounded**, not the moment its events were posted.
+Posting only hands events to the window server; the target consumes them later,
+and WebKit applies a select-all a few milliseconds after its keydown. Returning
+at the post let the next action race the previous one's effect: a mousedown
+overtaking keystrokes still queued for WebContent, or typing landing before a
+select-all applied (axn/273).
+
+Before posting, Axon reads the focused element of the target (its identity,
+value length, a digest of the value, and its selection) and predicts what the
+input will do: a typed burst moves the caret and lengthens the value, a
+select-all chord selects the whole value, Tab moves focus or changes the value.
+After posting it polls the element until the prediction holds, the state holds
+still, or a bound passes, and reports how it ended as `inputSettlement`:
+
+| status | meaning |
+| --- | --- |
+| `effectObserved` | a read showed the predicted effect |
+| `quiescent` | the state held still; `expectationMet` says whether it matched the prediction (an input with no prediction, such as a click, reports `true` once still) |
+| `unobservable` | nothing could be read, so only a short floor was waited; a wheel is never read |
+| `timedOut` | the state was still changing at the one-second cap |
+
+`inputSettlement` also names the `expectation` it waited for, `elapsedMs`, and
+`reads`. It is evidence, never a verdict: no status changes `success`,
+`dispatchSuccess`, or a refusal. The wait runs inside the delivery transaction,
+before the pointer and the prior application are restored, so keys still queued
+for the target cannot land in the application being handed back. The field
+contents themselves never leave the daemon. An `AXPress` click is a synchronous
+accessibility action, not posted input, and carries no settlement. macOS reads
+the focused element through Accessibility; Windows and Linux do not read it yet
+and always report `unobservable` after the floor.
+
 The rung names what actually happened, classified by observable side effect
 rather than by the API that produced it:
 
