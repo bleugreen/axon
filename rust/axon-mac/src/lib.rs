@@ -9,8 +9,9 @@ use axon_core::{
     SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection, SinceToken, Snapshot,
     SnapshotHandle, TextLocationResolver, TextLocationSource, TextLocationTarget,
     TextRecognitionProvider, ToolDispatcher, WINDOW_IDENTITY_TOLERANCE, WindowContentSignature,
-    classify_semantic_diff, dispatch_in_foreground, goal_success, look_since_response,
-    pointer_target_is_point, prepare_run, select_delivery, window_depicted_by,
+    FocusScope, PostedInput, classify_semantic_diff, dispatch_in_foreground, goal_success,
+    look_since_response, pointer_target_is_point, prepare_run, read_input_baseline,
+    select_delivery, settle_posted_input, window_depicted_by,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -919,12 +920,17 @@ impl<
         let tool = action.tool();
         let verification =
             json!({"verified": false, "reason": format!("{tool} has no declared postcondition")});
+        let posted = match action {
+            PointerAction::Click => PostedInput::Click,
+            PointerAction::Wheel(_) => PostedInput::Wheel,
+        };
         let mut result = self.foreground_dispatch(
             policy,
             &candidate,
             foreground,
             // The HID tap drives the real cursor, so the transaction puts it back.
             true,
+            Some(posted),
             verification,
             move |backend| {
                 let (fresh, stale) = match &target {
@@ -985,6 +991,10 @@ impl<
         verification: Value,
     ) -> Result<Value, JsonRpcError> {
         let modifiers_before = self.backend.modifier_state();
+        // The same barrier the foreground rung runs, read in the process the keys were posted to.
+        let scope = FocusScope::Process(i64::from(process.process_identifier));
+        let posted = PostedInput::from(intent);
+        let baseline = read_input_baseline(&mut self.backend, scope, posted);
         let dispatched = self.backend.dispatch_application_keyboard(process, intent);
         let readback = Some((
             modifiers_before,
@@ -996,6 +1006,7 @@ impl<
             Err(BackgroundDispatchError::Stale(reason)) => return Err(rpc_error(-32003, reason)),
             Err(BackgroundDispatchError::Backend(error)) => return Err(backend_error(error)),
         };
+        let settlement = settle_posted_input(&mut self.backend, scope, posted, baseline);
         // This rung is defined by what it does not do. A dispatch across which the foreground
         // changed was not background delivery, whatever it managed to deliver. The pointer is
         // reported and not judged: keystrokes touch no pointing device.
@@ -1025,6 +1036,7 @@ impl<
                 json!("the foreground application changed across the dispatch"),
             );
         }
+        object.insert("inputSettlement".into(), json!(settlement));
         DeliveryOutcome::dispatched(policy, DeliveryRung::Application).merge_into(object);
         stamp_modifier_readback(&mut result, "backgroundDelivery", readback);
         Ok(result)
@@ -1382,6 +1394,7 @@ impl<
                     // Keyboard input never touches the cursor, and capturing a pointer it does not
                     // move would report a restoration that never happened.
                     false,
+                    Some(PostedInput::from(intent)),
                     verification,
                     move |backend| {
                         let before = backend.modifier_state();
@@ -1642,16 +1655,22 @@ impl<
     /// target that moved, and it returns any detail of its own to merge into the result. Either way
     /// the transaction hands the session back, and its cleanup evidence travels with what the
     /// caller receives.
+    ///
+    /// `posted` is the input `body` posts. Its input completion barrier runs inside the
+    /// transaction and is reported as `inputSettlement`; it never changes `success`.
+    #[allow(clippy::too_many_arguments)]
     fn foreground_dispatch(
         &mut self,
         policy: DeliveryPolicy,
         candidate: &DeliveryCandidate,
         target: ForegroundTarget<'_>,
         restores_pointer: bool,
+        posted: Option<PostedInput<'_>>,
         verification: Value,
         body: impl FnOnce(&mut B) -> Result<Value, JsonRpcError>,
     ) -> Result<Value, JsonRpcError> {
-        let dispatch = dispatch_in_foreground(&mut self.backend, target, restores_pointer, body);
+        let dispatch =
+            dispatch_in_foreground(&mut self.backend, target, restores_pointer, posted, body);
         let mut cleanup = dispatch.cleanup;
         if let Some(evidence) = self.backend.take_activation_evidence() {
             cleanup.message = Some(match cleanup.message.take() {
@@ -1692,6 +1711,9 @@ impl<
         });
         if let (Some(object), Value::Object(detail)) = (result.as_object_mut(), detail) {
             object.extend(detail);
+        }
+        if let (Some(object), Some(settlement)) = (result.as_object_mut(), dispatch.settlement) {
+            object.insert("inputSettlement".into(), json!(settlement));
         }
         Ok(delivered(result, policy, candidate.rung))
     }
