@@ -4140,6 +4140,44 @@ mod tests {
     }
 
     #[test]
+    fn foreground_keyboard_reports_an_unobservable_settlement_without_a_focus_reader() {
+        // AT-SPI's focused text is not read yet, so the input barrier can only wait its floor,
+        // and says so rather than claiming an effect it never saw.
+        let mut router = Router::new(transactional_backend());
+        let candidate = DeliveryCandidate::available(
+            DeliveryRung::Foreground,
+            DeliveryCapability::GlobalInput,
+            "XTest keyboard",
+        );
+        let result = router
+            .foreground_dispatch(
+                ForegroundDispatch {
+                    policy: DeliveryPolicy::ForegroundPermitted,
+                    candidate: &candidate,
+                    target: ForegroundTarget::Application(APP_IDENTITY),
+                    restores_pointer: false,
+                    posted: Some(PostedInput::Text("x")),
+                    verification: json!({"verified": false}),
+                    resolution: None,
+                },
+                |backend| {
+                    backend.keyboard(
+                        &AppQuery {
+                            process_id: None,
+                            name: Some("App".into()),
+                            identifier: None,
+                        },
+                        KeyboardIntent::Text("x"),
+                    )
+                },
+            )
+            .expect("a proved activation dispatches");
+        assert_eq!(result["inputSettlement"]["status"], json!("unobservable"));
+        assert_eq!(result["inputSettlement"]["reads"], json!(0));
+        assert_eq!(result["dispatchSuccess"], json!(true));
+    }
+
+    #[test]
     fn a_verified_goal_is_what_makes_a_foreground_dispatch_successful() {
         // The other half of the same rule, so the assertion above cannot be satisfied by a
         // `success` that is simply hardwired false. A postcondition that verified promotes the
