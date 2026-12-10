@@ -26,7 +26,16 @@ struct CaptureWindow {
     frame: Rect,
 }
 
-fn window_for_pid(pid: i32) -> Result<CaptureWindow, BackendError> {
+/// One entry of the window server's on-screen list, front to back.
+struct ListedWindow {
+    owner: Option<i64>,
+    layer: Option<i64>,
+    id: Option<u32>,
+    /// `None` when the entry carries no usable, non-empty bounds.
+    frame: Option<Rect>,
+}
+
+fn on_screen_windows() -> Result<Vec<ListedWindow>, BackendError> {
     let windows = Owned::new(
         unsafe {
             CGWindowListCopyWindowInfo(
@@ -36,47 +45,66 @@ fn window_for_pid(pid: i32) -> Result<CaptureWindow, BackendError> {
         },
         "list on-screen windows",
     )?;
+    let mut listed = Vec::new();
     for index in 0..unsafe { CFArrayGetCount(windows.0) } {
         let dictionary = unsafe { CFArrayGetValueAtIndex(windows.0, index) };
         if dictionary.is_null() {
             continue;
         }
-        let owner = dictionary_number(dictionary, unsafe { kCGWindowOwnerPID });
-        let layer = dictionary_number(dictionary, unsafe { kCGWindowLayer });
-        if owner == Some(i64::from(pid)) && layer == Some(0) {
-            let id = dictionary_number(dictionary, unsafe { kCGWindowNumber })
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or_else(|| op("resolve capture window", "window has no numeric identifier"))?;
-            let bounds = unsafe { CFDictionaryGetValue(dictionary, kCGWindowBounds) };
-            let mut frame = CGRect {
-                origin: CGPoint { x: 0.0, y: 0.0 },
-                size: CGSize {
-                    width: 0.0,
-                    height: 0.0,
-                },
-            };
-            if bounds.is_null()
-                || !unsafe { CGRectMakeWithDictionaryRepresentation(bounds, &mut frame) }
-                || frame.size.width <= 0.0
-                || frame.size.height <= 0.0
-            {
-                return Err(op("resolve capture window", "window has no valid bounds"));
-            }
-            return Ok(CaptureWindow {
-                id,
-                frame: Rect {
-                    x: frame.origin.x,
-                    y: frame.origin.y,
-                    width: frame.size.width,
-                    height: frame.size.height,
-                },
-            });
-        }
+        let bounds = unsafe { CFDictionaryGetValue(dictionary, kCGWindowBounds) };
+        let mut frame = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize {
+                width: 0.0,
+                height: 0.0,
+            },
+        };
+        let valid = !bounds.is_null()
+            && unsafe { CGRectMakeWithDictionaryRepresentation(bounds, &mut frame) }
+            && frame.size.width > 0.0
+            && frame.size.height > 0.0;
+        listed.push(ListedWindow {
+            owner: dictionary_number(dictionary, unsafe { kCGWindowOwnerPID }),
+            layer: dictionary_number(dictionary, unsafe { kCGWindowLayer }),
+            id: dictionary_number(dictionary, unsafe { kCGWindowNumber })
+                .and_then(|value| u32::try_from(value).ok()),
+            frame: valid.then_some(Rect {
+                x: frame.origin.x,
+                y: frame.origin.y,
+                width: frame.size.width,
+                height: frame.size.height,
+            }),
+        });
     }
-    Err(op(
-        "resolve capture window",
-        "application owns no on-screen layer-zero window",
-    ))
+    Ok(listed)
+}
+
+fn window_for_pid(pid: i32) -> Result<CaptureWindow, BackendError> {
+    let window = on_screen_windows()?
+        .into_iter()
+        .find(|window| window.owner == Some(i64::from(pid)) && window.layer == Some(0))
+        .ok_or_else(|| {
+            op(
+                "resolve capture window",
+                "application owns no on-screen layer-zero window",
+            )
+        })?;
+    let id = window
+        .id
+        .ok_or_else(|| op("resolve capture window", "window has no numeric identifier"))?;
+    let frame = window
+        .frame
+        .ok_or_else(|| op("resolve capture window", "window has no valid bounds"))?;
+    Ok(CaptureWindow { id, frame })
+}
+
+/// The current bounds of the window the window server numbers `id`: `Ok(None)` when it is no
+/// longer on screen (closed, minimized, or hidden), an error only when the list cannot be read.
+pub(crate) fn window_bounds(id: u32) -> Result<Option<Rect>, BackendError> {
+    Ok(on_screen_windows()?
+        .into_iter()
+        .find(|window| window.id == Some(id))
+        .and_then(|window| window.frame))
 }
 
 fn dictionary_number(dictionary: *const c_void, key: CFStringRef) -> Option<i64> {
@@ -198,6 +226,8 @@ pub(crate) fn screen_capture_enabled() -> bool {
 pub(crate) struct CapturedWindow {
     image: Owned,
     frame: Rect,
+    /// The window server's number for the photographed window.
+    pub(crate) id: u32,
 }
 
 pub(crate) fn capture(pid: i32) -> Result<CapturedWindow, BackendError> {
@@ -224,6 +254,7 @@ pub(crate) fn capture(pid: i32) -> Result<CapturedWindow, BackendError> {
     Ok(CapturedWindow {
         image,
         frame: window.frame,
+        id: window.id,
     })
 }
 

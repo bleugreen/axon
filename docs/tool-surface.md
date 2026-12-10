@@ -321,11 +321,11 @@ location carries the owning process; a point carries one only when its `app` is
 named. A bare screen point cannot be bound to a window without guessing, so
 under `backgroundOnly` it is refused rather than delivered globally.
 
-A point Axon *derived* — from recognized text, or from a `window` or `screenshot`
-coordinate — carries more than an application: it also remembers the window frame
-its coordinates were computed against. That provenance is what lets delivery ask,
-immediately before dispatch, whether the coordinates still mean what they meant
-when they were computed.
+A point Axon *derived* from an image — a `screenshot` coordinate, or recognized
+text on Linux — carries more than an application: it also remembers the window
+frame its coordinates were computed against. That provenance is what lets delivery
+ask, immediately before dispatch, whether the coordinates still mean what they
+meant when they were computed.
 
 The question is about one specific window, not about the application. Such a point
 means "this position inside *that* window", so delivery requires the application to
@@ -347,12 +347,111 @@ is not treated as evidence in either direction, since refusing on an unanswered
 query would ground a working action on a transient fault. A point the caller
 supplied has no provenance to check, and is unaffected.
 
+On macOS the frame check guards `screenshot` points: the window server is asked
+for the current bounds of the photographed window itself, by the number capture
+recorded with the image.
+Recognized text and `window` coordinates are proved only to land over a window of
+the named application's process.
+
 On Linux the same rule is enforced through the native window identity rather than
 through its geometry: capture reports which window it photographed, and the guard
 asks the X server for that window's current rectangle. Recognized text whose
 capture could not state its source window is refused rather than validated against
 an inferred one — asking which window contains the point today is the guess this
 rule exists to remove.
+
+### Screenshot points name their observation
+
+A window that has not moved can still show something else. Content scrolls inside
+it, a find bar closes and the editor under it re-scrolls, a list reloads: the frame
+check above passes, and the same pixel now depicts a different line. A screenshot
+pixel therefore means something only against one particular picture, and a
+`screenshot` point has to say which picture that was. It names the observation
+whose image it was measured on with `observation`, the `since` token that `look`
+returned beside the screenshot:
+
+```json
+{"app": "Firefox", "coordinateSpace": "screenshot", "observation": "obs-…", "point": {"x": 640, "y": 360}}
+```
+
+`observation` may sit on the point or on the target object around it, with the
+same precedence as `app` and `coordinateSpace`. It is required for `screenshot`
+coordinates and refused for `screen` and `window` ones, which are not measured on
+an image. A `screenshot` point without it is malformed (`-32602`) rather than
+converted through whatever screenshot is newest.
+
+A token names an observation only inside the daemon instance that issued it. Each
+instance starts its observation numbering at an unpredictable point, so a daemon
+that restarts and captures in the same order does not re-issue an old token, and
+a point carried across a restart is refused rather than resolved against a newer
+image. For the same reason a screenshot point never replays: `save` refuses to
+export a history range containing a screenshot-point action, naming the record,
+so the caller either saves a range that excludes it or acts on a semantic name.
+Converting the pixel to a screen point instead would produce exactly the unbound
+coordinate this contract exists to prevent.
+
+The daemon keeps each observation it returned for as long as it runs. When a
+`look` returns a screenshot, it also records the window server's number for the
+photographed window and a content signature of that window. The window is the
+one whose accessibility frame agrees with the photographed bounds, and its
+signature comes from a complete capture of it alone. The look's own capture serves
+when it was taken to the full depth and the window came out complete. Otherwise,
+because the caller passed `childDepth` or the application's other windows used
+up the shared node budget, the window is captured again on its own, from a fresh
+budget and to the full depth. The signature is the window's title plus its whole
+subtree: structure, roles, text, values, enabled and editable states, and every
+element frame. Focus is left out, because moving focus repaints a ring rather
+than the layout, and activating the application to click it can move focus by
+itself. A capture that is still cut off by the depth or node limit has no
+signature at all. Comparing two partial captures proves only that the parts that
+were read did not change, so "nothing to compare" is refused rather than passed.
+
+A screenshot point converts through that observation's own encoded image size and
+photographed frame. Before anything is activated, the photographed window must
+still be on screen at that frame and hold the point, and a fresh solo capture of
+it must have the recorded signature. Both checks run again inside the dispatch
+transaction, after activation has settled and immediately before the post,
+together with the check that the point is over the named application. Activating
+an application can itself scroll or move what it shows, for example an editor
+scrolling to its caret.
+
+A failed check refuses the point with `-32003`, whose `data` carries
+`code: "stale-point"`, the `observation`, and a `reason`; a refusal inside the
+transaction also carries the `foreground` hand-back evidence. Nothing is posted
+in either case. The remedy is the same for every reason: call `look` again and
+measure on its screenshot, or target a semantic name.
+
+| `reason` | Meaning |
+| --- | --- |
+| `observation-not-retained` | This daemon issued no observation by that token, or issued it before a restart. |
+| `observation-has-no-screenshot` | The observation returned no image, such as a `screenshot: false` look or a `since` change check. |
+| `observation-of-another-process` | The token's observation depicts a different process from the one `app` names now, for example after a relaunch. |
+| `source-window-unattributed` | The observation's image could not be paired with exactly one accessibility window. |
+| `content-unverifiable` | The photographed window could not be captured completely, either when the image was taken or now. |
+| `content-changed` | The photographed window's content signature differs, or no accessibility window is at its frame any more. |
+| `window-moved` | The photographed window is on screen at a different frame, or no longer holds the point. |
+| `window-gone` | The photographed window is no longer on screen: closed, minimized, or hidden. A window list that cannot be read is not counted either way. |
+
+The signature detects what accessibility reports: scrolling (scrolled content
+reports its elements at new frames, and virtualized editors and lists also change
+which elements exist), reflow, elements appearing or disappearing, changed text,
+values, and titles, and a window that moved or resized. It cannot detect what
+accessibility does not describe. That includes pixels drawn into a canvas, image,
+video, game, remote desktop, or mirrored device that exposes one opaque element,
+and elements that report neither a frame nor text. In the other direction, two
+kinds of window refuse every screenshot point, and a semantic name is the path
+there. One is a window whose accessibility content changes continuously, such as
+a ticking timer. The other is a window too large to capture within the depth and
+node limits, such as a very long web page. Each screenshot-point action costs two
+solo captures of the photographed window: one before activation and one
+immediately before the post.
+
+Passing the checks is a statement about the window, not about the pixel: the
+window is as it was pictured. A screenshot point is still a coordinate with no
+element identity, and it does not identify a caret position. After clicking into a
+code editor, look again to confirm the caret line before typing. The window-frame
+check and the content check are separate invariants, and neither stands in for
+the other.
 
 A refusal is an action result, not a transport error: the request was well
 formed and the target resolved, and the daemon declined. It carries a stable
@@ -418,7 +517,10 @@ coordinates may explicitly use `screen`, `window`, or `screenshot` coordinate
 spaces. `screen` and `window` coordinates are logical macOS points, the same units
 used by Accessibility frames and dispatched `CGEvent` locations. `screenshot`
 coordinates are pixels in the encoded image returned by `look`, after Retina
-capture and any downscaling. Each space converts through a specific window, and
+capture and any downscaling, and a `screenshot` point names that look's `since`
+token as `observation` (see "Screenshot points name their observation" above).
+Only the macOS daemon accepts point targets; Linux and Windows refuse them. Each
+space converts through a specific window, and
 which one is part of the contract: `window` coordinates convert through the
 application's frontmost window, while `screenshot` coordinates convert through the
 window the image actually depicts, which capture records with the image. Those are
@@ -429,8 +531,8 @@ recognized text and no screenshot-space conversion, because there is no safe gue
 to make. Axon converts screenshot pixels using the encoded
 image-to-window ratios independently on each axis; callers must not assume a
 fixed 2x scale. For example, the center of a 1280 by 720 encoded image is
-`{x: 640, y: 360, coordinateSpace: "screenshot"}` regardless of the window's
-logical size. Legacy point payloads without `coordinateSpace` remain logical
+`{x: 640, y: 360, coordinateSpace: "screenshot", observation: <since>}` regardless
+of the window's logical size, and a pixel outside the image is refused. Legacy point payloads without `coordinateSpace` remain logical
 screen points for wire compatibility. Semantic-name-derived pointer events are hit-tested
 again immediately before dispatch and fail closed if the intended element moved,
 is occluded, or cannot be resolved. Explicit point targets carry no intended

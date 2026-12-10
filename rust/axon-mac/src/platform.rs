@@ -1087,6 +1087,53 @@ impl NativeInput for MacBackend {
             .into_iter()
             .find_map(|name| attribute(root.0, name).and_then(|window| frame(window.0))))
     }
+    fn photographed_window_frame(&mut self, window: u32) -> Result<Option<Rect>, BackendError> {
+        window_capture::window_bounds(window)
+    }
+    /// Only the window is walked, from a fresh node budget and to the full depth, so neither the
+    /// application's other windows nor a caller's display bound can starve it. The native elements
+    /// are dropped: this capture is evidence, not the handle cache semantic names resolve through.
+    fn capture_window_at(
+        &mut self,
+        process: i32,
+        at: Rect,
+    ) -> Result<Option<Window>, BackendError> {
+        if !self.accessibility_enabled() {
+            return Err(cap(
+                Capability::Capture,
+                "Accessibility permission is not granted",
+            ));
+        }
+        let root = Owned(unsafe { AXUIElementCreateApplication(process) });
+        if root.0.is_null() {
+            return Err(op(
+                "capture window",
+                "AXUIElementCreateApplication returned null",
+            ));
+        }
+        let windows = attribute(root.0, "AXWindows")
+            .ok_or_else(|| op("capture window", "application exposes no AXWindows"))?;
+        if unsafe { CFGetTypeID(windows.0) } != unsafe { CFArrayGetTypeID() } {
+            return Err(op("capture window", "AXWindows was not an array"));
+        }
+        let entries = (0..unsafe { CFArrayGetCount(windows.0) })
+            .map(|index| unsafe { CFArrayGetValueAtIndex(windows.0, index) })
+            .filter(|element| !element.is_null())
+            .map(|element| Owned(unsafe { CFRetain(element) }));
+        let mut matching = application_windows(entries, |entry| text_attribute(entry.0, "AXRole"))
+            .filter(|element| {
+                frame(element.0)
+                    .is_some_and(|frame| frame.is_close(&at, axon_core::WINDOW_IDENTITY_TOLERANCE))
+            });
+        let (Some(element), None) = (matching.next(), matching.next()) else {
+            return Ok(None);
+        };
+        let node = capture_node(element, 0, MAX_DEPTH, &mut 0).node;
+        Ok(Some(Window {
+            title: node.title.clone(),
+            root: node,
+        }))
+    }
     fn scroll_wheel(
         &mut self,
         point: (f64, f64),
@@ -1186,6 +1233,7 @@ impl VisualObservationProvider for MacBackend {
         Ok(VisualObservation {
             screenshot: screenshot.then(|| captured.screenshot()).transpose()?,
             recognized_text: screen_text.then(|| captured.recognize_text()).transpose()?,
+            window: Some(captured.id),
         })
     }
 }

@@ -72,6 +72,12 @@ pub enum ActionHistoryError {
     UnknownRangeBoundary { label: &'static str, id: String },
     #[error("History range starts after it ends: from {from} to {to}")]
     ReversedRange { from: String, to: String },
+    #[error(
+        "history record {id} ({method}) targets a screenshot point, which names a look \
+         observation that will not exist when the script replays; save a range that excludes it \
+         with from and to, or act on a semantic name so the step can replay"
+    )]
+    NonReplayableScreenshotPoint { id: String, method: String },
     #[error(transparent)]
     Codec(#[from] AxnError),
     #[error("could not write history export to {path}: {source}")]
@@ -353,6 +359,20 @@ impl ActionHistoryStore {
             if let Some(action) =
                 history_action(record, include_reads, &action_id, &workflow_inputs)
             {
+                // A screenshot pixel has no screen-space or semantic equivalent that stays true
+                // once its observation is gone, so it is refused rather than exported as a step
+                // that could only fail, or be converted into an unbound coordinate.
+                if ["target", "from", "to"].into_iter().any(|key| {
+                    action
+                        .params
+                        .get(key)
+                        .is_some_and(crate::targets_screenshot_space)
+                }) {
+                    return Err(ActionHistoryError::NonReplayableScreenshotPoint {
+                        id: record.id.clone(),
+                        method: record.method.clone(),
+                    });
+                }
                 actions.push(action);
             }
         }
@@ -680,6 +700,36 @@ mod tests {
             store.export_script("s", false, Some(&second.id), Some(&first.id), None),
             Err(ActionHistoryError::ReversedRange { .. })
         ));
+    }
+
+    #[test]
+    fn screenshot_point_steps_refuse_export_and_a_range_excluding_them_saves() {
+        let store = ActionHistoryStore::default();
+        let before = store
+            .record(&request("type", json!({})), &success(), "s", None)
+            .unwrap();
+        let pixel = store
+            .record(
+                &request(
+                    "click",
+                    json!({"target": {"app": "Firefox", "coordinateSpace": "screenshot",
+                                      "observation": "obs-41.73.1", "point": {"x": 1, "y": 2}}}),
+                ),
+                &success(),
+                "s",
+                None,
+            )
+            .unwrap();
+        match store.export_script("s", false, None, None, None) {
+            Err(ActionHistoryError::NonReplayableScreenshotPoint { id, method }) => {
+                assert_eq!((id.as_str(), method.as_str()), (pixel.id.as_str(), "click"));
+            }
+            other => panic!("expected a screenshot-point refusal, got {other:?}"),
+        }
+        let saved = store
+            .export_script("s", false, None, Some(&before.id), None)
+            .unwrap();
+        assert_eq!(saved.action_count, 1);
     }
 
     #[test]

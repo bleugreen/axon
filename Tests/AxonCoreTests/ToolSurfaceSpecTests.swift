@@ -52,6 +52,10 @@ import Testing
     #expect(flatPoint?["description"]?.stringValue?.contains("platform accessibility coordinate system") == true)
     #expect(flatPoint?["description"]?.stringValue?.contains("encoded image") == true)
     #expect(flatPoint?["properties"]?["coordinateSpace"]?["description"]?.stringValue?.contains("encoded-image pixels") == true)
+    // A screenshot coordinate names the observation it was measured on, wherever the point says it.
+    #expect(flatPoint?["properties"]?["observation"]?["type"] == .string("string"))
+    #expect(wrappedPoint?["properties"]?["observation"]?["type"] == .string("string"))
+    #expect(flatPoint?["description"]?.stringValue?.contains("stale-point") == true)
 
     let textLocation = clickTarget?["anyOf"]?[3]?["properties"]?["location"]
     #expect(textLocation?["required"] == .array([.string("app"), .string("text")]))

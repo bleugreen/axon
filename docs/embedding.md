@@ -157,7 +157,9 @@ of exactly the thing this section rules out.
 
 Any request may carry a `_session` string, which records the call under a named history session
 that `save` exports as a [`.axn` file](axn.md). That is how a script authors a replayable recording
-of what it just did.
+of what it just did. A screenshot-point action is the one exception: it names an observation that
+only the issuing daemon holds, so `save` refuses a range containing one and names the record,
+rather than writing a step that can never replay.
 
 Everything else in this document is lifecycle and status. Those use local CLI-to-daemon IPC only:
 a mode-0600 Unix socket on macOS and Linux, and a DACL'd named pipe restricted to the current
