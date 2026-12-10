@@ -350,4 +350,18 @@ pub trait PlatformBackend {
             diagnostic: None,
         })
     }
+
+    /// The focused element of `scope`, as the input completion barrier compares it.
+    ///
+    /// `None` means nothing could be read, and the barrier then waits only its floor. A backend
+    /// with no reader keeps this default.
+    fn focused_input_state(&mut self, scope: crate::FocusScope) -> Option<crate::FocusedInputState> {
+        let _ = scope;
+        None
+    }
+
+    /// The modifier whose chord with `a` selects all text on this platform.
+    fn select_all_modifier(&self) -> crate::Modifier {
+        crate::Modifier::Control
+    }
 }
