@@ -3613,6 +3613,94 @@ mod tests {
             /// logically held in it, the way a chord with flags but no modifier keys did.
             modifiers: ModifierState,
             leaks_command: bool,
+            /// Text fields whose focused state the input barrier reads. `None` reads nothing.
+            fields: Option<FakeFields>,
+            /// Every focused-state read, by the scope it asked for.
+            focus_reads: Vec<FocusScope>,
+        }
+
+        /// Fields that apply a posted input only after a few reads, the way WebKit applies a
+        /// select-all after its keydown has already been consumed.
+        struct FakeFields {
+            /// Element identity, value, and the point a click focuses it at.
+            fields: Vec<(u64, String, (f64, f64))>,
+            focused: usize,
+            selection: (usize, usize),
+            /// Reads after a post before its effect is visible.
+            lag_reads: usize,
+            pending: Vec<(usize, FakeEffect)>,
+        }
+
+        enum FakeEffect {
+            Click((f64, f64)),
+            Key(String),
+            Text(String),
+        }
+
+        impl FakeFields {
+            fn new(lag_reads: usize) -> Self {
+                Self {
+                    fields: vec![
+                        (1, "OLD NAME xyz".into(), (150.0, 120.0)),
+                        (2, "999".into(), (150.0, 170.0)),
+                    ],
+                    focused: 0,
+                    selection: (0, 0),
+                    lag_reads,
+                    pending: Vec::new(),
+                }
+            }
+
+            fn post(&mut self, effect: FakeEffect) {
+                self.pending.push((self.lag_reads, effect));
+            }
+
+            fn apply(&mut self, effect: FakeEffect) {
+                let length = |fields: &Self| fields.fields[fields.focused].1.chars().count();
+                match effect {
+                    FakeEffect::Click(point) => {
+                        if let Some(index) = self.fields.iter().position(|field| field.2 == point) {
+                            self.focused = index;
+                            self.selection = (length(self), 0);
+                        }
+                    }
+                    FakeEffect::Key(key) if key == "cmd+a" => self.selection = (0, length(self)),
+                    FakeEffect::Key(key) if key == "Tab" => {
+                        self.focused = (self.focused + 1) % self.fields.len();
+                        self.selection = (0, length(self));
+                    }
+                    FakeEffect::Key(_) => {}
+                    FakeEffect::Text(text) => {
+                        let (at, selected) = self.selection;
+                        let value: Vec<char> = self.fields[self.focused].1.chars().collect();
+                        let mut typed: String = value[..at].iter().collect();
+                        typed.push_str(&text);
+                        typed.extend(&value[at + selected..]);
+                        self.fields[self.focused].1 = typed;
+                        self.selection = (at + text.chars().count(), 0);
+                    }
+                }
+            }
+
+            fn read(&mut self) -> axon_core::FocusedInputState {
+                let mut landed = Vec::new();
+                for (left, _) in &mut self.pending {
+                    *left = left.saturating_sub(1);
+                }
+                while self.pending.first().is_some_and(|(left, _)| *left == 0) {
+                    landed.push(self.pending.remove(0).1);
+                }
+                for effect in landed {
+                    self.apply(effect);
+                }
+                let (element, value, _) = &self.fields[self.focused];
+                axon_core::FocusedInputState {
+                    element: Some(*element),
+                    value_length: Some(value.chars().count()),
+                    value_digest: Some(value.bytes().map(u64::from).sum()),
+                    selection: Some(self.selection),
+                }
+            }
         }
 
         impl NativeFake {
@@ -3686,6 +3774,8 @@ mod tests {
                         hid_system: 0x2000_0000,
                     },
                     leaks_command: false,
+                    fields: None,
+                    focus_reads: Vec::new(),
                 }
             }
 
@@ -3891,6 +3981,9 @@ mod tests {
                 self.dispatches
                     .push(format!("click {},{}", point.0, point.1));
                 self.pointer = point;
+                if let Some(fields) = &mut self.fields {
+                    fields.post(FakeEffect::Click(point));
+                }
                 Ok(())
             }
             fn pointer_drag(
@@ -3907,6 +4000,12 @@ mod tests {
                 intent: KeyboardIntent<'_>,
             ) -> Result<(), axon_core::BackendError> {
                 self.dispatches.push(format!("hid {}", intent.as_str()));
+                if let Some(fields) = &mut self.fields {
+                    fields.post(match intent {
+                        KeyboardIntent::Text(text) => FakeEffect::Text(text.into()),
+                        KeyboardIntent::Key(key) => FakeEffect::Key(key.into()),
+                    });
+                }
                 if self.leaks_command {
                     self.modifiers.combined_session |= input::FLAG_COMMAND;
                     self.modifiers.hid_system |= input::FLAG_COMMAND;
@@ -3954,6 +4053,16 @@ mod tests {
             fn move_pointer(&mut self, to: (f64, f64)) -> Result<bool, axon_core::BackendError> {
                 self.pointer = to;
                 Ok(true)
+            }
+            fn focused_input_state(
+                &mut self,
+                scope: FocusScope,
+            ) -> Option<axon_core::FocusedInputState> {
+                self.focus_reads.push(scope);
+                self.fields.as_mut().map(FakeFields::read)
+            }
+            fn select_all_modifier(&self) -> axon_core::Modifier {
+                axon_core::Modifier::Command
             }
         }
 
@@ -4099,6 +4208,12 @@ mod tests {
                     process.process_identifier,
                     intent.as_str()
                 ));
+                if let Some(fields) = &mut self.fields {
+                    fields.post(match intent {
+                        KeyboardIntent::Text(text) => FakeEffect::Text(text.into()),
+                        KeyboardIntent::Key(key) => FakeEffect::Key(key.into()),
+                    });
+                }
                 Ok(ApplicationDispatch {
                     frontmost_unchanged: true,
                     pointer_unchanged: true,
@@ -4172,6 +4287,127 @@ mod tests {
         fn ok(router: &mut Router<NativeFake>, tool: &str, arguments: Value) -> Value {
             call(router, tool, arguments.clone())
                 .unwrap_or_else(|error| panic!("{tool} {arguments} failed: {error:?}"))
+        }
+
+        /// TextEdit frontmost with two fields whose effects land on the third read after a post.
+        fn form_router() -> Router<NativeFake> {
+            let mut fake = NativeFake::new();
+            fake.frontmost = Some("com.apple.TextEdit".into());
+            fake.fields = Some(FakeFields::new(3));
+            router(fake)
+        }
+
+        /// The axn/273 sequence: fill a name, then a quantity, then Tab out.
+        fn form_steps() -> Vec<(&'static str, Value)> {
+            let foreground = |mut step: Value| {
+                step["deliveryPolicy"] = json!("foregroundPermitted");
+                step
+            };
+            vec![
+                ("click", foreground(json!({"target": {"x": 150.0, "y": 120.0}}))),
+                ("keyboard", foreground(json!({"key": "cmd+a"}))),
+                ("keyboard", foreground(json!({"text": "57 - ASTM No. 57 Stone"}))),
+                ("click", foreground(json!({"target": {"x": 150.0, "y": 170.0}}))),
+                ("keyboard", foreground(json!({"key": "cmd+a"}))),
+                ("keyboard", foreground(json!({"text": "57000"}))),
+                ("keyboard", foreground(json!({"key": "Tab"}))),
+            ]
+        }
+
+        #[test]
+        fn a_foreground_keystroke_returns_once_its_late_effect_is_observed() {
+            let mut router = form_router();
+            let result = ok(
+                &mut router,
+                "keyboard",
+                json!({"key": "cmd+a", "deliveryPolicy": "foregroundPermitted"}),
+            );
+            assert_eq!(result["delivery"], "foreground");
+            let settled = &result["inputSettlement"];
+            assert_eq!(settled["status"], "effectObserved", "{result}");
+            assert_eq!(settled["expectation"], "selectAll");
+            assert_eq!(settled["reads"], 3, "{settled}");
+            // The barrier is evidence, never a verdict: keyboard input still declares no
+            // postcondition.
+            assert_eq!(result["success"], false);
+            assert_eq!(result["dispatchSuccess"], true);
+            // A keystroke that names no application reads whatever holds the foreground.
+            assert_eq!(router.backend.focus_reads, [FocusScope::Frontmost; 4]);
+        }
+
+        #[test]
+        fn an_application_rung_keystroke_settles_through_the_same_barrier() {
+            let mut fake = NativeFake::new();
+            fake.fields = Some(FakeFields::new(3));
+            let mut router = router(fake);
+            let result = ok(&mut router, "keyboard", json!({"app": "TextEdit", "text": "x"}));
+            assert_eq!(result["delivery"], "application", "{result}");
+            assert_eq!(result["inputSettlement"]["status"], "effectObserved");
+            assert_eq!(result["inputSettlement"]["expectation"], "caret");
+            assert!(router.backend.activations.is_empty());
+            assert_eq!(
+                router.backend.focus_reads,
+                [FocusScope::Process(TEXTEDIT as i64); 4]
+            );
+        }
+
+        #[test]
+        fn a_refused_keystroke_reads_no_focus() {
+            let mut router = form_router();
+            let refused = ok(&mut router, "keyboard", json!({"text": "hi"}));
+            assert_eq!(refused["refusal"]["reason"], "foregroundNotPermitted");
+            assert!(refused.get("inputSettlement").is_none());
+            assert!(router.backend.focus_reads.is_empty());
+        }
+
+        #[test]
+        fn direct_calls_and_a_run_wait_at_the_same_barrier() {
+            let mut direct = form_router();
+            let mut direct_statuses = Vec::new();
+            for (tool, arguments) in form_steps() {
+                let result = ok(&mut direct, tool, arguments);
+                direct_statuses.push(result["inputSettlement"]["status"].clone());
+            }
+
+            let mut replayed = form_router();
+            let actions: Vec<Value> = form_steps()
+                .into_iter()
+                .map(|(tool, mut arguments)| {
+                    arguments["tool"] = json!(tool);
+                    arguments
+                })
+                .collect();
+            let run = ok(&mut replayed, "run", json!({"actions": actions}));
+            let trace = run["batch"]["trace"].as_array().expect("a trace");
+            let replayed_statuses: Vec<Value> = trace
+                .iter()
+                .map(|step| step["result"]["inputSettlement"]["status"].clone())
+                .collect();
+
+            assert_eq!(direct_statuses, replayed_statuses);
+            // Keys and text observe their effect; a click has no prediction and settles once
+            // still, so how many reads it takes depends on the clock rather than the path.
+            assert_eq!(
+                direct_statuses,
+                [
+                    "quiescent",
+                    "effectObserved",
+                    "effectObserved",
+                    "quiescent",
+                    "effectObserved",
+                    "effectObserved",
+                    "effectObserved",
+                ]
+            );
+            assert_eq!(direct.backend.dispatches, replayed.backend.dispatches);
+            for reads in [&direct.backend.focus_reads, &replayed.backend.focus_reads] {
+                assert!(reads.iter().all(|scope| *scope == FocusScope::Frontmost));
+            }
+            for router in [&direct, &replayed] {
+                let fields = &router.backend.fields.as_ref().unwrap().fields;
+                assert_eq!(fields[0].1, "57 - ASTM No. 57 Stone");
+                assert_eq!(fields[1].1, "57000");
+            }
         }
 
         /// The semantic target for one element of the fake's snapshot, registered the way a

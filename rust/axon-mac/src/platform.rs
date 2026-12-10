@@ -260,7 +260,7 @@ unsafe extern "C" {
     fn CFEqual(left: CFTypeRef, right: CFTypeRef) -> bool;
     fn CFHash(value: CFTypeRef) -> usize;
     fn CFNumberGetTypeID() -> usize;
-    fn CFNumberGetValue(number: CFTypeRef, number_type: isize, value: *mut c_void) -> bool;
+    fn CFNumberGetValue(number: CFTypeRef, number_type: i64, value: *mut c_void) -> bool;
 }
 unsafe extern "C" {
     fn proc_listallpids(buffer: *mut c_void, buffersize: i32) -> i32;
@@ -352,7 +352,7 @@ fn frame(element: AXUIElementRef) -> Option<Rect> {
 /// `kAXValueCFRangeType`.
 const AX_VALUE_CFRANGE: i64 = 4;
 /// `kCFNumberSInt64Type`.
-const CF_NUMBER_SINT64: isize = 4;
+const CF_NUMBER_SINT64: i64 = 4;
 /// Seconds one focused-state read may wait on its application. The input barrier polls every few
 /// milliseconds inside a one-second budget, so a hung target must not hold a read for the AX
 /// default of several seconds.
