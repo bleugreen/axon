@@ -355,11 +355,13 @@ pub trait PlatformBackend {
     ///
     /// `None` means nothing could be read, and the barrier then waits only its floor. A backend
     /// with no reader keeps this default.
+    /// `budget` is how long the read may take; the barrier's cap depends on it being kept.
     fn focused_input_state(
         &mut self,
         scope: crate::FocusScope,
+        budget: Duration,
     ) -> Option<crate::FocusedInputState> {
-        let _ = scope;
+        let _ = (scope, budget);
         None
     }
 

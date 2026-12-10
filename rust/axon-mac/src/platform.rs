@@ -396,34 +396,45 @@ fn range_attribute(element: AXUIElementRef, name: &str) -> Option<(usize, usize)
 /// read worked. The value is reduced to its UTF-16 length and a digest here, so the text never
 /// leaves this function; a secure field that hides its value still reports its length through
 /// `AXNumberOfCharacters`.
-fn focused_input_state(pid: i32) -> Option<FocusedInputState> {
+///
+/// The whole sample keeps to `budget`: each request is bounded by what is left of it (at most the
+/// per-message timeout), and a request whose turn comes after it is spent is not made. The fields
+/// it could not read stay `None`, which the barrier treats as unknown rather than changed.
+fn focused_input_state(pid: i32, budget: Duration) -> Option<FocusedInputState> {
+    let deadline = std::time::Instant::now() + budget;
+    let bounded = |element: AXUIElementRef| {
+        let left = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs_f32()
+            .min(FOCUS_READ_TIMEOUT_SECONDS);
+        left > 0.0 && unsafe { AXUIElementSetMessagingTimeout(element, left) } == 0
+    };
     let application = Owned(unsafe { AXUIElementCreateApplication(pid) });
-    if application.0.is_null() {
+    if application.0.is_null() || !bounded(application.0) {
         return None;
     }
-    unsafe { AXUIElementSetMessagingTimeout(application.0, FOCUS_READ_TIMEOUT_SECONDS) };
     let element = attribute(application.0, "AXFocusedUIElement")?;
-    unsafe { AXUIElementSetMessagingTimeout(element.0, FOCUS_READ_TIMEOUT_SECONDS) };
-    let value = text_attribute(element.0, "AXValue");
-    let value_digest = value.as_ref().map(|value| {
+    let mut state = FocusedInputState {
+        element: Some(unsafe { CFHash(element.0) } as u64),
+        ..FocusedInputState::default()
+    };
+    if bounded(element.0)
+        && let Some(value) = text_attribute(element.0, "AXValue")
+    {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         value.hash(&mut hasher);
-        hasher.finish()
-    });
-    let value_length = value
-        .as_ref()
-        .map(|value| value.encode_utf16().count())
-        .or_else(|| {
-            integer_attribute(element.0, "AXNumberOfCharacters")
-                .and_then(|count| usize::try_from(count).ok())
-        });
-    Some(FocusedInputState {
-        element: Some(unsafe { CFHash(element.0) } as u64),
-        value_length,
-        value_digest,
-        selection: range_attribute(element.0, "AXSelectedTextRange"),
-    })
+        state.value_digest = Some(hasher.finish());
+        state.value_length = Some(value.encode_utf16().count());
+    }
+    if state.value_length.is_none() && bounded(element.0) {
+        state.value_length = integer_attribute(element.0, "AXNumberOfCharacters")
+            .and_then(|count| usize::try_from(count).ok());
+    }
+    if bounded(element.0) {
+        state.selection = range_attribute(element.0, "AXSelectedTextRange");
+    }
+    Some(state)
 }
 
 /// The deepest element at a screen point, by the system-wide hit test.
@@ -897,12 +908,16 @@ impl PlatformBackend for MacBackend {
     fn frontmost_application(&mut self) -> Result<Option<String>, BackendError> {
         Ok(frontmost_process().map(identity_for))
     }
-    fn focused_input_state(&mut self, scope: FocusScope) -> Option<FocusedInputState> {
+    fn focused_input_state(
+        &mut self,
+        scope: FocusScope,
+        budget: Duration,
+    ) -> Option<FocusedInputState> {
         let pid = match scope {
             FocusScope::Process(pid) => i32::try_from(pid).ok()?,
             FocusScope::Frontmost => frontmost_process()?,
         };
-        focused_input_state(pid)
+        focused_input_state(pid, budget)
     }
     fn select_all_modifier(&self) -> Modifier {
         Modifier::Command

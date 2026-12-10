@@ -615,7 +615,12 @@ where
 {
     posted
         .reads_focus()
-        .then(|| backend.focused_input_state(scope))
+        .then(|| {
+            backend.focused_input_state(
+                scope,
+                Duration::from_millis(crate::InputSettler::BASELINE_READ_BUDGET_MS),
+            )
+        })
         .flatten()
 }
 
@@ -635,7 +640,7 @@ where
     crate::InputSettler::default().settle(
         expected,
         baseline.as_ref(),
-        || backend.focused_input_state(scope),
+        |left| backend.focused_input_state(scope, Duration::from_millis(left)),
         &crate::SystemClock::default(),
     )
 }

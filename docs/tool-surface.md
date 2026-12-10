@@ -311,7 +311,12 @@ still, or a bound passes, and reports how it ended as `inputSettlement`:
 | `effectObserved` | a read showed the predicted effect |
 | `quiescent` | the state held still; `expectationMet` says whether it matched the prediction (an input with no prediction, such as a click, reports `true` once still) |
 | `unobservable` | nothing could be read, so only a short floor was waited; a wheel is never read |
-| `timedOut` | the state was still changing at the one-second cap |
+| `timedOut` | the state was still changing at the one-second cap, or a read overran it |
+
+A reading changes the state only in a field both readings could read, so an
+attribute that fails to read for a moment is never taken for an effect, and reads
+that keep failing after a good one end as `unobservable`. The cap is hard: every
+read is given only what is left of it.
 
 `inputSettlement` also names the `expectation` it waited for, `elapsedMs`, and
 `reads`. It is evidence, never a verdict: no status changes `success`,

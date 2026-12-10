@@ -4057,6 +4057,7 @@ mod tests {
             fn focused_input_state(
                 &mut self,
                 scope: FocusScope,
+                _: Duration,
             ) -> Option<axon_core::FocusedInputState> {
                 self.focus_reads.push(scope);
                 self.fields.as_mut().map(FakeFields::read)

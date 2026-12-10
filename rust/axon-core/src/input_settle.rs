@@ -69,6 +69,33 @@ pub struct FocusedInputState {
     pub selection: Option<(usize, usize)>,
 }
 
+/// Two readings disagree about one field only when both of them read it. A field one reading
+/// failed to read is unknown there, not different, so a partial read is never mistaken for an
+/// effect.
+fn read_differently<T: PartialEq>(left: Option<T>, right: Option<T>) -> bool {
+    matches!((left, right), (Some(left), Some(right)) if left != right)
+}
+
+impl FocusedInputState {
+    /// Whether a field both readings read changed between them.
+    pub fn differs_from(&self, other: &Self) -> bool {
+        read_differently(self.element, other.element)
+            || read_differently(self.value_digest, other.value_digest)
+            || read_differently(self.value_length, other.value_length)
+            || read_differently(self.selection, other.selection)
+    }
+
+    /// This reading, with any field it could not read carried over from `older`.
+    fn merged_over(self, older: Self) -> Self {
+        Self {
+            element: self.element.or(older.element),
+            value_length: self.value_length.or(older.value_length),
+            value_digest: self.value_digest.or(older.value_digest),
+            selection: self.selection.or(older.selection),
+        }
+    }
+}
+
 /// What a posted input should do to the focused element, predicted from the state before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expectation {
@@ -113,9 +140,9 @@ impl Expectation {
             Self::Length(length) => same_element && state.value_length == Some(length),
             Self::SelectAll { length } => same_element && state.selection == Some((0, length)),
             Self::FocusOrValueChange => {
-                state.element != baseline.element
-                    || state.value_digest != baseline.value_digest
-                    || state.value_length != baseline.value_length
+                read_differently(state.element, baseline.element)
+                    || read_differently(state.value_digest, baseline.value_digest)
+                    || read_differently(state.value_length, baseline.value_length)
             }
             Self::AnyChange | Self::FloorOnly | Self::Unobservable => false,
         }
@@ -273,14 +300,18 @@ impl InputSettler {
     /// 30 ms after the call started, which bounds the onset from the post; 80 ms keeps over 2.5x
     /// that margin.
     pub const DEFAULT_NO_CHANGE_MS: u64 = 80;
-    /// The hard cap, reached only by a state still changing.
+    /// The hard cap, reached only by a state still changing. Every read is handed what is left of
+    /// it, and a read that comes back past it ends the wait as `timedOut` whatever it saw.
     pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
+    /// The budget of the one read taken before the post, which has no cap of its own to share.
+    pub const BASELINE_READ_BUDGET_MS: u64 = 100;
 
+    /// `read` is handed the milliseconds left before the cap and must not take longer.
     pub fn settle(
         &self,
         expectation: Expectation,
         baseline: Option<&FocusedInputState>,
-        mut read: impl FnMut() -> Option<FocusedInputState>,
+        mut read: impl FnMut(u64) -> Option<FocusedInputState>,
         clock: &dyn Clock,
     ) -> InputSettlement {
         let started = clock.now_ms();
@@ -298,31 +329,46 @@ impl InputSettler {
             }
             (_, Some(baseline)) => *baseline,
         };
+        let deadline = started + self.timeout_ms;
         let mut previous = baseline;
         let mut last_change = started;
         let mut changed = false;
         let mut readable = false;
+        let mut failing_since = None;
         let mut reads = 0;
         loop {
-            let state = read();
+            let before = clock.now_ms();
+            if before >= deadline {
+                return report(InputSettleStatus::TimedOut, false, reads, before);
+            }
+            let state = read(deadline - before);
             reads += 1;
             let now = clock.now_ms();
             let elapsed = now.saturating_sub(started);
+            if now > deadline {
+                // A reader that overran its budget does not get to end the wait any other way.
+                return report(InputSettleStatus::TimedOut, false, reads, now);
+            }
             match state {
-                // A failed read carries no information about the effect. Only reads that never
-                // succeed at all end the wait, and then at the floor.
+                // A failed read carries no information about the effect. Reads that never succeed
+                // end the wait at the floor; failures that outlast the stability window after a
+                // good read mean observability was lost, which is not a state still changing.
                 None => {
-                    if !readable && elapsed >= self.floor_ms {
+                    let failing = now.saturating_sub(*failing_since.get_or_insert(now));
+                    if (!readable && elapsed >= self.floor_ms)
+                        || (readable && failing >= self.stable_ms)
+                    {
                         return report(InputSettleStatus::Unobservable, false, reads, now);
                     }
                 }
                 Some(state) => {
                     readable = true;
-                    if state != previous {
-                        previous = state;
+                    failing_since = None;
+                    if state.differs_from(&previous) {
                         last_change = now;
                     }
-                    changed |= state != baseline;
+                    previous = state.merged_over(previous);
+                    changed |= state.differs_from(&baseline);
                     let still_for = now.saturating_sub(last_change);
                     match expectation {
                         Expectation::AnyChange => {
@@ -344,10 +390,7 @@ impl InputSettler {
                     }
                 }
             }
-            if elapsed >= self.timeout_ms {
-                return report(InputSettleStatus::TimedOut, false, reads, now);
-            }
-            clock.sleep_ms(self.interval_ms.min(self.timeout_ms - elapsed));
+            clock.sleep_ms(self.interval_ms.min(deadline.saturating_sub(now)));
         }
     }
 }
@@ -385,7 +428,7 @@ mod tests {
     ) -> InputSettlement {
         let clock = FakeClock::default();
         let expected = expectation(input, baseline.as_ref(), Modifier::Command);
-        InputSettler::default().settle(expected, baseline.as_ref(), || at(clock.now_ms()), &clock)
+        InputSettler::default().settle(expected, baseline.as_ref(), |_| at(clock.now_ms()), &clock)
     }
 
     #[test]
@@ -471,6 +514,84 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_partial_read_is_not_a_focus_or_value_change() {
+        let before = state((3, 0), 3);
+        let partial = FocusedInputState {
+            element: Some(1),
+            ..FocusedInputState::default()
+        };
+        let moved = FocusedInputState {
+            element: Some(2),
+            ..state((0, 3), 3)
+        };
+        // The same element with its value unreadable, then readable again, then a real move.
+        let settled = settle(PostedInput::Key("Tab"), Some(before), |t| {
+            Some(match t {
+                0..20 => partial,
+                20..40 => before,
+                _ => moved,
+            })
+        });
+        assert_eq!(settled.status, InputSettleStatus::EffectObserved);
+        assert_eq!(settled.elapsed_ms, 40);
+    }
+
+    #[test]
+    fn the_cap_holds_against_slow_reads() {
+        let settler = InputSettler::default();
+        let before = state((0, 0), 0);
+        let expected = expectation(PostedInput::Text("x"), Some(&before), Modifier::Command);
+        let changing = |t: u64| FocusedInputState {
+            value_digest: Some(t),
+            ..before
+        };
+
+        // A reader that keeps to its budget: the wait ends exactly at the cap.
+        let clock = FakeClock::default();
+        let kept = settler.settle(
+            expected,
+            Some(&before),
+            |left| {
+                clock.sleep_ms(left.min(400));
+                (left >= 400).then(|| changing(clock.now_ms()))
+            },
+            &clock,
+        );
+        assert_eq!(kept.status, InputSettleStatus::TimedOut);
+        assert_eq!(kept.elapsed_ms, InputSettler::DEFAULT_TIMEOUT_MS);
+
+        // A reader that overruns and only then sees the effect cannot report it as observed.
+        let clock = FakeClock::default();
+        let overran = settler.settle(
+            expected,
+            Some(&before),
+            |_| {
+                clock.sleep_ms(400);
+                let t = clock.now_ms();
+                Some(if t > 1_100 {
+                    state((1, 0), 1)
+                } else {
+                    changing(t)
+                })
+            },
+            &clock,
+        );
+        assert_eq!(overran.status, InputSettleStatus::TimedOut);
+        assert!(!overran.expectation_met);
+        assert_eq!(overran.elapsed_ms, 1_200);
+    }
+
+    #[test]
+    fn sustained_read_failures_after_a_good_read_are_unobservable() {
+        let before = state((0, 0), 0);
+        let settled = settle(PostedInput::Text("x"), Some(before), |t| {
+            (t == 0).then_some(before)
+        });
+        assert_eq!(settled.status, InputSettleStatus::Unobservable);
+        assert_eq!(settled.elapsed_ms, 5 + InputSettler::DEFAULT_STABLE_MS);
     }
 
     #[test]

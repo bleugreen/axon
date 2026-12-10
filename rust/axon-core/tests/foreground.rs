@@ -123,7 +123,7 @@ impl PlatformBackend for FakeSession {
     fn application_process_identifier(&mut self, identity: &str) -> Option<i64> {
         (identity == "Target").then_some(42)
     }
-    fn focused_input_state(&mut self, scope: FocusScope) -> Option<FocusedInputState> {
+    fn focused_input_state(&mut self, scope: FocusScope, _: Duration) -> Option<FocusedInputState> {
         self.steps.push(Step::ReadFocus(scope));
         self.focus
     }
