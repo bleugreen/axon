@@ -3,13 +3,13 @@
 use axon_core::{
     AppQuery, AxnRunner, Capability, DeliveryCandidate, DeliveryCapability, DeliveryOutcome,
     DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection,
-    DiffPolicy, DispatchOutcome, ExpectedFact, ForegroundTarget, JsonRpcError, JsonRpcId,
-    JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointSpace, PointTarget,
-    PointerContract, ResolutionStatus, RunEnvelope, ScreenshotGeometry, SemanticElementName,
-    SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection, SinceToken, Snapshot,
-    SnapshotHandle, TextLocationResolver, TextLocationSource, TextLocationTarget,
-    TextRecognitionProvider, ToolDispatcher, WINDOW_IDENTITY_TOLERANCE, WindowContentSignature,
-    FocusScope, PostedInput, classify_semantic_diff, dispatch_in_foreground, goal_success,
+    DiffPolicy, DispatchOutcome, ExpectedFact, FocusScope, ForegroundTarget, JsonRpcError,
+    JsonRpcId, JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointSpace,
+    PointTarget, PointerContract, PostedInput, ResolutionStatus, RunEnvelope, ScreenshotGeometry,
+    SemanticElementName, SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection,
+    SinceToken, Snapshot, SnapshotHandle, TextLocationResolver, TextLocationSource,
+    TextLocationTarget, TextRecognitionProvider, ToolDispatcher, WINDOW_IDENTITY_TOLERANCE,
+    WindowContentSignature, classify_semantic_diff, dispatch_in_foreground, goal_success,
     look_since_response, pointer_target_is_point, prepare_run, read_input_baseline,
     select_delivery, settle_posted_input, window_depicted_by,
 };
@@ -4304,10 +4304,19 @@ mod tests {
                 step
             };
             vec![
-                ("click", foreground(json!({"target": {"x": 150.0, "y": 120.0}}))),
+                (
+                    "click",
+                    foreground(json!({"target": {"x": 150.0, "y": 120.0}})),
+                ),
                 ("keyboard", foreground(json!({"key": "cmd+a"}))),
-                ("keyboard", foreground(json!({"text": "57 - ASTM No. 57 Stone"}))),
-                ("click", foreground(json!({"target": {"x": 150.0, "y": 170.0}}))),
+                (
+                    "keyboard",
+                    foreground(json!({"text": "57 - ASTM No. 57 Stone"})),
+                ),
+                (
+                    "click",
+                    foreground(json!({"target": {"x": 150.0, "y": 170.0}})),
+                ),
                 ("keyboard", foreground(json!({"key": "cmd+a"}))),
                 ("keyboard", foreground(json!({"text": "57000"}))),
                 ("keyboard", foreground(json!({"key": "Tab"}))),
@@ -4340,7 +4349,11 @@ mod tests {
             let mut fake = NativeFake::new();
             fake.fields = Some(FakeFields::new(3));
             let mut router = router(fake);
-            let result = ok(&mut router, "keyboard", json!({"app": "TextEdit", "text": "x"}));
+            let result = ok(
+                &mut router,
+                "keyboard",
+                json!({"app": "TextEdit", "text": "x"}),
+            );
             assert_eq!(result["delivery"], "application", "{result}");
             assert_eq!(result["inputSettlement"]["status"], "effectObserved");
             assert_eq!(result["inputSettlement"]["expectation"], "caret");

@@ -493,7 +493,11 @@ fn a_frontmost_dispatch_reads_the_frontmost_focus() {
         dispatch.settlement.map(|settled| settled.status),
         Some(InputSettleStatus::EffectObserved)
     );
-    assert!(session.steps.contains(&Step::ReadFocus(FocusScope::Frontmost)));
+    assert!(
+        session
+            .steps
+            .contains(&Step::ReadFocus(FocusScope::Frontmost))
+    );
 }
 
 #[test]

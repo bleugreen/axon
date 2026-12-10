@@ -15,9 +15,9 @@ mod window_capture;
 use axon_core::{
     AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
     ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, KeyboardIntent, Modifier,
-    Node, Observation, PlatformBackend,
-    RecordedFocusedEvidence, RecordedPoint, RecordedSettleEvidence, RecordedTargetEvidence,
-    RecordingEvidenceProvider, Rect, Screenshot, Snapshot, SnapshotHandle, Window,
+    Node, Observation, PlatformBackend, RecordedFocusedEvidence, RecordedPoint,
+    RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect, Screenshot,
+    Snapshot, SnapshotHandle, Window,
 };
 use std::{
     collections::HashMap,

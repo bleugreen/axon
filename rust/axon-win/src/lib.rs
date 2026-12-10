@@ -4,11 +4,11 @@ use axon_core::{
     AppQuery, AxnRunner, Capability, DeliveryCandidate, DeliveryCapability, DeliveryOutcome,
     DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection,
     DiffPolicy, DispatchOutcome, ExpectedFact, ForegroundTarget, JsonRpcError, JsonRpcId,
-    JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointerContract,
+    JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointerContract, PostedInput,
     ResolutionStatus, RunEnvelope, SemanticNameRegistry, SemanticRegistrationCoverage,
     SemanticSelection, Snapshot, SnapshotHandle, TextLocationResolver, TextLocationSource,
     TextLocationTarget, TextRecognitionProvider, ToolDispatcher, classify_semantic_diff,
-    PostedInput, dispatch_in_foreground, goal_success, prepare_run, select_delivery,
+    dispatch_in_foreground, goal_success, prepare_run, select_delivery,
 };
 use serde_json::{Map, Value, json};
 use std::{

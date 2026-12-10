@@ -355,7 +355,10 @@ pub trait PlatformBackend {
     ///
     /// `None` means nothing could be read, and the barrier then waits only its floor. A backend
     /// with no reader keeps this default.
-    fn focused_input_state(&mut self, scope: crate::FocusScope) -> Option<crate::FocusedInputState> {
+    fn focused_input_state(
+        &mut self,
+        scope: crate::FocusScope,
+    ) -> Option<crate::FocusedInputState> {
         let _ = scope;
         None
     }

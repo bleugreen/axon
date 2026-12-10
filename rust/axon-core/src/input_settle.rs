@@ -147,11 +147,9 @@ pub fn expectation(
                     .iter()
                     .all(|modifier| *modifier == Modifier::Shift);
                 match chord.key {
-                    Key::Character(character) if typing => typed_units(
-                        character.len_utf16(),
-                        character.is_control(),
-                        baseline,
-                    ),
+                    Key::Character(character) if typing => {
+                        typed_units(character.len_utf16(), character.is_control(), baseline)
+                    }
                     Key::Named(NamedKey::Space) if typing => typed_units(1, false, baseline),
                     Key::Named(NamedKey::Tab) if typing => Expectation::FocusOrValueChange,
                     Key::Character(character)
@@ -335,12 +333,7 @@ impl InputSettler {
                         }
                         predicted => {
                             if predicted.satisfied_by(&state, &baseline) {
-                                return report(
-                                    InputSettleStatus::EffectObserved,
-                                    true,
-                                    reads,
-                                    now,
-                                );
+                                return report(InputSettleStatus::EffectObserved, true, reads, now);
                             }
                             if (changed && still_for >= self.stable_ms)
                                 || (!changed && elapsed >= self.no_change_ms)
@@ -414,14 +407,21 @@ mod tests {
             Some(state((typed, 0), typed))
         });
         assert_eq!(settled.status, InputSettleStatus::EffectObserved);
-        assert!(settled.elapsed_ms >= 15, "returned before the burst drained");
+        assert!(
+            settled.elapsed_ms >= 15,
+            "returned before the burst drained"
+        );
     }
 
     #[test]
     fn an_unmet_prediction_ends_when_the_state_holds_still() {
         // A maxlength=3 field accepts half the burst.
         let settled = settle(PostedInput::Text("123456"), Some(state((0, 0), 0)), |t| {
-            Some(if t < 10 { state((0, 0), 0) } else { state((3, 0), 3) })
+            Some(if t < 10 {
+                state((0, 0), 0)
+            } else {
+                state((3, 0), 3)
+            })
         });
         assert_eq!(settled.status, InputSettleStatus::Quiescent);
         assert!(!settled.expectation_met);
@@ -465,7 +465,11 @@ mod tests {
             assert_eq!(settled.expectation, name);
             assert_eq!(settled.status, InputSettleStatus::Quiescent, "{name}");
             assert!(!settled.expectation_met);
-            assert_eq!(settled.elapsed_ms, InputSettler::DEFAULT_NO_CHANGE_MS, "{name}");
+            assert_eq!(
+                settled.elapsed_ms,
+                InputSettler::DEFAULT_NO_CHANGE_MS,
+                "{name}"
+            );
         }
     }
 
@@ -489,7 +493,11 @@ mod tests {
 
     #[test]
     fn a_wheel_is_never_read() {
-        let settled = settle(PostedInput::Wheel, Some(state((0, 0), 0)), |_| unreachable!());
+        let settled = settle(
+            PostedInput::Wheel,
+            Some(state((0, 0), 0)),
+            |_| unreachable!(),
+        );
         assert_eq!(settled.status, InputSettleStatus::Unobservable);
         assert_eq!(settled.expectation, "floorOnly");
         assert_eq!(settled.reads, 0);
