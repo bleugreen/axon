@@ -492,7 +492,10 @@ fn a_policy_refusal_tells_the_caller_which_policy_would_allow_the_action() {
     ) else {
         panic!("backgroundOnly cannot select the foreground rung");
     };
-    assert_eq!(refusal.reason, DeliveryRefusalReason::ForegroundNotPermitted);
+    assert_eq!(
+        refusal.reason,
+        DeliveryRefusalReason::ForegroundNotPermitted
+    );
     assert!(
         refusal
             .message

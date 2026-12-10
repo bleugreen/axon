@@ -4850,13 +4850,13 @@ mod tests {
                 ] {
                     assert!(obstacles.contains(fact), "{target}: {obstacles}");
                 }
-                let outcome = ToolDispatcher::dispatch(
-                    &mut router,
-                    "click",
-                    background.as_object().unwrap(),
-                );
+                let outcome =
+                    ToolDispatcher::dispatch(&mut router, "click", background.as_object().unwrap());
                 assert!(!outcome.success, "{target}");
-                assert!(!outcome.dispatched_without_semantic_verification, "{target}");
+                assert!(
+                    !outcome.dispatched_without_semantic_verification,
+                    "{target}"
+                );
                 assert!(router.backend.dispatches.is_empty(), "{target}");
                 assert!(router.backend.activations.is_empty(), "{target}");
                 assert!(router.backend.invokes.is_empty(), "{target}");
@@ -4870,7 +4870,10 @@ mod tests {
                 assert_eq!(permitted["dispatchSuccess"], true, "{target}");
                 assert_eq!(permitted["success"], false, "{target}");
                 assert_eq!(permitted["verification"]["verified"], false, "{target}");
-                assert_eq!(permitted["foreground"]["activationProved"], true, "{target}");
+                assert_eq!(
+                    permitted["foreground"]["activationProved"], true,
+                    "{target}"
+                );
                 assert_eq!(router.backend.dispatches.len(), 1, "{target}");
                 // One activation of the target, then the hand-back to the prior app.
                 assert_eq!(
