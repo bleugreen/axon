@@ -5,9 +5,9 @@ use axon_core::{
     DeliveryOutcome, DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung,
     DeliverySelection, DiffPolicy, DispatchOutcome, ExpectedFact, ForegroundTarget, JsonRpcError,
     JsonRpcId, JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointerContract,
-    RecognizedText, Resolution, ResolutionStatus, RunEnvelope, Screenshot, SemanticNameRegistry,
-    SemanticRegistrationCoverage, SemanticSelection, Snapshot, SnapshotHandle,
-    TextLocationResolver, TextLocationSource, TextLocationTarget, ToolDispatcher,
+    PostedInput, RecognizedText, Resolution, ResolutionStatus, RunEnvelope, Screenshot,
+    SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection, Snapshot,
+    SnapshotHandle, TextLocationResolver, TextLocationSource, TextLocationTarget, ToolDispatcher,
     classify_semantic_diff, dispatch_in_foreground, goal_success, prepare_run, select_delivery,
 };
 use serde_json::{Map, Value, json};
@@ -366,6 +366,8 @@ struct ForegroundDispatch<'candidate, 'target> {
     candidate: &'candidate DeliveryCandidate,
     target: ForegroundTarget<'target>,
     restores_pointer: bool,
+    /// The input the body posts, which the transaction holds at the input completion barrier.
+    posted: Option<PostedInput<'target>>,
     verification: Value,
     resolution: Option<Resolution>,
 }
@@ -707,6 +709,7 @@ impl<
                         // Keyboard input never touches the cursor, and capturing a pointer it does
                         // not move would report a restoration that never happened.
                         restores_pointer: false,
+                        posted: Some(PostedInput::from(intent)),
                         verification,
                         resolution: None,
                     },
@@ -821,7 +824,7 @@ impl<
             return Err(rpc_error(-32003, stale));
         }
         self.snapshot = Some(snapshot);
-        self.foreground_dispatch(ForegroundDispatch { policy, candidate: &selected, target: ForegroundTarget::Application(&identity), restores_pointer: true, verification: json!({"verified":false,"reason":"OCR click has no declared postcondition"}), resolution: None }, |backend| backend.pointer_click(point))
+        self.foreground_dispatch(ForegroundDispatch { policy, candidate: &selected, target: ForegroundTarget::Application(&identity), restores_pointer: true, posted: Some(PostedInput::Click), verification: json!({"verified":false,"reason":"OCR click has no declared postcondition"}), resolution: None }, |backend| backend.pointer_click(point))
             .map(|mut result| { if let Some(object)=result.as_object_mut(){object.insert("resolution".into(),json!(resolution));} result })
     }
 
@@ -945,6 +948,7 @@ impl<
                 target: ForegroundTarget::Application(&application),
                 // A pointer click moves the real cursor, so the transaction puts it back.
                 restores_pointer: true,
+                posted: Some(PostedInput::Click),
                 verification,
                 resolution: Some(resolution),
             },
@@ -1135,6 +1139,7 @@ impl<
             &mut self.backend,
             request.target,
             request.restores_pointer,
+            request.posted,
             body,
         );
         if let Some(refusal) = dispatch.refusal {
@@ -1163,6 +1168,9 @@ impl<
         });
         if let (Some(object), Some(resolution)) = (result.as_object_mut(), request.resolution) {
             object.insert("resolution".into(), json!(resolution));
+        }
+        if let (Some(object), Some(settlement)) = (result.as_object_mut(), dispatch.settlement) {
+            object.insert("inputSettlement".into(), json!(settlement));
         }
         Ok(delivered(result, request.policy, request.candidate.rung))
     }
@@ -4034,6 +4042,7 @@ mod tests {
                     candidate: &candidate,
                     target: ForegroundTarget::Application(APP_IDENTITY),
                     restores_pointer: false,
+                    posted: None,
                     verification: json!({"verified": true, "observed": "anything"}),
                     resolution: None,
                 },
@@ -4130,6 +4139,44 @@ mod tests {
     }
 
     #[test]
+    fn foreground_keyboard_reports_an_unobservable_settlement_without_a_focus_reader() {
+        // AT-SPI's focused text is not read yet, so the input barrier can only wait its floor,
+        // and says so rather than claiming an effect it never saw.
+        let mut router = Router::new(transactional_backend());
+        let candidate = DeliveryCandidate::available(
+            DeliveryRung::Foreground,
+            DeliveryCapability::GlobalInput,
+            "XTest keyboard",
+        );
+        let result = router
+            .foreground_dispatch(
+                ForegroundDispatch {
+                    policy: DeliveryPolicy::ForegroundPermitted,
+                    candidate: &candidate,
+                    target: ForegroundTarget::Application(APP_IDENTITY),
+                    restores_pointer: false,
+                    posted: Some(PostedInput::Text("x")),
+                    verification: json!({"verified": false}),
+                    resolution: None,
+                },
+                |backend| {
+                    backend.keyboard(
+                        &AppQuery {
+                            process_id: None,
+                            name: Some("App".into()),
+                            identifier: None,
+                        },
+                        KeyboardIntent::Text("x"),
+                    )
+                },
+            )
+            .expect("a proved activation dispatches");
+        assert_eq!(result["inputSettlement"]["status"], json!("unobservable"));
+        assert_eq!(result["inputSettlement"]["reads"], json!(0));
+        assert_eq!(result["dispatchSuccess"], json!(true));
+    }
+
+    #[test]
     fn a_verified_goal_is_what_makes_a_foreground_dispatch_successful() {
         // The other half of the same rule, so the assertion above cannot be satisfied by a
         // `success` that is simply hardwired false. A postcondition that verified promotes the
@@ -4148,6 +4195,7 @@ mod tests {
                     candidate: &candidate,
                     target: ForegroundTarget::Application(APP_IDENTITY),
                     restores_pointer: false,
+                    posted: None,
                     verification: json!({"verified": true, "observed": "anything"}),
                     resolution: None,
                 },

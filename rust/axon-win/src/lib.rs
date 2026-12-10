@@ -4,7 +4,7 @@ use axon_core::{
     AppQuery, AxnRunner, Capability, DeliveryCandidate, DeliveryCapability, DeliveryOutcome,
     DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection,
     DiffPolicy, DispatchOutcome, ExpectedFact, ForegroundTarget, JsonRpcError, JsonRpcId,
-    JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointerContract,
+    JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointerContract, PostedInput,
     ResolutionStatus, RunEnvelope, SemanticNameRegistry, SemanticRegistrationCoverage,
     SemanticSelection, Snapshot, SnapshotHandle, TextLocationResolver, TextLocationSource,
     TextLocationTarget, TextRecognitionProvider, ToolDispatcher, classify_semantic_diff,
@@ -594,6 +594,7 @@ impl<
             ForegroundTarget::Application(&application),
             // `SendInput` drives the real cursor, so the transaction puts it back.
             true,
+            Some(PostedInput::Click),
             verification,
             |backend| backend.pointer_click(point),
         )
@@ -839,6 +840,7 @@ impl<
                     // Keyboard input never touches the cursor, and capturing a pointer it does not
                     // move would report a restoration that never happened.
                     false,
+                    Some(PostedInput::from(intent)),
                     json!({"verified":false,"reason":"keyboard input has no declared postcondition"}),
                     move |backend| backend.keyboard(&app, intent),
                 )
@@ -999,16 +1001,19 @@ impl<
 
     /// Dispatches one action at the selected rung, inside a foreground transaction when the rung is
     /// the foreground one.
+    #[allow(clippy::too_many_arguments)]
     fn foreground_dispatch(
         &mut self,
         policy: DeliveryPolicy,
         candidate: &DeliveryCandidate,
         target: ForegroundTarget<'_>,
         restores_pointer: bool,
+        posted: Option<PostedInput<'_>>,
         verification: Value,
         body: impl FnOnce(&mut B) -> Result<(), axon_core::BackendError>,
     ) -> Result<Value, JsonRpcError> {
-        let dispatch = dispatch_in_foreground(&mut self.backend, target, restores_pointer, body);
+        let dispatch =
+            dispatch_in_foreground(&mut self.backend, target, restores_pointer, posted, body);
         if let Some(refusal) = dispatch.refusal {
             let mut result = DeliveryOutcome::refusal_result(policy, refusal);
             if let Some(object) = result.as_object_mut() {
@@ -1025,7 +1030,7 @@ impl<
             return Err(failure);
         }
 
-        let result = json!({
+        let mut result = json!({
             // This rung promises proved activation and exactly one dispatch. The hand-back remains
             // reported cleanup evidence, while verification proves whether the target acted.
             "success": goal_success(&verification, dispatch.cleanup.activation_proved),
@@ -1033,6 +1038,9 @@ impl<
             "verification": verification,
             "foreground": dispatch.cleanup,
         });
+        if let (Some(object), Some(settlement)) = (result.as_object_mut(), dispatch.settlement) {
+            object.insert("inputSettlement".into(), json!(settlement));
+        }
         Ok(delivered(result, policy, candidate.rung))
     }
 
@@ -3986,6 +3994,41 @@ mod tests {
     }
 
     #[test]
+    fn foreground_keyboard_reports_an_unobservable_settlement_without_a_focus_reader() {
+        // This backend reads no focused element, so the input barrier can only wait its floor,
+        // and says so rather than claiming an effect it never saw.
+        let mut router = Router::new(backend(vec![], None));
+        let candidate = DeliveryCandidate::available(
+            DeliveryRung::Foreground,
+            DeliveryCapability::GlobalInput,
+            "SendInput",
+        );
+        let result = router
+            .foreground_dispatch(
+                DeliveryPolicy::ForegroundPermitted,
+                &candidate,
+                ForegroundTarget::Application("App"),
+                false,
+                Some(axon_core::PostedInput::Text("x")),
+                json!({"verified": false}),
+                |backend| {
+                    backend.keyboard(
+                        &AppQuery {
+                            process_id: None,
+                            name: Some("App".into()),
+                            identifier: None,
+                        },
+                        KeyboardIntent::Text("x"),
+                    )
+                },
+            )
+            .expect("a proved activation dispatches");
+        assert_eq!(result["inputSettlement"]["status"], json!("unobservable"));
+        assert_eq!(result["inputSettlement"]["reads"], json!(0));
+        assert_eq!(result["dispatchSuccess"], json!(true));
+    }
+
+    #[test]
     fn a_verified_goal_is_what_makes_a_foreground_dispatch_successful() {
         // The other half of the same rule, so the assertion above cannot be satisfied by a
         // `success` that is simply hardwired false. A postcondition that verified promotes the
@@ -4003,6 +4046,7 @@ mod tests {
                 &candidate,
                 ForegroundTarget::Application("App"),
                 false,
+                None,
                 json!({"verified": true, "observed": "anything"}),
                 |backend| backend.pointer_click((10.0, 10.0)),
             )
@@ -4089,6 +4133,7 @@ mod tests {
                 &candidate,
                 ForegroundTarget::Application("App"),
                 false,
+                None,
                 json!({"verified": true, "observed": "anything"}),
                 |backend| backend.pointer_click((10.0, 10.0)),
             )

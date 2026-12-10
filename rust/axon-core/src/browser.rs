@@ -9,7 +9,7 @@
 //! reference until 0.4.0 deleted it, and `schema/fixtures/browser` is its frozen output;
 //! `tests/browser_contract.rs` holds this module to those bytes.
 
-use crate::{AutomationAuthorization, AutomationLeg, JsonRpcError};
+use crate::{AutomationAuthorization, AutomationLeg, Clock, JsonRpcError};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -791,32 +791,6 @@ fn punycode(label: &str) -> Option<String> {
         n += 1;
     }
     Some(output)
-}
-
-/// Time as the settle and the verbs' deadlines see it, injectable so both are tested without
-/// waiting.
-pub trait Clock: Send + Sync {
-    /// Milliseconds since an arbitrary fixed origin.
-    fn now_ms(&self) -> u64;
-    fn sleep_ms(&self, milliseconds: u64);
-}
-
-/// The monotonic clock.
-pub struct SystemClock(std::time::Instant);
-
-impl Default for SystemClock {
-    fn default() -> Self {
-        Self(std::time::Instant::now())
-    }
-}
-
-impl Clock for SystemClock {
-    fn now_ms(&self) -> u64 {
-        self.0.elapsed().as_millis() as u64
-    }
-    fn sleep_ms(&self, milliseconds: u64) {
-        std::thread::sleep(std::time::Duration::from_millis(milliseconds));
-    }
 }
 
 /// What the settle concluded: the reading it stopped on, and what backs it.

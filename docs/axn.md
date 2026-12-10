@@ -226,6 +226,13 @@ the result.
 `deliveryPolicy` needs no special version-2 syntax: `.axn` steps retain tool
 parameters verbatim, and the external `{"batch": ...}` envelope is untouched.
 
+A replayed input step waits at the same input completion barrier a direct call
+does (see "Input completion" in [tool-surface.md](tool-surface.md)), because both
+reach the same delivery transaction; replay adds no wait of its own. A step that
+posts input returns only once its effect was observed or bounded, so there is no
+need to pad a file with `look` or `wait` steps between a click and the keystrokes
+after it. Each such step's `result` carries the `inputSettlement` it ended with.
+
 ## Metadata
 
 Actions may carry metadata that `run` strips before dispatch:

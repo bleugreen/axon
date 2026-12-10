@@ -14,9 +14,10 @@ use serde_json::{Map, Value};
 mod window_capture;
 use axon_core::{
     AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation, PlatformBackend,
-    RecordedFocusedEvidence, RecordedPoint, RecordedSettleEvidence, RecordedTargetEvidence,
-    RecordingEvidenceProvider, Rect, Screenshot, Snapshot, SnapshotHandle, Window,
+    ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, KeyboardIntent, Modifier,
+    Node, Observation, PlatformBackend, RecordedFocusedEvidence, RecordedPoint,
+    RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect, Screenshot,
+    Snapshot, SnapshotHandle, Window,
 };
 use std::{
     collections::HashMap,
@@ -239,6 +240,7 @@ unsafe extern "C" {
         value: CFTypeRef,
     ) -> i32;
     fn AXValueGetValue(value: AXValueRef, value_type: i64, output: *mut c_void) -> bool;
+    fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -256,6 +258,9 @@ unsafe extern "C" {
     fn CFRetain(value: CFTypeRef) -> CFTypeRef;
     fn CFRelease(value: CFTypeRef);
     fn CFEqual(left: CFTypeRef, right: CFTypeRef) -> bool;
+    fn CFHash(value: CFTypeRef) -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(number: CFTypeRef, number_type: i64, value: *mut c_void) -> bool;
 }
 unsafe extern "C" {
     fn proc_listallpids(buffer: *mut c_void, buffersize: i32) -> i32;
@@ -344,6 +349,94 @@ fn frame(element: AXUIElementRef) -> Option<Rect> {
         height: s.height,
     })
 }
+/// `kAXValueCFRangeType`.
+const AX_VALUE_CFRANGE: i64 = 4;
+/// `kCFNumberSInt64Type`.
+const CF_NUMBER_SINT64: i64 = 4;
+/// Seconds one focused-state read may wait on its application. The input barrier polls every few
+/// milliseconds inside a one-second budget, so a hung target must not hold a read for the AX
+/// default of several seconds.
+const FOCUS_READ_TIMEOUT_SECONDS: f32 = 0.1;
+
+fn integer_attribute(element: AXUIElementRef, name: &str) -> Option<i64> {
+    let value = attribute(element, name)?;
+    if unsafe { CFGetTypeID(value.0) } != unsafe { CFNumberGetTypeID() } {
+        return None;
+    }
+    let mut number = 0i64;
+    unsafe { CFNumberGetValue(value.0, CF_NUMBER_SINT64, (&mut number as *mut i64).cast()) }
+        .then_some(number)
+}
+
+fn range_attribute(element: AXUIElementRef, name: &str) -> Option<(usize, usize)> {
+    let value = attribute(element, name)?;
+    let mut range = CFRange {
+        location: 0,
+        length: 0,
+    };
+    if !unsafe {
+        AXValueGetValue(
+            value.0,
+            AX_VALUE_CFRANGE,
+            (&mut range as *mut CFRange).cast(),
+        )
+    } {
+        return None;
+    }
+    Some((
+        usize::try_from(range.location).ok()?,
+        usize::try_from(range.length).ok()?,
+    ))
+}
+
+/// The focused element of one application, as the input completion barrier compares it.
+///
+/// The application's own `AXFocusedUIElement` is asked rather than the system-wide one, which
+/// answered nothing for a trusted process in the axn/274 measurements while the per-application
+/// read worked. The value is reduced to its UTF-16 length and a digest here, so the text never
+/// leaves this function; a secure field that hides its value still reports its length through
+/// `AXNumberOfCharacters`.
+///
+/// The whole sample keeps to `budget`: each request is bounded by what is left of it (at most the
+/// per-message timeout), and a request whose turn comes after it is spent is not made. The fields
+/// it could not read stay `None`, which the barrier treats as unknown rather than changed.
+fn focused_input_state(pid: i32, budget: Duration) -> Option<FocusedInputState> {
+    let deadline = std::time::Instant::now() + budget;
+    let bounded = |element: AXUIElementRef| {
+        let left = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs_f32()
+            .min(FOCUS_READ_TIMEOUT_SECONDS);
+        left > 0.0 && unsafe { AXUIElementSetMessagingTimeout(element, left) } == 0
+    };
+    let application = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    if application.0.is_null() || !bounded(application.0) {
+        return None;
+    }
+    let element = attribute(application.0, "AXFocusedUIElement")?;
+    let mut state = FocusedInputState {
+        element: Some(unsafe { CFHash(element.0) } as u64),
+        ..FocusedInputState::default()
+    };
+    if bounded(element.0)
+        && let Some(value) = text_attribute(element.0, "AXValue")
+    {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        value.hash(&mut hasher);
+        state.value_digest = Some(hasher.finish());
+        state.value_length = Some(value.encode_utf16().count());
+    }
+    if state.value_length.is_none() && bounded(element.0) {
+        state.value_length = integer_attribute(element.0, "AXNumberOfCharacters")
+            .and_then(|count| usize::try_from(count).ok());
+    }
+    if bounded(element.0) {
+        state.selection = range_attribute(element.0, "AXSelectedTextRange");
+    }
+    Some(state)
+}
+
 /// The deepest element at a screen point, by the system-wide hit test.
 fn element_at(point: (f64, f64)) -> Option<Owned> {
     let system = Owned(unsafe { AXUIElementCreateSystemWide() });
@@ -814,6 +907,20 @@ impl PlatformBackend for MacBackend {
     }
     fn frontmost_application(&mut self) -> Result<Option<String>, BackendError> {
         Ok(frontmost_process().map(identity_for))
+    }
+    fn focused_input_state(
+        &mut self,
+        scope: FocusScope,
+        budget: Duration,
+    ) -> Option<FocusedInputState> {
+        let pid = match scope {
+            FocusScope::Process(pid) => i32::try_from(pid).ok()?,
+            FocusScope::Frontmost => frontmost_process()?,
+        };
+        focused_input_state(pid, budget)
+    }
+    fn select_all_modifier(&self) -> Modifier {
+        Modifier::Command
     }
     fn activate_application(&mut self, identity: &str) -> Result<bool, BackendError> {
         let Some(pid) = process_for_identity(identity) else {
