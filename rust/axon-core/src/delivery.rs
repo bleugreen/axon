@@ -599,6 +599,45 @@ pub struct ForegroundDispatch<T> {
     pub value: Option<T>,
     pub cleanup: ForegroundCleanup,
     pub refusal: Option<DeliveryRefusal>,
+    /// How the input completion barrier ended, for a dispatch that posted input and succeeded.
+    pub settlement: Option<crate::InputSettlement>,
+}
+
+/// Reads the focused state an input will be predicted from, before it is posted. A wheel is never
+/// read, so it reads nothing here either.
+pub fn read_input_baseline<B>(
+    backend: &mut B,
+    scope: crate::FocusScope,
+    posted: crate::PostedInput<'_>,
+) -> Option<crate::FocusedInputState>
+where
+    B: crate::PlatformBackend + ?Sized,
+{
+    posted
+        .reads_focus()
+        .then(|| backend.focused_input_state(scope))
+        .flatten()
+}
+
+/// The input completion barrier, run after a post returned and before anything else happens to
+/// the session. Every rung that posts input calls this one function, so a direct call and an
+/// `.axn` step wait identically.
+pub fn settle_posted_input<B>(
+    backend: &mut B,
+    scope: crate::FocusScope,
+    posted: crate::PostedInput<'_>,
+    baseline: Option<crate::FocusedInputState>,
+) -> crate::InputSettlement
+where
+    B: crate::PlatformBackend + ?Sized,
+{
+    let expected = crate::expectation(posted, baseline.as_ref(), backend.select_all_modifier());
+    crate::InputSettler::default().settle(
+        expected,
+        baseline.as_ref(),
+        || backend.focused_input_state(scope),
+        &crate::SystemClock::default(),
+    )
 }
 
 /// Who a foreground escalation is aimed at.
@@ -720,12 +759,18 @@ where
 /// `restores_pointer` is the caller's statement that this dispatch moves the real cursor. A pointer
 /// click sets it; keyboard input does not, and capturing a pointer it never touches would report a
 /// restoration that did not happen.
-pub fn dispatch_in_foreground<B, T>(
+///
+/// `posted` names the input `body` posts. A successful post is then held at the input completion
+/// barrier ([`settle_posted_input`]) until its effect is observed or bounded, still inside the
+/// transaction: restoring first would let keys still queued for the target land in the prior
+/// application instead.
+pub fn dispatch_in_foreground<B, T, E>(
     backend: &mut B,
     target: ForegroundTarget<'_>,
     restores_pointer: bool,
-    body: impl FnOnce(&mut B) -> T,
-) -> ForegroundDispatch<T>
+    posted: Option<crate::PostedInput<'_>>,
+    body: impl FnOnce(&mut B) -> Result<T, E>,
+) -> ForegroundDispatch<Result<T, E>>
 where
     B: crate::PlatformBackend + ?Sized,
 {
@@ -824,6 +869,7 @@ where
                         "Foreground delivery could not read the pointer it would have to restore, \
                          so nothing was posted",
                     )),
+                    settlement: None,
                 };
             }
         }
@@ -831,7 +877,21 @@ where
         None
     };
 
+    // The target's own process when it has one, so the barrier reads the element the input was
+    // aimed at even if something else takes the foreground meanwhile.
+    let watched = posted.map(|posted| {
+        let scope = target
+            .and_then(|target| backend.application_process_identifier(target))
+            .map_or(crate::FocusScope::Frontmost, crate::FocusScope::Process);
+        (scope, posted, read_input_baseline(backend, scope, posted))
+    });
     let value = body(backend);
+    let settlement = match (&value, watched) {
+        (Ok(_), Some((scope, posted, baseline))) => {
+            Some(settle_posted_input(backend, scope, posted, baseline))
+        }
+        _ => None,
+    };
     let pointer_restored = restore_pointer(backend, pointer_before);
     let restoration_restriction = if already_frontmost || prior.is_none() {
         None
@@ -860,5 +920,6 @@ where
             },
         },
         refusal: None,
+        settlement,
     }
 }
