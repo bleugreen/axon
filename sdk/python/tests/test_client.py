@@ -154,9 +154,11 @@ class TestErrorsAndRefusals:
             daemon.stop()
 
     def test_returns_an_action_that_did_not_succeed_as_an_ordinary_result(self) -> None:
-        # Recorded live: a screen-point click the daemon dispatched as background pixel input and
-        # could not verify. `success` is false and nothing was refused, and it still comes back as
-        # a result. Only a JSON-RPC error means the request never reached its tool.
+        # Recorded live from the retired 0.3.6 Swift daemon, which dispatched a screen-point click
+        # as background pixel input and could not verify it; the Rust daemon refuses that request
+        # (sdk/fixtures/README.md). What it pins is client behavior: `success` is false and nothing
+        # was refused, and it still comes back as a result. Only a JSON-RPC error means the request
+        # never reached its tool.
         unverified = socket_fixture("socket-click-unverified-macos.json")
         daemon, axon = connect_to(socket_health(), lambda _: unverified)
         try:

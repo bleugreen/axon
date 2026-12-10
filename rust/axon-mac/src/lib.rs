@@ -4815,33 +4815,6 @@ mod tests {
             assert!(router.backend.dispatches.is_empty());
         }
 
-        #[test]
-        fn every_pointer_form_refuses_by_mechanism_under_background_only() {
-            let mut router = router(NativeFake::new());
-            let text_area = element(&mut router, TEXT_AREA);
-            for arguments in [
-                json!({"target": {"app": "com.apple.TextEdit", "point": {"x": 150, "y": 150}}}),
-                json!({"target": text_area}),
-                json!({"target": {"location": {"app": "TextEdit", "text": "Save"}}}),
-            ] {
-                let result = ok(&mut router, "click", arguments.clone());
-                assert_eq!(result["delivery"], Value::Null, "{arguments}");
-                assert_eq!(
-                    result["refusal"]["reason"], "foregroundNotPermitted",
-                    "{arguments}"
-                );
-                let obstacles = also_refused(&result);
-                assert!(obstacles.contains("window number 0"), "{obstacles}");
-                assert!(
-                    obstacles.contains("without the window server's hit testing"),
-                    "{obstacles}"
-                );
-            }
-            assert!(router.backend.dispatches.is_empty());
-            assert!(router.backend.activations.is_empty());
-            assert!(router.backend.invokes.is_empty());
-        }
-
         /// The field failure this ladder exists to prevent: the 0.3.6 Swift daemon posted a
         /// background click to Firefox's process and answered `dispatchSuccess:true`,
         /// `refusal:null`, and an unverified outcome for events that arrive with window number 0
@@ -4868,11 +4841,15 @@ mod tests {
                     message.contains("deliveryPolicy foregroundPermitted"),
                     "{message}"
                 );
-                assert!(
-                    also_refused(&refused).contains("CGEventPostToPid"),
-                    "{}",
-                    also_refused(&refused)
-                );
+                // The obstacles name the mechanism, not the application.
+                let obstacles = also_refused(&refused);
+                for fact in [
+                    "CGEventPostToPid",
+                    "window number 0",
+                    "without the window server's hit testing",
+                ] {
+                    assert!(obstacles.contains(fact), "{target}: {obstacles}");
+                }
                 let outcome = ToolDispatcher::dispatch(
                     &mut router,
                     "click",
@@ -4882,6 +4859,7 @@ mod tests {
                 assert!(!outcome.dispatched_without_semantic_verification, "{target}");
                 assert!(router.backend.dispatches.is_empty(), "{target}");
                 assert!(router.backend.activations.is_empty(), "{target}");
+                assert!(router.backend.invokes.is_empty(), "{target}");
 
                 let permitted = ok(
                     &mut router,
@@ -4894,9 +4872,13 @@ mod tests {
                 assert_eq!(permitted["verification"]["verified"], false, "{target}");
                 assert_eq!(permitted["foreground"]["activationProved"], true, "{target}");
                 assert_eq!(router.backend.dispatches.len(), 1, "{target}");
+                // One activation of the target, then the hand-back to the prior app.
                 assert_eq!(
-                    router.backend.activations.first().map(String::as_str),
-                    Some("com.apple.TextEdit"),
+                    router.backend.activations,
+                    vec![
+                        "com.apple.TextEdit".to_string(),
+                        "com.example.Prior".to_string()
+                    ],
                     "{target}"
                 );
                 router.backend.dispatches.clear();
