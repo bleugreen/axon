@@ -5,9 +5,9 @@
 //! inherits. Both matter, and neither substitutes for the other.
 
 use axon_core::{
-    AppQuery, Application, BackendError, CapabilityInfo, DeliveryRefusalReason, ForegroundTarget,
-    KeyboardIntent, Node, Observation, PlatformBackend, Screenshot, Snapshot, SnapshotHandle,
-    dispatch_in_foreground,
+    AppQuery, Application, BackendError, CapabilityInfo, DeliveryRefusalReason, FocusScope,
+    FocusedInputState, ForegroundTarget, InputSettleStatus, KeyboardIntent, Node, Observation,
+    PlatformBackend, PostedInput, Screenshot, Snapshot, SnapshotHandle, dispatch_in_foreground,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -21,6 +21,7 @@ enum Step {
     Dispatch,
     ReadPointer,
     MovePointer,
+    ReadFocus(FocusScope),
 }
 
 struct FakeSession {
@@ -37,6 +38,9 @@ struct FakeSession {
     /// Where the dispatch leaves the cursor, when it moves it.
     dispatch_moves_pointer_to: Option<(f64, f64)>,
     refuses_pointer_move: bool,
+    /// The focused element the input completion barrier reads, and what the dispatch makes it.
+    focus: Option<FocusedInputState>,
+    dispatch_focuses: Option<FocusedInputState>,
     steps: Vec<Step>,
 }
 
@@ -51,6 +55,8 @@ impl FakeSession {
             has_pointer: true,
             dispatch_moves_pointer_to: None,
             refuses_pointer_move: false,
+            focus: None,
+            dispatch_focuses: None,
             steps: vec![],
         }
     }
@@ -60,6 +66,9 @@ impl FakeSession {
         self.steps.push(Step::Dispatch);
         if let Some(to) = self.dispatch_moves_pointer_to {
             self.pointer = to;
+        }
+        if let Some(focus) = self.dispatch_focuses {
+            self.focus = Some(focus);
         }
         Ok(())
     }
@@ -110,6 +119,16 @@ impl PlatformBackend for FakeSession {
         }
         self.pointer = to;
         Ok(true)
+    }
+    fn application_process_identifier(&mut self, identity: &str) -> Option<i64> {
+        (identity == "Target").then_some(42)
+    }
+    fn focused_input_state(&mut self, scope: FocusScope) -> Option<FocusedInputState> {
+        self.steps.push(Step::ReadFocus(scope));
+        self.focus
+    }
+    fn select_all_modifier(&self) -> axon_core::Modifier {
+        axon_core::Modifier::Command
     }
 
     // Nothing below participates in a foreground transaction.
@@ -179,6 +198,7 @@ fn a_click_puts_the_cursor_home_before_the_window_and_reports_it() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -215,6 +235,7 @@ fn a_dispatch_that_never_moved_the_cursor_reports_nothing_to_put_back() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -233,6 +254,7 @@ fn a_cursor_that_barely_drifted_counts_as_never_having_moved() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -251,6 +273,7 @@ fn an_action_that_does_not_move_the_cursor_never_captures_one() {
         &mut session,
         ForegroundTarget::Application("Target"),
         false,
+        None,
         FakeSession::dispatch,
     );
 
@@ -268,6 +291,7 @@ fn a_backend_with_no_pointer_has_nothing_to_put_back() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -285,6 +309,7 @@ fn a_cursor_that_cannot_be_put_back_keeps_the_cleanup_evidence() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -314,6 +339,7 @@ fn an_unreadable_foreground_refuses_without_activating_or_dispatching() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -344,6 +370,7 @@ fn an_action_aimed_at_the_frontmost_survives_an_unreadable_foreground() {
         &mut session,
         ForegroundTarget::Frontmost,
         false,
+        None,
         FakeSession::dispatch,
     );
 
@@ -364,6 +391,7 @@ fn an_unreadable_pointer_refuses_and_hands_the_foreground_back() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -388,6 +416,7 @@ fn a_target_that_will_not_come_forward_dispatches_nothing() {
         &mut session,
         ForegroundTarget::Application("Target"),
         true,
+        None,
         FakeSession::dispatch,
     );
 
@@ -397,4 +426,121 @@ fn a_target_that_will_not_come_forward_dispatches_nothing() {
     // The pointer is captured after activation is proved, so an unproved one never reads it.
     assert!(!session.steps.contains(&Step::ReadPointer));
     assert_eq!(session.frontmost.as_deref(), Some("Prior"));
+}
+
+fn field(selection: (usize, usize), length: usize) -> FocusedInputState {
+    FocusedInputState {
+        element: Some(7),
+        value_length: Some(length),
+        value_digest: Some(length as u64),
+        selection: Some(selection),
+    }
+}
+
+#[test]
+fn posted_input_settles_on_the_target_before_the_session_is_handed_back() {
+    let mut session = FakeSession::new();
+    session.dispatch_moves_pointer_to = Some((400.0, 300.0));
+    session.focus = Some(field((4, 0), 4));
+    session.dispatch_focuses = Some(field((0, 4), 4));
+
+    let dispatch = dispatch_in_foreground(
+        &mut session,
+        ForegroundTarget::Application("Target"),
+        true,
+        Some(PostedInput::Key("cmd+a")),
+        FakeSession::dispatch,
+    );
+
+    let settlement = dispatch.settlement.expect("a posted input settles");
+    assert_eq!(settlement.status, InputSettleStatus::EffectObserved);
+    assert_eq!(settlement.reads, 1);
+    let read = Step::ReadFocus(FocusScope::Process(42));
+    let order: Vec<_> = session
+        .steps
+        .iter()
+        .filter(|step| !matches!(step, Step::ReadForeground | Step::ReadPointer))
+        .cloned()
+        .collect();
+    assert_eq!(
+        order,
+        [
+            Step::Activate("Target".into()),
+            read.clone(),
+            Step::Dispatch,
+            read,
+            Step::MovePointer,
+            Step::Activate("Prior".into()),
+        ]
+    );
+}
+
+#[test]
+fn a_frontmost_dispatch_reads_the_frontmost_focus() {
+    let mut session = FakeSession::new();
+    session.focus = Some(field((0, 0), 0));
+    session.dispatch_focuses = Some(field((1, 0), 1));
+
+    let dispatch = dispatch_in_foreground(
+        &mut session,
+        ForegroundTarget::Frontmost,
+        false,
+        Some(PostedInput::Text("x")),
+        FakeSession::dispatch,
+    );
+
+    assert_eq!(
+        dispatch.settlement.map(|settled| settled.status),
+        Some(InputSettleStatus::EffectObserved)
+    );
+    assert!(session.steps.contains(&Step::ReadFocus(FocusScope::Frontmost)));
+}
+
+#[test]
+fn nothing_is_read_or_waited_on_without_a_successful_post() {
+    let reads = |session: &FakeSession| {
+        session
+            .steps
+            .iter()
+            .filter(|step| matches!(step, Step::ReadFocus(_)))
+            .count()
+    };
+
+    let mut refused = FakeSession::new();
+    refused.refuses_activation.push("Target".into());
+    let dispatch = dispatch_in_foreground(
+        &mut refused,
+        ForegroundTarget::Application("Target"),
+        false,
+        Some(PostedInput::Text("x")),
+        FakeSession::dispatch,
+    );
+    assert!(dispatch.refusal.is_some());
+    assert!(dispatch.settlement.is_none());
+    assert_eq!(reads(&refused), 0);
+
+    let mut failed = FakeSession::new();
+    let dispatch = dispatch_in_foreground(
+        &mut failed,
+        ForegroundTarget::Application("Target"),
+        false,
+        Some(PostedInput::Text("x")),
+        |session: &mut FakeSession| -> Result<(), BackendError> {
+            session.steps.push(Step::Dispatch);
+            Err(unavailable("post"))
+        },
+    );
+    assert!(dispatch.settlement.is_none());
+    assert_eq!(reads(&failed), 1, "only the baseline was read");
+
+    let mut unposted = FakeSession::new();
+    let dispatch = dispatch_in_foreground(
+        &mut unposted,
+        ForegroundTarget::Application("Target"),
+        false,
+        None,
+        FakeSession::dispatch,
+    );
+    assert!(dispatch.settlement.is_none());
+    assert_eq!(reads(&unposted), 0);
 }

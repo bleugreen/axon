@@ -718,6 +718,7 @@ fn not_dispatched<T>(
             Some(DeliveryCapability::GlobalInput),
             refusal_message,
         )),
+        settlement: None,
     }
 }
 
