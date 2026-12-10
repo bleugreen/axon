@@ -321,6 +321,21 @@ location carries the owning process; a point carries one only when its `app` is
 named. A bare screen point cannot be bound to a window without guessing, so
 under `backgroundOnly` it is refused rather than delivered globally.
 
+On macOS a provable target is still not enough for pointer input. Posting a
+mouse or wheel event to a process (`CGEventPostToPid`) bypasses the window
+server's hit testing: the event arrives with window number 0 and no window
+receives it, in every application measured. That is a property of the
+mechanism, not of any application, so there is no per-application list. A macOS
+click that is not an accessibility press — a point, a text location, or an
+element that advertises no `AXPress`, which covers much rendered web content —
+has no background rung and refuses under `backgroundOnly` with
+`foregroundNotPermitted`, whose `alsoRefused` names `CGEventPostToPid`. Retrying
+that one action with `foregroundPermitted` activates the app, proves it
+frontmost, and dispatches once. The Swift daemon of Axon 0.3.6 and earlier did
+post these clicks and answered `dispatchSuccess: true` with an unverified
+outcome for events that never landed; that result is not part of this
+contract.
+
 A point Axon *derived* from an image — a `screenshot` coordinate, or recognized
 text on Linux — carries more than an application: it also remembers the window
 frame its coordinates were computed against. That provenance is what lets delivery
@@ -465,7 +480,7 @@ failures remain JSON-RPC errors.
 
 | reason | meaning |
 | --- | --- |
-| `foregroundNotPermitted` | Only the foreground rung remained and the action did not opt in |
+| `foregroundNotPermitted` | Only the foreground rung remained and the action did not opt in; the message says to retry with `foregroundPermitted` |
 | `backgroundPixelUnsupported` | No target-bound mechanism could carry the action without global input |
 | `targetIdentityUnavailable` | The request named coordinates with no application or window behind them |
 | `clipboardForbidden` | A clipboard-backed candidate was offered; Axon never uses the pasteboard |
