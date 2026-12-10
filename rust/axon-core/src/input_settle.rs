@@ -581,7 +581,8 @@ mod tests {
         );
         assert_eq!(overran.status, InputSettleStatus::TimedOut);
         assert!(!overran.expectation_met);
-        assert_eq!(overran.elapsed_ms, 1_200);
+        // Two 400 ms reads with a 5 ms interval after each, then the read that overran.
+        assert_eq!(overran.elapsed_ms, 1_210);
     }
 
     #[test]
