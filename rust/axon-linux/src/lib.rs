@@ -8,7 +8,8 @@ use axon_core::{
     RecognizedText, Resolution, ResolutionStatus, RunEnvelope, Screenshot, SemanticNameRegistry,
     SemanticRegistrationCoverage, SemanticSelection, Snapshot, SnapshotHandle,
     TextLocationResolver, TextLocationSource, TextLocationTarget, ToolDispatcher,
-    classify_semantic_diff, dispatch_in_foreground, goal_success, prepare_run, select_delivery,
+    PostedInput, classify_semantic_diff, dispatch_in_foreground, goal_success, prepare_run,
+    select_delivery,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -366,6 +367,8 @@ struct ForegroundDispatch<'candidate, 'target> {
     candidate: &'candidate DeliveryCandidate,
     target: ForegroundTarget<'target>,
     restores_pointer: bool,
+    /// The input the body posts, which the transaction holds at the input completion barrier.
+    posted: Option<PostedInput<'target>>,
     verification: Value,
     resolution: Option<Resolution>,
 }
@@ -707,6 +710,7 @@ impl<
                         // Keyboard input never touches the cursor, and capturing a pointer it does
                         // not move would report a restoration that never happened.
                         restores_pointer: false,
+                        posted: Some(PostedInput::from(intent)),
                         verification,
                         resolution: None,
                     },
@@ -821,7 +825,7 @@ impl<
             return Err(rpc_error(-32003, stale));
         }
         self.snapshot = Some(snapshot);
-        self.foreground_dispatch(ForegroundDispatch { policy, candidate: &selected, target: ForegroundTarget::Application(&identity), restores_pointer: true, verification: json!({"verified":false,"reason":"OCR click has no declared postcondition"}), resolution: None }, |backend| backend.pointer_click(point))
+        self.foreground_dispatch(ForegroundDispatch { policy, candidate: &selected, target: ForegroundTarget::Application(&identity), restores_pointer: true, posted: Some(PostedInput::Click), verification: json!({"verified":false,"reason":"OCR click has no declared postcondition"}), resolution: None }, |backend| backend.pointer_click(point))
             .map(|mut result| { if let Some(object)=result.as_object_mut(){object.insert("resolution".into(),json!(resolution));} result })
     }
 
@@ -945,6 +949,7 @@ impl<
                 target: ForegroundTarget::Application(&application),
                 // A pointer click moves the real cursor, so the transaction puts it back.
                 restores_pointer: true,
+                posted: Some(PostedInput::Click),
                 verification,
                 resolution: Some(resolution),
             },
@@ -1135,6 +1140,7 @@ impl<
             &mut self.backend,
             request.target,
             request.restores_pointer,
+            request.posted,
             body,
         );
         if let Some(refusal) = dispatch.refusal {
@@ -1163,6 +1169,9 @@ impl<
         });
         if let (Some(object), Some(resolution)) = (result.as_object_mut(), request.resolution) {
             object.insert("resolution".into(), json!(resolution));
+        }
+        if let (Some(object), Some(settlement)) = (result.as_object_mut(), dispatch.settlement) {
+            object.insert("inputSettlement".into(), json!(settlement));
         }
         Ok(delivered(result, request.policy, request.candidate.rung))
     }
@@ -4034,6 +4043,7 @@ mod tests {
                     candidate: &candidate,
                     target: ForegroundTarget::Application(APP_IDENTITY),
                     restores_pointer: false,
+                    posted: None,
                     verification: json!({"verified": true, "observed": "anything"}),
                     resolution: None,
                 },
@@ -4148,6 +4158,7 @@ mod tests {
                     candidate: &candidate,
                     target: ForegroundTarget::Application(APP_IDENTITY),
                     restores_pointer: false,
+                    posted: None,
                     verification: json!({"verified": true, "observed": "anything"}),
                     resolution: None,
                 },

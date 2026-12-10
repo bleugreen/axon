@@ -8,7 +8,7 @@ use axon_core::{
     ResolutionStatus, RunEnvelope, SemanticNameRegistry, SemanticRegistrationCoverage,
     SemanticSelection, Snapshot, SnapshotHandle, TextLocationResolver, TextLocationSource,
     TextLocationTarget, TextRecognitionProvider, ToolDispatcher, classify_semantic_diff,
-    dispatch_in_foreground, goal_success, prepare_run, select_delivery,
+    PostedInput, dispatch_in_foreground, goal_success, prepare_run, select_delivery,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -594,6 +594,7 @@ impl<
             ForegroundTarget::Application(&application),
             // `SendInput` drives the real cursor, so the transaction puts it back.
             true,
+            Some(PostedInput::Click),
             verification,
             |backend| backend.pointer_click(point),
         )
@@ -839,6 +840,7 @@ impl<
                     // Keyboard input never touches the cursor, and capturing a pointer it does not
                     // move would report a restoration that never happened.
                     false,
+                    Some(PostedInput::from(intent)),
                     json!({"verified":false,"reason":"keyboard input has no declared postcondition"}),
                     move |backend| backend.keyboard(&app, intent),
                 )
@@ -1005,10 +1007,12 @@ impl<
         candidate: &DeliveryCandidate,
         target: ForegroundTarget<'_>,
         restores_pointer: bool,
+        posted: Option<PostedInput<'_>>,
         verification: Value,
         body: impl FnOnce(&mut B) -> Result<(), axon_core::BackendError>,
     ) -> Result<Value, JsonRpcError> {
-        let dispatch = dispatch_in_foreground(&mut self.backend, target, restores_pointer, body);
+        let dispatch =
+            dispatch_in_foreground(&mut self.backend, target, restores_pointer, posted, body);
         if let Some(refusal) = dispatch.refusal {
             let mut result = DeliveryOutcome::refusal_result(policy, refusal);
             if let Some(object) = result.as_object_mut() {
@@ -1025,7 +1029,7 @@ impl<
             return Err(failure);
         }
 
-        let result = json!({
+        let mut result = json!({
             // This rung promises proved activation and exactly one dispatch. The hand-back remains
             // reported cleanup evidence, while verification proves whether the target acted.
             "success": goal_success(&verification, dispatch.cleanup.activation_proved),
@@ -1033,6 +1037,9 @@ impl<
             "verification": verification,
             "foreground": dispatch.cleanup,
         });
+        if let (Some(object), Some(settlement)) = (result.as_object_mut(), dispatch.settlement) {
+            object.insert("inputSettlement".into(), json!(settlement));
+        }
         Ok(delivered(result, policy, candidate.rung))
     }
 
@@ -4003,6 +4010,7 @@ mod tests {
                 &candidate,
                 ForegroundTarget::Application("App"),
                 false,
+                None,
                 json!({"verified": true, "observed": "anything"}),
                 |backend| backend.pointer_click((10.0, 10.0)),
             )
@@ -4089,6 +4097,7 @@ mod tests {
                 &candidate,
                 ForegroundTarget::Application("App"),
                 false,
+                None,
                 json!({"verified": true, "observed": "anything"}),
                 |backend| backend.pointer_click((10.0, 10.0)),
             )
