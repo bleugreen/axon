@@ -1505,6 +1505,7 @@ impl Actor {
                 process_id,
                 name,
                 identifier: Some(identifier),
+                menu_bars: Vec::new(),
                 windows: vec![],
             });
         }
@@ -1643,6 +1644,7 @@ impl Actor {
             process_id,
             name,
             identifier,
+            menu_bars: Vec::new(),
             windows: vec![Window {
                 title: node.name.clone(),
                 root: node,

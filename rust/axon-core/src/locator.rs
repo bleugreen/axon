@@ -639,6 +639,7 @@ mod tests {
                 name: "App".into(),
                 process_id: None,
                 identifier: Some("com.example.App".into()),
+                menu_bars: Vec::new(),
                 windows: windows
                     .into_iter()
                     .map(|(title, root)| Window {

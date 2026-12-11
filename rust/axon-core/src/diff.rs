@@ -356,6 +356,7 @@ mod tests {
                 process_id: None,
                 name: "Fixture".into(),
                 identifier: Some("fixture.app".into()),
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: Some("Main".into()),
                     root,

@@ -301,6 +301,7 @@ fn document_capture(id: &str, text: &str) -> Snapshot {
             name: "Editor".into(),
             process_id: Some(4242),
             identifier: Some("com.example.editor".into()),
+            menu_bars: Vec::new(),
             windows: vec![Window {
                 title: Some("Untitled".into()),
                 root: serde_json::from_value(json!({
@@ -824,6 +825,7 @@ fn look_since_response_forms_are_byte_exact() {
             process_id: None,
             name: "Fixture".into(),
             identifier: Some("fixture.app".into()),
+            menu_bars: Vec::new(),
             windows: vec![],
         },
     };

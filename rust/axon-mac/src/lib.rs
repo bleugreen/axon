@@ -1828,6 +1828,7 @@ impl<
                     name: context.app_name().to_owned(),
                     process_id: context.process_id(),
                     identifier: context.app_identifier().map(str::to_owned),
+                    menu_bars: Vec::new(),
                     windows: vec![axon_core::Window {
                         title: None,
                         root: parent,
@@ -2454,9 +2455,8 @@ fn visible_frame(snapshot: &Snapshot, index: usize) -> Option<axon_core::Rect> {
     let mut next = 0;
     snapshot
         .app
-        .windows
-        .iter()
-        .find_map(|window| find(&window.root, None, &mut next, index))
+        .roots()
+        .find_map(|(root, _)| find(root, None, &mut next, index))
         .flatten()
 }
 
@@ -2838,6 +2838,7 @@ mod tests {
                 name: "Safari".into(),
                 process_id: Some(42),
                 identifier: Some("com.apple.Safari".into()),
+                menu_bars: Vec::new(),
                 windows: titles
                     .into_iter()
                     .map(|title| axon_core::Window {
@@ -3517,6 +3518,7 @@ mod tests {
             process_id: None,
             name: "Calculator".into(),
             identifier: Some("42".into()),
+            menu_bars: Vec::new(),
             windows: Vec::new(),
         };
         let snapshot = Snapshot::new(app);
@@ -3736,6 +3738,7 @@ mod tests {
                         name: "TextEdit".into(),
                         process_id: Some(TEXTEDIT as u32),
                         identifier: Some("com.apple.TextEdit".into()),
+                        menu_bars: Vec::new(),
                         windows: vec![axon_core::Window {
                             title: Some("Untitled".into()),
                             root: window,
@@ -3820,6 +3823,7 @@ mod tests {
                         name: (*name).into(),
                         process_id: Some(*pid as u32),
                         identifier: Some((*bundle).into()),
+                        menu_bars: Vec::new(),
                         windows: Vec::new(),
                     })
                     .collect())

@@ -855,6 +855,7 @@ mod tests {
                 process_id: Some(4242),
                 name: "Chromium".into(),
                 identifier: None,
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: root.name.clone(),
                     root,

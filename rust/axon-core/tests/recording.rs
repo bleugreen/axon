@@ -876,6 +876,7 @@ fn recorder_semantic_target_authors_as_replayable_axn_with_locator() {
         name: "Notes".into(),
         process_id: Some(42),
         identifier: Some("com.example.notes".into()),
+        menu_bars: Vec::new(),
         windows: vec![Window {
             title: Some("Document".into()),
             root: Node {
@@ -942,6 +943,7 @@ fn recorder_semantic_target_persists_identity_without_the_captured_document() {
         name: "Notes".into(),
         process_id: Some(42),
         identifier: Some("com.example.notes".into()),
+        menu_bars: Vec::new(),
         windows: vec![Window {
             title: Some("Untitled".into()),
             root: Node {

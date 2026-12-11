@@ -70,6 +70,7 @@ fn snapshot(id: &str, children: Vec<Node>) -> Snapshot {
             process_id: None,
             name: "App".into(),
             identifier: Some("com.example.app".into()),
+            menu_bars: Vec::new(),
             windows: vec![Window {
                 title: Some("Main".into()),
                 root: Node {

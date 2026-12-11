@@ -1024,6 +1024,7 @@ impl PlatformBackend for MacBackend {
                 process_id: Some(application.process_id as u32),
                 name: application.name,
                 identifier: application.bundle_identifier,
+                menu_bars: Vec::new(),
                 windows: Vec::new(),
             })
             .collect())
