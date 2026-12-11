@@ -27,7 +27,7 @@ bgsrv-win's single compile slot on its first run.
 | `rust-linux` | `rust-linux` | review | fedora | 28–66 s | Full |
 | `rust-macos` | `rust-macos` | review | bginf-studio | 1–7 s (15 s) | Full |
 | `rust-windows` | `rust-windows` | review | Windows (bgsrv-win) | 104 s (254 s) | Full |
-| `swift` | `swift` | review | local (the operator's Mac) | not yet measured | Not shown: see below |
+| `swift` | none yet | — | stays on GitHub Actions | — | Not moved: no fleet Mac but the operator's desktop can build the Swift tests (below) |
 
 The `write` checks run right after a commit that touches their inputs; the `review` checks run
 at the turn end of a job that ships a PR. Each check's `impact` globs name the files it reads, so
@@ -56,16 +56,17 @@ run where that is already installed.
   names bginf-studio instead of `os: macos`. The fix for bgsrv-mac is the operator's: grant the
   runner and `cairn-exec` Local Network access, or remove the mirror from that account's cargo
   config.
-- **`swift` needs a full Swift toolchain, which only `local` has.** The package's tests use Swift
+- **There is no `swift` check, because it needs a full Swift toolchain, which only `local` has.** The package's tests use Swift
   Testing. bginf-studio and bgsrv-mac carry Command Line Tools only: on bgsrv-mac (Swift 6.3.3)
   `import Testing` fails with `no such module 'Testing'`, and on bginf-studio (Swift 6.4.2) every
   `@Test` fails with `plugin for module 'TestingMacros' not found`. Both reproduce on `main`.
   GitHub's job installs a swift.org toolchain with `setup-swift`, which an executor cannot do
-  without writing outside its sandbox. `local` has Xcode and reaches crates.io directly, so the
-  check is pinned there, but `local` is the operator's working desktop: when this was written,
-  its first request waited more than an hour behind that machine's own load without being
-  placed. The durable fix is a full Swift toolchain (Xcode or a swift.org package) installed on
-  bginf-studio, after which the pin moves there.
+  without writing outside its sandbox. `local` has Xcode, but it is the operator's working
+  desktop: a request pinned there waited more than an hour behind that machine's own load and
+  was never placed, and with `rust/**` and `scripts/**` in its impact nearly every PR would
+  queue a clean Swift build and `package-app` there. So the job stays on GitHub Actions until a
+  full Swift toolchain (Xcode or a swift.org package) is on bginf-studio; "Restoring the `swift`
+  check" below has the definition.
 - **`powershell-installer` and `rust-windows` need Windows**, the only executor with `pwsh`. Their
   commands run under Git Bash there.
 
@@ -82,6 +83,8 @@ run where that is already installed.
   on-demand downloads. `sdk-typescript` installs Node 20 from npm the same way, so the
   clean-consumer import still proves the `engines: >=20` claim; npm itself runs on the
   executor's Node 24.
+The last three points apply to the `swift` check once it is restored.
+
 - **SwiftPM runs with `--disable-sandbox`.** SwiftPM sandboxes manifest evaluation with
   `sandbox-exec`, which macOS refuses inside the executor's own sandbox.
   `scripts/check-tool-surface` already passes the flag for the same reason. `scripts/package-app`
@@ -102,10 +105,78 @@ run where that is already installed.
   self-hosted bench runners. It is out of scope here.
 - **`release.yml`** holds the signing and notarization secrets and publishes to npm, PyPI and
   GitHub Releases. Cairn's configuration carries no secrets.
-- **The Developer ID half of the `swift` job's packaging smoke step**, for the reason above.
+- **The `swift` job**, until a fleet Mac other than the operator's desktop has a full Swift
+  toolchain. It is currently red on GitHub for the bgsrv-mac crate-mirror reason above.
+- **The Developer ID half of the `swift` job's packaging smoke step**, even after the check is
+  restored, for the reason above.
 
 Which `test.yml` jobs can be removed is a judgment on the evidence: the PR that introduced
 this file states it, with links to the observations.
+
+## Restoring the `swift` check
+
+Once bginf-studio has a full Swift toolchain, confirm from a `run` batch there that
+`swift build --build-tests --disable-sandbox` succeeds, then add this under `checks:` in
+`.cairn/config.yaml`. Its command was exercised on bginf-studio as far as `swift test`, where the
+Command Line Tools toolchain stopped it; the steps after that have not run on the fleet.
+
+```yaml
+  swift:
+    command: |
+      set -euo pipefail
+      ./scripts/test-macos-live-recovery
+      # A reused cell may hold incremental Swift records that have skipped changed test
+      # sources before; compilation starts clean, as on the GitHub runner.
+      rm -rf .build
+      # SwiftPM sandboxes manifest evaluation with sandbox-exec, which macOS refuses inside the
+      # executor's own sandbox; check-tool-surface passes the same flag for the same reason.
+      swift test --disable-sandbox
+      ./scripts/check-tool-surface
+      (cd rust && cargo clippy -p axon-spike-mac --all-targets -- -D warnings)
+
+      # Release package layout, signed ad hoc: the Developer ID identity needs a keychain
+      # unlock secret this configuration does not carry.
+      export AXON_CODESIGN_IDENTITY=-
+      # package-app honours $SWIFT; this shim adds --disable-sandbox to its `swift build`.
+      swift_shim="$(mktemp -d)/swift"
+      printf '#!/bin/sh\nexec "%s" "$@" --disable-sandbox\n' "$(command -v swift)" > "$swift_shim"
+      chmod +x "$swift_shim"
+      export SWIFT="$swift_shim"
+      ./scripts/package-app > /dev/null
+      VERSION="$(./scripts/check-version)"
+      ZIP="dist/Axon-$VERSION-macos-aarch64.zip"
+      test -f "$ZIP"
+      test -f "$ZIP.sha256"
+      test -x "dist/Axon.app/Contents/Resources/bin/axon"
+      test -x "dist/Axon.app/Contents/MacOS/Axon"
+      LISTING="$(unzip -l "$ZIP")"
+      grep -q " Axon.app/" <<<"$LISTING"
+      ! grep -q "Axon-$VERSION/" <<<"$LISTING"
+      ./scripts/check-app-layout "dist/Axon.app" "$VERSION"
+      archive_dir="$(mktemp -d)"
+      trap 'rm -rf "$archive_dir"' EXIT
+      ditto -x -k "$ZIP" "$archive_dir"
+      ./scripts/check-app-layout "$archive_dir/Axon.app" "$VERSION"
+    when: review
+    policy: advisory
+    impact:
+      - Package.swift
+      - Package.resolved
+      - .swift-version
+      - Sources/**
+      - Tests/**
+      - Assets/**
+      - schema/**
+      - rust/**
+      - scripts/**
+      - .github/workflows/live.yml
+      - VERSION
+      - sdk/ts/package.json
+      - sdk/python/pyproject.toml
+    executor:
+      name: bginf-studio   # never bgsrv-mac, whose cargo cannot reach the crate mirror
+    verdictPlatforms: [macos]
+```
 
 ## Changing a check
 
