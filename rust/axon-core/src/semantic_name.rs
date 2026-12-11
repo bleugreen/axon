@@ -1060,6 +1060,80 @@ mod tests {
             },
         }
     }
+    /// A menu bar the way AppKit exposes one: titled bar items whose one untitled menu holds the
+    /// menu items.
+    fn menu_bar(menus: &[(&str, &[&str])]) -> Node {
+        let titled = |role: &str, title: &str, children: Vec<Node>| Node {
+            role: role.into(),
+            title: Some(title.into()),
+            children,
+            ..empty_node()
+        };
+        Node {
+            role: "AXMenuBar".into(),
+            children: menus
+                .iter()
+                .map(|(bar_item, items)| {
+                    let menu = Node {
+                        role: "AXMenu".into(),
+                        children: items
+                            .iter()
+                            .map(|item| titled("AXMenuItem", item, vec![]))
+                            .collect(),
+                        ..empty_node()
+                    };
+                    titled("AXMenuBarItem", bar_item, vec![menu])
+                })
+                .collect(),
+            ..empty_node()
+        }
+    }
+
+    #[test]
+    fn menu_bar_items_are_named_under_menu_beside_unchanged_window_names() {
+        let windowed = snapshot("menus", vec![button("Copy", None)]);
+        let before = SemanticNameDeriver::derive(&windowed);
+        let mut with_menus = windowed.clone();
+        with_menus.app.menu_bars = vec![menu_bar(&[
+            ("Apple", &["About This Mac"]),
+            ("Edit", &["Undo", "Copy"]),
+        ])];
+        let after = SemanticNameDeriver::derive(&with_menus);
+
+        // The window's names come first and are untouched by the menu bar after them.
+        assert_eq!(after[..before.len()], before[..]);
+        let menu_names: Vec<_> = after[before.len()..]
+            .iter()
+            .map(|name| name.name.as_str())
+            .collect();
+        assert_eq!(
+            menu_names,
+            [
+                "menu/apple",
+                "menu/apple/about-this-mac",
+                "menu/edit",
+                "menu/edit/undo",
+                "menu/edit/copy",
+            ]
+        );
+        // Source indices count through the menu bar the way capture handles do.
+        let copy = after.iter().find(|n| n.name == "menu/edit/copy").unwrap();
+        let node = with_menus.node(copy.source_index).unwrap();
+        assert_eq!(
+            (node.role.as_str(), node.title.as_deref()),
+            ("AXMenuItem", Some("Copy"))
+        );
+
+        // A window-less application names its menu bar the same way.
+        let mut windowless = with_menus.clone();
+        windowless.app.windows.clear();
+        let names: Vec<_> = SemanticNameDeriver::derive(&windowless)
+            .into_iter()
+            .map(|name| name.name)
+            .collect();
+        assert_eq!(names, menu_names);
+    }
+
     fn empty_node() -> Node {
         Node {
             role: String::new(),

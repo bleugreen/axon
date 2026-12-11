@@ -994,6 +994,56 @@ pub(crate) mod since_tests {
     }
 
     #[test]
+    fn a_windowless_observation_keeps_its_menu_bar_under_the_no_windows_note() {
+        let item = Node {
+            role: "AXMenuBarItem".into(),
+            title: Some("File".into()),
+            frame: Some(crate::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 24.0,
+            }),
+            children: vec![Node {
+                role: "AXMenu".into(),
+                ..snapshot().app.windows[0].root.clone()
+            }],
+            ..snapshot().app.windows[0].root.clone()
+        };
+        let bar = Node {
+            role: "AXMenuBar".into(),
+            title: None,
+            children: vec![item],
+            ..snapshot().app.windows[0].root.clone()
+        };
+        let mut windowless = snapshot();
+        windowless.app.windows.clear();
+        windowless.app.menu_bars = vec![bar];
+
+        let value = format_snapshot(&windowless, &LookDisplayOptions::default());
+        assert_eq!(value["note"], OBSERVATION_NOTE_NO_WINDOWS);
+        assert_eq!(value["app"]["windows"], serde_json::json!([]));
+        assert_eq!(value["app"]["menuBars"][0]["children"][0]["title"], "File");
+        // Display options reach the menu bar the way they reach a window.
+        let trimmed = format_snapshot(
+            &windowless,
+            &LookDisplayOptions {
+                depth: Some(1),
+                frames: false,
+                ..LookDisplayOptions::default()
+            },
+        );
+        let file = &trimmed["app"]["menuBars"][0]["children"][0];
+        assert!(file.get("frame").is_none());
+        assert!(file.get("children").is_none());
+
+        // A windowed observation has no note, and an application without menu bars no key.
+        let windowed = format_snapshot(&snapshot(), &LookDisplayOptions::default());
+        assert!(windowed.get("note").is_none());
+        assert!(windowed["app"].get("menuBars").is_none());
+    }
+
+    #[test]
     fn token_round_trip_and_validation() {
         let token = SinceToken::new("fixture.app", &SnapshotId("s.1/opaque".into()), 42);
         assert!(token.as_str().starts_with("obs-"));
