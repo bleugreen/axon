@@ -254,13 +254,20 @@ checks:
       # A reused cell may hold incremental Swift records that have skipped changed test
       # sources before; compilation starts clean, as on the GitHub runner.
       rm -rf .build
-      swift test
+      # SwiftPM sandboxes manifest evaluation with sandbox-exec, which macOS refuses inside the
+      # executor's own sandbox; check-tool-surface passes the same flag for the same reason.
+      swift test --disable-sandbox
       ./scripts/check-tool-surface
       (cd rust && cargo clippy -p axon-spike-mac --all-targets -- -D warnings)
 
       # Release package layout, signed ad hoc: the Developer ID identity needs a keychain
       # unlock secret this configuration does not carry (docs/ci.md).
       export AXON_CODESIGN_IDENTITY=-
+      # package-app honours $SWIFT; this shim adds --disable-sandbox to its `swift build`.
+      swift_shim="$(mktemp -d)/swift"
+      printf '#!/bin/sh\nexec "%s" "$@" --disable-sandbox\n' "$(command -v swift)" > "$swift_shim"
+      chmod +x "$swift_shim"
+      export SWIFT="$swift_shim"
       ./scripts/package-app > /dev/null
       VERSION="$(./scripts/check-version)"
       ZIP="dist/Axon-$VERSION-macos-aarch64.zip"

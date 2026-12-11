@@ -17,6 +17,12 @@
 # python3 and needs the `build` frontend installed.
 set -euo pipefail
 
+# The expected manifests are ordered by `sort` and the wheel's by Python's `sorted()`, which is
+# code-point order. Under a collating locale such as en_US.UTF-8, `sort` ignores the underscore in
+# `_generated.py` and `__init__.py`, so the two orders disagree and an identical file set reads as
+# drift. Byte order makes `sort` agree with Python wherever this runs.
+export LC_ALL=C
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
