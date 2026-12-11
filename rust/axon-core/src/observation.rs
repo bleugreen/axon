@@ -2,7 +2,8 @@ use crate::{
     AppQuery, BackendError, DiffClassification, RecognizedText, SemanticDiff, Snapshot, SnapshotId,
     WireElementTarget,
 };
-use regex::Regex;
+use regex::{Regex, RegexSet};
+use std::sync::LazyLock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -167,33 +168,39 @@ fn normalized_label(value: &str) -> String {
     value.to_ascii_lowercase().replace(['_', '-', '.'], " ")
 }
 
-fn regex_matches(pattern: &str, value: &str) -> bool {
-    Regex::new(pattern)
-        .expect("redaction regex is valid")
-        .is_match(value)
-}
-
-fn credential_pattern_matches(value: &str) -> bool {
-    [
+// Compiled once: redaction visits every string of every observation, and compiling these per
+// string cost more than the Accessibility capture itself on a large tree.
+static CREDENTIAL_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
         r"\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9_]{20,})\b",
         r"\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b",
         r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b",
         r"\bAKIA[0-9A-Z]{16}\b",
         r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    ]
-    .into_iter()
-    .any(|pattern| regex_matches(pattern, value))
-}
+    ])
+    .expect("credential redaction patterns are valid")
+});
 
-fn pii_pattern_matches(value: &str) -> bool {
-    [
+static PII_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
         r"\b\d{3}-\d{2}-\d{4}\b",
         r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
         r"(?:^|[^0-9])(?:\+1[ .-]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[ .-]?[2-9][0-9]{2}[ .-]?[0-9]{4}(?:$|[^0-9])",
-    ]
-    .into_iter()
-    .any(|pattern| regex_matches(pattern, value))
+    ])
+    .expect("PII redaction patterns are valid")
+});
+
+static CARD_CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[^0-9])((?:[0-9][ -]?){13,19})(?:$|[^0-9])").expect("card regex is valid")
+});
+
+fn credential_pattern_matches(value: &str) -> bool {
+    CREDENTIAL_PATTERNS.is_match(value)
+}
+
+fn pii_pattern_matches(value: &str) -> bool {
+    PII_PATTERNS.is_match(value)
 }
 
 fn is_numeric_control_value(
@@ -210,8 +217,7 @@ fn is_numeric_control_value(
 }
 
 fn contains_luhn_card(value: &str) -> bool {
-    Regex::new(r"(?:^|[^0-9])((?:[0-9][ -]?){13,19})(?:$|[^0-9])")
-        .expect("card regex is valid")
+    CARD_CANDIDATE
         .captures_iter(value)
         .filter_map(|capture| capture.get(1).map(|matched| matched.as_str()))
         .any(|candidate| {
