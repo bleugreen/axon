@@ -35,6 +35,17 @@ type AXValueRef = *const c_void;
 const UTF8: u32 = 0x0800_0100;
 const MAX_DEPTH: usize = 24;
 const MAX_NODES: usize = 5_000;
+/// How far below `AXMenuBar` capture walks: bar items (1), their menus (2), and the menu items (3).
+///
+/// A whole menu bar is 150 to 800 elements and 50 to 900 ms of Accessibility reads (measured on
+/// macOS 26.4 across 30 running applications); stopping at the menu items keeps it to 50 to 365
+/// elements while every top-level menu item still gets a `menu/<bar item>/<item>` name. A submenu's
+/// items sit deeper, are reported as a depth truncation, and are reached by paging the item.
+const MENU_BAR_DEPTH: usize = 3;
+/// How far below `AXExtrasMenuBar` capture walks: only the status items themselves. A status item
+/// lists its owning application element as its child, so walking further would recapture the
+/// application through it.
+const STATUS_ITEM_BAR_DEPTH: usize = 1;
 const AX_VALUE_CGPOINT: i64 = 1;
 const AX_VALUE_CGSIZE: i64 = 2;
 
@@ -216,6 +227,7 @@ unsafe extern "C" {
         element: *mut AXUIElementRef,
     ) -> i32;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
+    fn AXUIElementGetTypeID() -> usize;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,
@@ -523,6 +535,34 @@ fn application_windows<T>(
     entries
         .into_iter()
         .filter(move |entry| role(entry).as_deref() == Some("AXWindow"))
+}
+
+/// The application-level chrome `look` captures beside the windows, with how deep each is walked.
+const MENU_BARS: [(&str, usize); 2] = [
+    ("AXMenuBar", MENU_BAR_DEPTH),
+    ("AXExtrasMenuBar", STATUS_ITEM_BAR_DEPTH),
+];
+
+/// The depth one menu bar is walked to: its own ceiling, lowered further by a caller's bound.
+fn menu_bar_depth(ceiling: usize, requested: Option<usize>) -> usize {
+    requested.map_or(ceiling, |requested| requested.min(ceiling))
+}
+
+/// The application's menu bars, captured after its windows so their elements follow the windows'
+/// in handle order, the order `Application::roots` numbers nodes in. They draw on a node budget
+/// of their own, so a window large enough to exhaust its budget cannot leave the application
+/// without the menu that opens another one.
+fn capture_menu_bars(application: AXUIElementRef, requested_depth: Option<usize>) -> Vec<Captured> {
+    let mut count = 0;
+    MENU_BARS
+        .into_iter()
+        .filter_map(|(name, ceiling)| {
+            let bar = attribute(application, name)?;
+            (unsafe { CFGetTypeID(bar.0) } == unsafe { AXUIElementGetTypeID() }).then(|| {
+                capture_node(bar, 0, menu_bar_depth(ceiling, requested_depth), &mut count)
+            })
+        })
+        .collect()
 }
 
 struct Captured {
@@ -1034,11 +1074,17 @@ impl PlatformBackend for MacBackend {
             });
             all_elements.extend(captured.elements);
         }
+        let mut menu_bars = Vec::new();
+        for captured in capture_menu_bars(root.0, bounds.child_depth) {
+            menu_bars.push(captured.node);
+            all_elements.extend(captured.elements);
+        }
         let snapshot = Snapshot::new(Application {
             process_id: Some(application.process_id as u32),
             name: application.name,
             identifier: application.bundle_identifier,
             windows: snapshot_windows,
+            menu_bars,
         });
         self.handles = all_elements
             .into_iter()
@@ -1434,6 +1480,18 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(kept, ["calculator", "alert"]);
+    }
+
+    #[test]
+    fn menu_bars_stop_at_their_own_depth_whatever_the_caller_asks() {
+        assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, None), 3);
+        assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(24)), 3);
+        assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(0)), 0);
+        assert_eq!(menu_bar_depth(STATUS_ITEM_BAR_DEPTH, None), 1);
+        assert_eq!(
+            MENU_BARS.map(|(name, _)| name),
+            ["AXMenuBar", "AXExtrasMenuBar"]
+        );
     }
 
     #[test]
