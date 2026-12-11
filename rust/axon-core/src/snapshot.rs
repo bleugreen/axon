@@ -164,6 +164,36 @@ pub struct Application {
     pub identifier: Option<String>,
     #[serde(default)]
     pub windows: Vec<Window>,
+    /// Application-level chrome captured beside the windows: the menu bar and, when the
+    /// application owns status items, its status-item bar.
+    ///
+    /// Kept apart from `windows` because it is not a window. A window-less application still has
+    /// a menu bar, and that menu bar is how a caller opens a window again, so `windows` stays the
+    /// authority on whether the application has one while these roots stay addressable.
+    #[serde(default, rename = "menuBars", skip_serializing_if = "Vec::is_empty")]
+    pub menu_bars: Vec<Node>,
+}
+
+impl Application {
+    /// Every captured tree root in observation order, with the window title it belongs to.
+    ///
+    /// Windows come first, then menu bars. Element indices (snapshot handles and semantic
+    /// `source_index`) count through the roots in exactly this order, so every walk that indexes
+    /// nodes goes through here.
+    pub fn roots(&self) -> impl Iterator<Item = (&Node, Option<&str>)> {
+        self.windows
+            .iter()
+            .map(|window| (&window.root, window.title.as_deref()))
+            .chain(self.menu_bars.iter().map(|bar| (bar, None)))
+    }
+
+    /// The roots of [`Application::roots`], mutably and in the same order.
+    pub fn roots_mut(&mut self) -> impl Iterator<Item = &mut Node> {
+        self.windows
+            .iter_mut()
+            .map(|window| &mut window.root)
+            .chain(self.menu_bars.iter_mut())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -176,7 +206,9 @@ pub struct Snapshot {
 /// Stable observable state used to decide whether an action changed an application.
 ///
 /// A snapshot ID identifies a capture, not application state, so it is deliberately absent. The
-/// summary otherwise preserves application identity, window metadata, and every observed node.
+/// summary otherwise preserves application identity, window metadata, and every node observed in a
+/// window. Menu bars are left out: a menu item's enabled state follows selection and focus, so it
+/// would make every action look like a change to the application's content.
 /// This is the Rust counterpart to Swift's `SnapshotSummary`, extended to the node tree because
 /// the cross-platform observation model can expose ordinary control changes directly.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,8 +270,8 @@ impl Snapshot {
             }
         }
         let mut nodes = Vec::new();
-        for window in &self.app.windows {
-            add(&window.root, &mut nodes);
+        for (root, _) in self.app.roots() {
+            add(root, &mut nodes);
         }
         nodes.get(index).copied()
     }
