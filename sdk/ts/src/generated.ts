@@ -119,7 +119,7 @@ export interface CaptureScreenParams {
 }
 
 /**
- * Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. An observation whose note is no-windows means the application is running with no window open; the tree still holds its menu bar, so open one through the application's own File > New Window item before acting.
+ * Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting.
  */
 export interface LookParams {
   /**
@@ -1028,7 +1028,7 @@ export interface RawClient {
    */
   capture_screen(params?: CaptureScreenParams): Promise<Record<string, unknown>>;
   /**
-   * Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. An observation whose note is no-windows means the application is running with no window open; the tree still holds its menu bar, so open one through the application's own File > New Window item before acting.
+   * Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting.
    */
   look(params?: LookParams): Promise<Record<string, unknown>>;
   /**

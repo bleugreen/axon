@@ -622,6 +622,49 @@ jobs:
             exit 1
           fi
           echo "cmd+n opened a TextEdit window ($windows_before -> $windows_after) with the modifiers restored"
+
+          # A window opened through the application's own menu, from no window at all. A running
+          # application without a window observes as `no-windows`, and its menu bar is the only
+          # thing left to act on, so the menu item has to be named, resolved, and pressed (axn/278).
+          # cmd+w closes each unedited document without a save prompt.
+          for _ in {1..20}; do
+            remaining="$(textedit_windows)"
+            [[ "$remaining" == 0 ]] && break
+            printf '%s\n' '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"keyboard","arguments":{"app":"TextEdit","key":"cmd+w","deliveryPolicy":"foregroundPermitted"}}}' \
+              | "$cli" mcp >/dev/null
+            sleep 0.25
+          done
+          if [[ "$(textedit_windows)" != 0 ]]; then
+            echo "::error::TextEdit still had $(textedit_windows) window(s) after closing them with cmd+w"
+            exit 1
+          fi
+          windowless="$(printf '%s\n' '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"look","arguments":{"app":"TextEdit","screenshot":false,"frames":false}}}' | "$cli" mcp)"
+          if ! new_name="$(printf '%s' "$windowless" | jq -er '
+            select(.result.isError == false and .result.structuredContent.note == "no-windows")
+            | [.result.structuredContent.app.menuBars[]? | .. | objects
+               | select(.role == "AXMenuItem" and .name == "menu/file/new")]
+            | select(length == 1) | .[0].name')"; then
+            echo '::error::a window-less TextEdit did not observe as no-windows with a menu item named menu/file/new'
+            printf '%s\n' "$windowless" | jq '{isError: .result.isError, note: .result.structuredContent.note, menuNames: [.result.structuredContent.app.menuBars[]? | .. | objects | .name? // empty][0:40]}'
+            exit 1
+          fi
+          pressed="$(jq -cn --arg name "$new_name" '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"invoke","arguments":{"target":{"app":"TextEdit","name":$name},"name":"AXPress"}}}' | "$cli" mcp)"
+          if ! printf '%s' "$pressed" | jq -e '.result.isError == false and .result.structuredContent.resolution.status == "unique"' >/dev/null; then
+            echo "::error::invoking $new_name on a window-less TextEdit did not resolve uniquely and dispatch"
+            printf '%s\n' "$pressed" | jq .
+            exit 1
+          fi
+          windows_opened=0
+          for _ in {1..20}; do
+            windows_opened="$(textedit_windows)"
+            [[ "$windows_opened" == 1 ]] && break
+            sleep 0.25
+          done
+          if [[ "$windows_opened" != 1 ]]; then
+            echo "::error::invoking $new_name took TextEdit from 0 windows to ${windows_opened:-unknown}, not 1"
+            exit 1
+          fi
+          echo "invoking $new_name opened a TextEdit window (0 -> 1)"
           killall TextEdit >/dev/null 2>&1 || true
 
           # The menu has been talking to the candidate for the whole probe; one that died on any

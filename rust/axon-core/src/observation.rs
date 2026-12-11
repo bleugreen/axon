@@ -2,9 +2,10 @@ use crate::{
     AppQuery, BackendError, DiffClassification, RecognizedText, SemanticDiff, Snapshot, SnapshotId,
     WireElementTarget,
 };
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use std::sync::LazyLock;
 
 /// The canonical image budget for every public `look` surface.
 pub const OBSERVATION_SCREENSHOT_MAX_DIMENSION: u32 = 1280;
@@ -167,33 +168,39 @@ fn normalized_label(value: &str) -> String {
     value.to_ascii_lowercase().replace(['_', '-', '.'], " ")
 }
 
-fn regex_matches(pattern: &str, value: &str) -> bool {
-    Regex::new(pattern)
-        .expect("redaction regex is valid")
-        .is_match(value)
-}
-
-fn credential_pattern_matches(value: &str) -> bool {
-    [
+// Compiled once: redaction visits every string of every observation, and compiling these per
+// string cost more than the Accessibility capture itself on a large tree.
+static CREDENTIAL_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
         r"\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9_]{20,})\b",
         r"\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b",
         r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b",
         r"\bAKIA[0-9A-Z]{16}\b",
         r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    ]
-    .into_iter()
-    .any(|pattern| regex_matches(pattern, value))
-}
+    ])
+    .expect("credential redaction patterns are valid")
+});
 
-fn pii_pattern_matches(value: &str) -> bool {
-    [
+static PII_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
         r"\b\d{3}-\d{2}-\d{4}\b",
         r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
         r"(?:^|[^0-9])(?:\+1[ .-]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[ .-]?[2-9][0-9]{2}[ .-]?[0-9]{4}(?:$|[^0-9])",
-    ]
-    .into_iter()
-    .any(|pattern| regex_matches(pattern, value))
+    ])
+    .expect("PII redaction patterns are valid")
+});
+
+static CARD_CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[^0-9])((?:[0-9][ -]?){13,19})(?:$|[^0-9])").expect("card regex is valid")
+});
+
+fn credential_pattern_matches(value: &str) -> bool {
+    CREDENTIAL_PATTERNS.is_match(value)
+}
+
+fn pii_pattern_matches(value: &str) -> bool {
+    PII_PATTERNS.is_match(value)
 }
 
 fn is_numeric_control_value(
@@ -210,8 +217,7 @@ fn is_numeric_control_value(
 }
 
 fn contains_luhn_card(value: &str) -> bool {
-    Regex::new(r"(?:^|[^0-9])((?:[0-9][ -]?){13,19})(?:$|[^0-9])")
-        .expect("card regex is valid")
+    CARD_CANDIDATE
         .captures_iter(value)
         .filter_map(|capture| capture.get(1).map(|matched| matched.as_str()))
         .any(|candidate| {
@@ -337,6 +343,14 @@ pub fn format_snapshot_with_redaction(
             if let Some(root) = window.get_mut("root").and_then(Value::as_object_mut) {
                 format_node(root, depth, options);
             }
+        }
+    }
+    if let Some(menu_bars) = value
+        .pointer_mut("/app/menuBars")
+        .and_then(Value::as_array_mut)
+    {
+        for root in menu_bars.iter_mut().filter_map(Value::as_object_mut) {
+            format_node(root, depth, options);
         }
     }
     if snapshot.app.windows.is_empty()
@@ -959,6 +973,7 @@ pub(crate) mod since_tests {
                 process_id: None,
                 name: "Fixture".into(),
                 identifier: Some("fixture.app".into()),
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: Some("Main".into()),
                     root: Node {
@@ -982,6 +997,62 @@ pub(crate) mod since_tests {
                 }],
             },
         }
+    }
+
+    #[test]
+    fn a_windowless_observation_keeps_its_menu_bar_under_the_no_windows_note() {
+        let item = Node {
+            role: "AXMenuBarItem".into(),
+            title: Some("File".into()),
+            frame: Some(crate::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 40.0,
+                height: 24.0,
+            }),
+            children: vec![Node {
+                role: "AXMenu".into(),
+                ..snapshot().app.windows[0].root.clone()
+            }],
+            ..snapshot().app.windows[0].root.clone()
+        };
+        let bar = Node {
+            role: "AXMenuBar".into(),
+            title: None,
+            children: vec![item],
+            ..snapshot().app.windows[0].root.clone()
+        };
+        let mut windowless = snapshot();
+        windowless.app.windows.clear();
+        windowless.app.menu_bars = vec![bar];
+
+        let full = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: true,
+            format: LookFormat::Observation,
+        };
+        let value = format_snapshot(&windowless, &full);
+        assert_eq!(value["note"], OBSERVATION_NOTE_NO_WINDOWS);
+        assert_eq!(value["app"]["windows"], serde_json::json!([]));
+        assert_eq!(value["app"]["menuBars"][0]["children"][0]["title"], "File");
+        // Display options reach the menu bar the way they reach a window.
+        let trimmed = format_snapshot(
+            &windowless,
+            &LookDisplayOptions {
+                depth: Some(1),
+                frames: false,
+                ..full.clone()
+            },
+        );
+        let file = &trimmed["app"]["menuBars"][0]["children"][0];
+        assert!(file.get("frame").is_none());
+        assert!(file.get("children").is_none());
+
+        // A windowed observation has no note, and an application without menu bars no key.
+        let windowed = format_snapshot(&snapshot(), &full);
+        assert!(windowed.get("note").is_none());
+        assert!(windowed["app"].get("menuBars").is_none());
     }
 
     #[test]

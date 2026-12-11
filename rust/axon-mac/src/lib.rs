@@ -1828,6 +1828,7 @@ impl<
                     name: context.app_name().to_owned(),
                     process_id: context.process_id(),
                     identifier: context.app_identifier().map(str::to_owned),
+                    menu_bars: Vec::new(),
                     windows: vec![axon_core::Window {
                         title: None,
                         root: parent,
@@ -2454,9 +2455,8 @@ fn visible_frame(snapshot: &Snapshot, index: usize) -> Option<axon_core::Rect> {
     let mut next = 0;
     snapshot
         .app
-        .windows
-        .iter()
-        .find_map(|window| find(&window.root, None, &mut next, index))
+        .roots()
+        .find_map(|(root, _)| find(root, None, &mut next, index))
         .flatten()
 }
 
@@ -2838,6 +2838,7 @@ mod tests {
                 name: "Safari".into(),
                 process_id: Some(42),
                 identifier: Some("com.apple.Safari".into()),
+                menu_bars: Vec::new(),
                 windows: titles
                     .into_iter()
                     .map(|title| axon_core::Window {
@@ -3517,6 +3518,7 @@ mod tests {
             process_id: None,
             name: "Calculator".into(),
             identifier: Some("42".into()),
+            menu_bars: Vec::new(),
             windows: Vec::new(),
         };
         let snapshot = Snapshot::new(app);
@@ -3736,6 +3738,7 @@ mod tests {
                         name: "TextEdit".into(),
                         process_id: Some(TEXTEDIT as u32),
                         identifier: Some("com.apple.TextEdit".into()),
+                        menu_bars: Vec::new(),
                         windows: vec![axon_core::Window {
                             title: Some("Untitled".into()),
                             root: window,
@@ -3820,6 +3823,7 @@ mod tests {
                         name: (*name).into(),
                         process_id: Some(*pid as u32),
                         identifier: Some((*bundle).into()),
+                        menu_bars: Vec::new(),
                         windows: Vec::new(),
                     })
                     .collect())
@@ -4437,6 +4441,110 @@ mod tests {
                 .name
                 .clone();
             json!({"app": "TextEdit", "name": name})
+        }
+
+        /// TextEdit's menu bar as AppKit exposes it: bar items whose one untitled menu holds the
+        /// menu items.
+        fn menu_bar() -> axon_core::Node {
+            let bar_item = |title: &str, x: f64, items: &[&str]| {
+                let mut menu = node("AXMenu", None, &[], rect(x, 24.0, 200.0, 100.0));
+                menu.children = items
+                    .iter()
+                    .map(|item| {
+                        node(
+                            "AXMenuItem",
+                            Some(item),
+                            &["AXPress"],
+                            rect(x, 24.0, 200.0, 20.0),
+                        )
+                    })
+                    .collect();
+                let mut bar_item = node(
+                    "AXMenuBarItem",
+                    Some(title),
+                    &["AXPress"],
+                    rect(x, 0.0, 40.0, 24.0),
+                );
+                bar_item.children = vec![menu];
+                bar_item
+            };
+            let mut bar = node("AXMenuBar", None, &[], rect(0.0, 0.0, 1440.0, 24.0));
+            bar.children = vec![
+                bar_item("Apple", 0.0, &["About This Mac"]),
+                bar_item("File", 40.0, &["New", "Open…"]),
+            ];
+            bar
+        }
+
+        fn look(router: &mut Router<NativeFake>) -> Value {
+            ok(router, "look", json!({"app":"TextEdit","screenshot":false}))
+        }
+
+        #[test]
+        fn a_windowless_application_observes_its_menu_bar_and_invokes_a_menu_item_by_name() {
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.windows.clear();
+            fake.snapshot.app.menu_bars = vec![menu_bar()];
+            let mut router = router(fake);
+
+            let observed = look(&mut router);
+            assert_eq!(observed["note"], "no-windows");
+            assert_eq!(observed["app"]["windows"], json!([]));
+            let bar = &observed["app"]["menuBars"][0];
+            assert_eq!(
+                bar["children"][0]["children"][0]["children"][0]["name"],
+                "menu/apple/about-this-mac"
+            );
+            assert_eq!(bar["children"][1]["name"], "menu/file");
+            assert_eq!(
+                bar["children"][1]["children"][0]["children"][0]["name"],
+                "menu/file/new"
+            );
+
+            // The name resolves through the recorded locator against a fresh capture, and the
+            // press lands on the menu item that capture holds.
+            let result = ok(
+                &mut router,
+                "invoke",
+                json!({"target":{"app":"TextEdit","name":"menu/file/new"},"name":"AXPress"}),
+            );
+            assert_eq!(result["resolution"]["status"], "unique");
+            assert_eq!(result["dispatchSuccess"], true);
+            assert_eq!(router.backend.invokes, ["AXPress"]);
+            let fresh = router.backend.last_capture.as_ref().unwrap();
+            let pressed = fresh
+                .node(
+                    fresh
+                        .index_for_handle(&router.backend.invoked_handles[0])
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!(
+                (pressed.role.as_str(), pressed.title.as_deref()),
+                ("AXMenuItem", Some("New"))
+            );
+        }
+
+        #[test]
+        fn a_windowed_observation_carries_the_menu_bar_without_renaming_the_window() {
+            let window_names = look(&mut router(NativeFake::new()))["app"]["windows"].clone();
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.menu_bars = vec![menu_bar()];
+            let mut router = router(fake);
+
+            let observed = look(&mut router);
+            assert!(observed.get("note").is_none());
+            assert_eq!(observed["app"]["windows"], window_names);
+            assert_eq!(
+                observed["app"]["menuBars"][0]["children"][1]["children"][0]["children"][1]["name"],
+                "menu/file/open"
+            );
+            let found = ok(
+                &mut router,
+                "find",
+                json!({"target":{"app":"TextEdit","name":"menu/file/open"}}),
+            );
+            assert_eq!(found["resolution"]["status"], "unique");
         }
 
         fn observed_save(router: &mut Router<NativeFake>) -> Value {

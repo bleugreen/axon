@@ -167,9 +167,22 @@ fn entries<'a>(
             collect(child, nodes);
         }
     }
-    for window in &snapshot.app.windows {
-        collect(&window.root, &mut nodes);
+    for (root, _) in snapshot.app.roots() {
+        collect(root, &mut nodes);
     }
+    // Menu bars follow the windows in source-index order and are left out of the comparison: a
+    // menu item's enabled state follows selection and focus, so it would report a change after
+    // every action. Their nodes are still collected so the indices line up.
+    let window_nodes = {
+        let mut count = 0;
+        fn size(node: &Node) -> usize {
+            1 + node.children.iter().map(size).sum::<usize>()
+        }
+        for window in &snapshot.app.windows {
+            count += size(&window.root);
+        }
+        count
+    };
 
     let mut seen = HashSet::new();
     let mut result = Vec::new();
@@ -184,7 +197,7 @@ fn entries<'a>(
             .ok_or(DiffError::SourceIndexOutOfBounds {
                 index: semantic.source_index,
             })?;
-        if is_noise(node) {
+        if semantic.source_index >= window_nodes || is_noise(node) {
             continue;
         }
         let ordinal = match semantic.resolution {
@@ -356,6 +369,7 @@ mod tests {
                 process_id: None,
                 name: "Fixture".into(),
                 identifier: Some("fixture.app".into()),
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: Some("Main".into()),
                     root,
@@ -372,6 +386,26 @@ mod tests {
             DiffPolicy::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn menu_bar_changes_are_not_changes_to_the_application() {
+        let mut copy = node("AXMenuItem", Some("Copy"));
+        copy.enabled = Some(false);
+        let mut edit = node("AXMenuBarItem", Some("Edit"));
+        edit.children = vec![copy];
+        let mut bar = node("AXMenuBar", None);
+        bar.children = vec![edit];
+        let mut before = snapshot("s1", vec![node("button", Some("Save"))]);
+        before.app.menu_bars = vec![bar];
+
+        let mut after = before.clone();
+        after.id = SnapshotId("s2".into());
+        after.app.menu_bars[0].children[0].children[0].enabled = Some(true);
+        assert_eq!(classify(&before, &after), DiffClassification::Unchanged);
+
+        after.app.windows[0].root.children[0].value = Some("edited".into());
+        assert_ne!(classify(&before, &after), DiffClassification::Unchanged);
     }
 
     #[test]

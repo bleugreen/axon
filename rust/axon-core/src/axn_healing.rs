@@ -225,6 +225,7 @@ mod tests {
                 process_id: None,
                 name: "Editor".into(),
                 identifier: None,
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: Some("Main".into()),
                     root: Node {

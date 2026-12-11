@@ -1624,6 +1624,7 @@ impl UiaState {
                     // process_id is internal targeting state and skipped by serde. Windows uses the
                     // pid as its stable identity, so public enumeration carries it here as well.
                     identifier: process_id.map(|pid| pid.to_string()),
+                    menu_bars: Vec::new(),
                     windows: vec![],
                 })
             })
@@ -1655,6 +1656,7 @@ impl UiaState {
             process_id: automation_process_id(&window),
             name: title.clone().unwrap_or_else(|| query.clone()),
             identifier: None,
+            menu_bars: Vec::new(),
             windows: vec![Window { title, root }],
         });
         self.snapshot = Some(snapshot.clone());

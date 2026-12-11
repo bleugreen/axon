@@ -91,6 +91,7 @@ fn observation(elements: usize) -> Snapshot {
             name: "Shell".into(),
             process_id: Some(4242),
             identifier: Some("org.example.Shell".into()),
+            menu_bars: Vec::new(),
             windows,
         },
     }

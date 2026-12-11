@@ -1307,6 +1307,7 @@ impl<
                         name: context.app_name().to_owned(),
                         process_id: context.process_id(),
                         identifier: context.app_identifier().map(str::to_owned),
+                        menu_bars: Vec::new(),
                         windows: vec![axon_core::Window {
                             title: None,
                             root: parent,
@@ -2245,6 +2246,7 @@ mod tests {
             process_id: Some(4202),
             name: "Shared".into(),
             identifier: Some("com.example.shared".into()),
+            menu_bars: Vec::new(),
             windows: vec![Window {
                 title: None,
                 root: node("Other"),
@@ -3319,6 +3321,7 @@ mod tests {
                 process_id: None,
                 name: "App".into(),
                 identifier: Some(APP_IDENTITY.into()),
+                menu_bars: Vec::new(),
                 windows: vec![Window { title: None, root }],
             }),
             pointer_target_matches: true,

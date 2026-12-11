@@ -199,8 +199,8 @@ pub trait PlatformBackend {
                     }
                 }
             }
-            for window in &mut snapshot.app.windows {
-                trim(&mut window.root, depth);
+            for root in snapshot.app.roots_mut() {
+                trim(root, depth);
             }
         }
         Ok(snapshot)

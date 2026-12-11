@@ -48,8 +48,8 @@ pub fn render_semantic_names(snapshot: &Snapshot, names: &[SemanticElementName])
         }
     }
 
-    for window in &mut rendered.app.windows {
-        render(&mut window.root, &mut index, &by_index);
+    for root in rendered.app.roots_mut() {
+        render(root, &mut index, &by_index);
     }
     rendered
 }
@@ -73,8 +73,8 @@ impl SemanticNameDeriver {
     pub fn derive(snapshot: &Snapshot) -> Vec<SemanticElementName> {
         let mut drafts = Vec::new();
         let mut index = 0;
-        for window in &snapshot.app.windows {
-            collect(&window.root, &[], &[], &mut index, &mut drafts);
+        for (root, _) in snapshot.app.roots() {
+            collect(root, &[], &[], &mut index, &mut drafts);
         }
         disambiguate(&mut drafts);
         drafts
@@ -197,6 +197,13 @@ fn collect(
             }
         })
         .unwrap_or_else(|| human.to_vec());
+    // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
+    // whatever the root above it: the vocabulary the Swift daemon named menus with.
+    let (next, next_human) = if role == "AXMenuBar" {
+        (vec!["menu".to_owned()], vec![true])
+    } else {
+        (next, next_human)
+    };
     if let (Some(label), Some(leaf)) = (raw, leaf)
         && !matches!(
             role.as_str(),
@@ -571,6 +578,10 @@ pub enum SemanticRegistrationCoverage {
 
 impl SemanticRegistrationCoverage {
     /// Capture intent and native markers, before any display-only pruning is applied.
+    ///
+    /// Only the windows' markers count. A menu bar is always captured to a fixed depth with its
+    /// submenus left for paging, so counting that bound would make every macOS registration
+    /// partial, and a full look could then never retire the names of a window that has closed.
     pub fn for_capture(snapshot: &Snapshot, child_depth: Option<usize>) -> Self {
         fn truncated(node: &crate::Node) -> bool {
             node.truncation_reason.is_some() || node.children.iter().any(truncated)
@@ -702,8 +713,8 @@ impl SemanticNameRegistry {
 
         let names = SemanticNameDeriver::derive(snapshot);
         let mut contexts = Vec::new();
-        for window in &snapshot.app.windows {
-            walk_context(&window.root, &[], window.title.as_deref(), &mut contexts)
+        for (root, title) in snapshot.app.roots() {
+            walk_context(root, &[], title, &mut contexts)
         }
         let records: Vec<Record> = names
             .iter()
@@ -1044,6 +1055,7 @@ mod tests {
                 name: "App".into(),
                 process_id: None,
                 identifier: Some("com.example.App".into()),
+                menu_bars: Vec::new(),
                 windows: vec![Window {
                     title: Some("Main".into()),
                     root: Node {
@@ -1056,6 +1068,80 @@ mod tests {
             },
         }
     }
+    /// A menu bar the way AppKit exposes one: titled bar items whose one untitled menu holds the
+    /// menu items.
+    fn menu_bar(menus: &[(&str, &[&str])]) -> Node {
+        let titled = |role: &str, title: &str, children: Vec<Node>| Node {
+            role: role.into(),
+            title: Some(title.into()),
+            children,
+            ..empty_node()
+        };
+        Node {
+            role: "AXMenuBar".into(),
+            children: menus
+                .iter()
+                .map(|(bar_item, items)| {
+                    let menu = Node {
+                        role: "AXMenu".into(),
+                        children: items
+                            .iter()
+                            .map(|item| titled("AXMenuItem", item, vec![]))
+                            .collect(),
+                        ..empty_node()
+                    };
+                    titled("AXMenuBarItem", bar_item, vec![menu])
+                })
+                .collect(),
+            ..empty_node()
+        }
+    }
+
+    #[test]
+    fn menu_bar_items_are_named_under_menu_beside_unchanged_window_names() {
+        let windowed = snapshot("menus", vec![button("Copy", None)]);
+        let before = SemanticNameDeriver::derive(&windowed);
+        let mut with_menus = windowed.clone();
+        with_menus.app.menu_bars = vec![menu_bar(&[
+            ("Apple", &["About This Mac"]),
+            ("Edit", &["Undo", "Copy"]),
+        ])];
+        let after = SemanticNameDeriver::derive(&with_menus);
+
+        // The window's names come first and are untouched by the menu bar after them.
+        assert_eq!(after[..before.len()], before[..]);
+        let menu_names: Vec<_> = after[before.len()..]
+            .iter()
+            .map(|name| name.name.as_str())
+            .collect();
+        assert_eq!(
+            menu_names,
+            [
+                "menu/apple",
+                "menu/apple/about-this-mac",
+                "menu/edit",
+                "menu/edit/undo",
+                "menu/edit/copy",
+            ]
+        );
+        // Source indices count through the menu bar the way capture handles do.
+        let copy = after.iter().find(|n| n.name == "menu/edit/copy").unwrap();
+        let node = with_menus.node(copy.source_index).unwrap();
+        assert_eq!(
+            (node.role.as_str(), node.title.as_deref()),
+            ("AXMenuItem", Some("Copy"))
+        );
+
+        // A window-less application names its menu bar the same way.
+        let mut windowless = with_menus.clone();
+        windowless.app.windows.clear();
+        let names: Vec<_> = SemanticNameDeriver::derive(&windowless)
+            .into_iter()
+            .map(|name| name.name)
+            .collect();
+        assert_eq!(names, menu_names);
+    }
+
     fn empty_node() -> Node {
         Node {
             role: String::new(),
@@ -1607,6 +1693,11 @@ mod tests {
     #[test]
     fn coverage_uses_capture_intent_and_recursive_native_markers() {
         let mut capture = hierarchical_capture("coverage");
+        // A menu bar's submenus are left for paging by design, which is not a partial capture.
+        let mut bar = menu_bar(&[("File", &["Open Recent"])]);
+        bar.children[0].children[0].children[0].truncation_reason =
+            Some("depth limit reached".into());
+        capture.app.menu_bars = vec![bar];
         assert_eq!(
             SemanticRegistrationCoverage::for_capture(&capture, None),
             SemanticRegistrationCoverage::Complete
