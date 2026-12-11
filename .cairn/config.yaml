@@ -9,7 +9,8 @@
 # Machine pins are deliberate and are explained in docs/ci.md. In short:
 #   - bgsrv-mac is never used for Rust: macOS Local Network privacy blocks cargo
 #     from reaching the crate mirror in its ~/.cargo/config.toml, so the macOS
-#     checks name bginf-studio rather than `os: macos`.
+#     checks name a machine rather than `os: macos`.
+#   - swift runs on `local`, the only Mac with a full Swift toolchain.
 #   - rust-linux needs Xvfb (with RECORD), dbus-daemon and Tesseract; only
 #     fedora has all of them, and executors cannot apt-get install.
 #   - pwsh exists only on the Windows executor.
@@ -299,6 +300,9 @@ checks:
       - VERSION
       - sdk/ts/package.json
       - sdk/python/pyproject.toml
+    # `local` is the only Mac in the fleet with a full Swift toolchain (Xcode). bginf-studio and
+    # bgsrv-mac carry Command Line Tools only, which lack Swift Testing's TestingMacros plugin, so
+    # every `@Test` fails to compile there (docs/ci.md).
     executor:
-      name: bginf-studio
+      name: local
     verdictPlatforms: [macos]
