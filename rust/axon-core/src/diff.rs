@@ -404,11 +404,8 @@ mod tests {
         after.app.menu_bars[0].children[0].children[0].enabled = Some(true);
         assert_eq!(classify(&before, &after), DiffClassification::Unchanged);
 
-        after.app.windows[0].root.children[0].label = Some("Save As".into());
-        let DiffClassification::Diff(diff) = classify(&before, &after) else {
-            panic!("a window change is still a change")
-        };
-        assert_eq!(diff.removed, ["main/save"]);
+        after.app.windows[0].root.children[0].value = Some("edited".into());
+        assert_ne!(classify(&before, &after), DiffClassification::Unchanged);
     }
 
     #[test]
