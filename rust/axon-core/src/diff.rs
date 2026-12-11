@@ -167,8 +167,8 @@ fn entries<'a>(
             collect(child, nodes);
         }
     }
-    for window in &snapshot.app.windows {
-        collect(&window.root, &mut nodes);
+    for (root, _) in snapshot.app.roots() {
+        collect(root, &mut nodes);
     }
 
     let mut seen = HashSet::new();

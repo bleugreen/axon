@@ -48,8 +48,8 @@ pub fn render_semantic_names(snapshot: &Snapshot, names: &[SemanticElementName])
         }
     }
 
-    for window in &mut rendered.app.windows {
-        render(&mut window.root, &mut index, &by_index);
+    for root in rendered.app.roots_mut() {
+        render(root, &mut index, &by_index);
     }
     rendered
 }
@@ -73,8 +73,8 @@ impl SemanticNameDeriver {
     pub fn derive(snapshot: &Snapshot) -> Vec<SemanticElementName> {
         let mut drafts = Vec::new();
         let mut index = 0;
-        for window in &snapshot.app.windows {
-            collect(&window.root, &[], &[], &mut index, &mut drafts);
+        for (root, _) in snapshot.app.roots() {
+            collect(root, &[], &[], &mut index, &mut drafts);
         }
         disambiguate(&mut drafts);
         drafts
@@ -182,6 +182,14 @@ fn collect(
     )
     .then(|| role.clone());
     let segment = leaf.clone().or(landmark.clone());
+    // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
+    // whatever the root above it, the vocabulary the Swift daemon named menus with.
+    if role == "AXMenuBar" {
+        for child in &node.children {
+            collect(child, &["menu".to_owned()], &[true], index, out);
+        }
+        return;
+    }
     let next = segment
         .clone()
         .map(|s| append_distinct(lineage.to_vec(), s))
@@ -576,11 +584,7 @@ impl SemanticRegistrationCoverage {
             node.truncation_reason.is_some() || node.children.iter().any(truncated)
         }
         if child_depth.is_some()
-            || snapshot
-                .app
-                .windows
-                .iter()
-                .any(|window| truncated(&window.root))
+            || snapshot.app.roots().any(|(root, _)| truncated(root))
         {
             Self::Partial
         } else {
@@ -702,8 +706,8 @@ impl SemanticNameRegistry {
 
         let names = SemanticNameDeriver::derive(snapshot);
         let mut contexts = Vec::new();
-        for window in &snapshot.app.windows {
-            walk_context(&window.root, &[], window.title.as_deref(), &mut contexts)
+        for (root, title) in snapshot.app.roots() {
+            walk_context(root, &[], title, &mut contexts)
         }
         let records: Vec<Record> = names
             .iter()

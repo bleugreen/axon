@@ -305,6 +305,7 @@ pub(crate) fn identity_skeleton(snapshot: &Snapshot) -> Snapshot {
                     root: skeleton(&window.root),
                 })
                 .collect(),
+            menu_bars: snapshot.app.menu_bars.iter().map(skeleton).collect(),
         },
     }
 }
@@ -314,8 +315,8 @@ impl LocatorResolver {
     pub fn resolve(locator: &Locator, snapshot: &Snapshot) -> Resolution {
         let mut indexed = Vec::new();
         let mut index = 0;
-        for window in &snapshot.app.windows {
-            walk(&window.root, &[], &[], &mut index, &mut indexed);
+        for (root, _) in snapshot.app.roots() {
+            walk(root, &[], &[], &mut index, &mut indexed);
         }
         let mut candidates: Vec<_> = indexed
             .into_iter()

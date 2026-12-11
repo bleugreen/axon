@@ -34,8 +34,8 @@ fn snapshot_without_values(snapshot: &Snapshot) -> Snapshot {
     }
 
     let mut sanitized = snapshot.clone();
-    for window in &mut sanitized.app.windows {
-        clear(&mut window.root);
+    for root in sanitized.app.roots_mut() {
+        clear(root);
     }
     sanitized
 }

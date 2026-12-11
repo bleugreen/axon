@@ -339,6 +339,14 @@ pub fn format_snapshot_with_redaction(
             }
         }
     }
+    if let Some(menu_bars) = value
+        .pointer_mut("/app/menuBars")
+        .and_then(Value::as_array_mut)
+    {
+        for root in menu_bars.iter_mut().filter_map(Value::as_object_mut) {
+            format_node(root, depth, options);
+        }
+    }
     if snapshot.app.windows.is_empty()
         && let Some(object) = value.as_object_mut()
     {
