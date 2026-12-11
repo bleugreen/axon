@@ -167,7 +167,7 @@ public enum ToolSurfaceSpec {
         ),
         ToolSpec(
             name: "look",
-            description: "Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. An observation whose note is no-windows means the application is running with no window open; the tree still holds its menu bar, so open one through the application's own File > New Window item before acting.",
+            description: "Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting.",
             params: [
                 ToolParameterSpec("app", .string, description: "Bundle id, pid, app name, or partial app name. Omit with target to list apps."),
                 ToolParameterSpec("target", .target(.element), description: "App-scoped semantic name returned by a prior look; pages that element's children."),

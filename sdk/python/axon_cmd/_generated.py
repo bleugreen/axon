@@ -46,7 +46,7 @@ class LookParamsTarget(TypedDict, total=False):
 
 
 class LookParams(TypedDict, total=False):
-    """Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. An observation whose note is no-windows means the application is running with no window open; the tree still holds its menu bar, so open one through the application's own File > New Window item before acting."""
+    """Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting."""
 
     # For no-target app lists, include all running processes. For direct semantic child requests, include all direct children.
     all: NotRequired[bool]
@@ -680,7 +680,7 @@ class RawClient(Protocol):
         ...
 
     def look(self, params: LookParams | None = None) -> dict[str, Any]:
-        """Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. An observation whose note is no-windows means the application is running with no window open; the tree still holds its menu bar, so open one through the application's own File > New Window item before acting."""
+        """Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting."""
         ...
 
     def navigate(self, params: NavigateParams) -> dict[str, Any]:
