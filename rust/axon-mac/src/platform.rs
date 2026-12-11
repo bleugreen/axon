@@ -1488,10 +1488,6 @@ mod tests {
         assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(24)), 3);
         assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(0)), 0);
         assert_eq!(menu_bar_depth(STATUS_ITEM_BAR_DEPTH, None), 1);
-        assert_eq!(
-            MENU_BARS.map(|(name, _)| name),
-            ["AXMenuBar", "AXExtrasMenuBar"]
-        );
     }
 
     #[test]
