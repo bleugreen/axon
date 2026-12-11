@@ -101,6 +101,9 @@ checks:
       # The oldest interpreter sdk/python claims. uv installs it into the tool cache,
       # the one machine-wide directory a confined cell may write.
       export UV_PYTHON_INSTALL_DIR="${CAIRN_TOOL_CACHE:-$HOME/.cache}/uv-python"
+      # Explicit, because some executors' check environments disable uv's on-demand downloads.
+      export UV_PYTHON_DOWNLOADS=automatic
+      uv python install 3.11
       VENV="$(mktemp -d)/venv"
       uv venv -q --python 3.11 "$VENV"
       uv pip install -q --python "$VENV/bin/python" --upgrade pip pytest pyright build
