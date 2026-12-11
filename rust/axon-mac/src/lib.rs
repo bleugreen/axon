@@ -4451,11 +4451,20 @@ mod tests {
                 menu.children = items
                     .iter()
                     .map(|item| {
-                        node("AXMenuItem", Some(item), &["AXPress"], rect(x, 24.0, 200.0, 20.0))
+                        node(
+                            "AXMenuItem",
+                            Some(item),
+                            &["AXPress"],
+                            rect(x, 24.0, 200.0, 20.0),
+                        )
                     })
                     .collect();
-                let mut bar_item =
-                    node("AXMenuBarItem", Some(title), &["AXPress"], rect(x, 0.0, 40.0, 24.0));
+                let mut bar_item = node(
+                    "AXMenuBarItem",
+                    Some(title),
+                    &["AXPress"],
+                    rect(x, 0.0, 40.0, 24.0),
+                );
                 bar_item.children = vec![menu];
                 bar_item
             };
@@ -4527,8 +4536,7 @@ mod tests {
             assert!(observed.get("note").is_none());
             assert_eq!(observed["app"]["windows"], window_names);
             assert_eq!(
-                observed["app"]["menuBars"][0]["children"][1]["children"][0]["children"][1]
-                    ["name"],
+                observed["app"]["menuBars"][0]["children"][1]["children"][0]["children"][1]["name"],
                 "menu/file/open"
             );
             let found = ok(

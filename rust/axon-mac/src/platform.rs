@@ -558,9 +558,8 @@ fn capture_menu_bars(application: AXUIElementRef, requested_depth: Option<usize>
         .into_iter()
         .filter_map(|(name, ceiling)| {
             let bar = attribute(application, name)?;
-            (unsafe { CFGetTypeID(bar.0) } == unsafe { AXUIElementGetTypeID() }).then(|| {
-                capture_node(bar, 0, menu_bar_depth(ceiling, requested_depth), &mut count)
-            })
+            (unsafe { CFGetTypeID(bar.0) } == unsafe { AXUIElementGetTypeID() })
+                .then(|| capture_node(bar, 0, menu_bar_depth(ceiling, requested_depth), &mut count))
         })
         .collect()
 }

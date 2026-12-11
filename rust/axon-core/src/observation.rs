@@ -3,9 +3,9 @@ use crate::{
     WireElementTarget,
 };
 use regex::{Regex, RegexSet};
-use std::sync::LazyLock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use std::sync::LazyLock;
 
 /// The canonical image budget for every public `look` surface.
 pub const OBSERVATION_SCREENSHOT_MAX_DIMENSION: u32 = 1280;
