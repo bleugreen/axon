@@ -133,14 +133,22 @@ worse by the envelope asserting it. `WindowCountObservation` therefore carries `
 `inaccessible`, only `counted(0)` states the note, and an unanswered query leaves the observation
 silent about windows rather than confident about them.
 
-The tree cannot carry this by itself, and that is the point. Capture falls back to the application's
-children when `AXWindows` is empty, so the menu bar becomes a tree root and the snapshot's window
-list claims one window that is not one. Keeping that chrome is deliberate rather than accidental:
-File > New Window is native, unambiguous, and the recovery path a caller needs precisely in this
-state, so removing the root to make the count honest would delete the useful half of the response.
-The honest count therefore comes from asking the application directly — `AXWindows`'s value count on
-the application element — and is carried on the snapshot as `windowCount`, independent of whichever
-capture strategy chose the roots. `windowCount == 0` is what emits the note.
+The tree cannot carry this by itself, and that is the point. The Swift daemon fell back to the
+application's children when `AXWindows` was empty, so the menu bar became a tree root and the
+snapshot's window list claimed one window that was not one. Keeping that chrome is deliberate rather
+than accidental: File > New Window is native, unambiguous, and the recovery path a caller needs
+precisely in this state, so removing the root to make the count honest would delete the useful half
+of the response. Swift therefore asked the application for its window count directly and carried it
+as `windowCount`, independent of whichever capture strategy chose the roots.
+
+The Rust daemon first shipped without the menu bar at all (axn/278): it built the observation from
+`AXWindows` alone, so a window-less application observed as an empty tree and no menu item on any
+application could be named or pressed. It now keeps the chrome in a place of its own,
+`Application::menu_bars` (`app.menuBars` on the wire), captured beside the windows for every
+application rather than only a window-less one. That makes the window list honest by construction,
+so `windows` being empty is what emits the note, and one walk (`Application::roots`, windows then
+menu bars) numbers nodes for handles, semantic names, and the locator resolver, so a menu item
+resolves through the same path as any other element.
 
 `note` was chosen over a `windows: 0` count because the vocabulary already exists: `look(since:)`
 fallbacks carry `note: "baseline-expired"` and `note: "diff-exceeded-threshold"`, stable kebab-case

@@ -158,21 +158,43 @@ structured identifiers, Luhn-valid cards, and known token shapes as
 as scroll bars, sliders, and value indicators are excluded from card detection;
 their digits describe control state rather than financial data.
 
+On macOS an application observation carries the application's menu bars beside its
+windows, as `app.menuBars`, whether or not a window is open. They are not windows and
+are never counted as one; they are how a caller reaches what only the menu offers, and
+how it opens a window again. The first is the menu bar (`AXMenuBar`), whose elements are
+named under a `menu` lineage: `menu/file` for a bar item and `menu/file/new` for an item
+in its menu, the vocabulary the Swift daemon named menus with, so recorded names keep
+resolving. Menu items resolve, page, and `invoke ... AXPress` through the same semantic
+names and locators as any other element. Capture walks the menu bar to its menu items
+and no deeper: a submenu item such as File > Open Recent reports a depth truncation with
+its child count, and its items are reached by paging it with `look(target:)`. That
+bound keeps the menu bar to roughly 50 to 365 elements; a whole one is up to 800.
+
+The second, when the application owns status items, is its status-item bar
+(`AXExtrasMenuBar`). Measured on macOS 26.4, the owning application still exposes its
+status items there even though the menu bar draws them from Control Center: each is an
+`AXMenuBarItem` with subrole `AXMenuExtra`, an on-screen frame, and `AXPress`. A status
+item usually has no title, so its name comes from its description or help text, such as
+`menu/axon` for Axon's own item; one that exposes neither is captured but has no
+name. Only the status items themselves are captured, because a status item lists its
+owning application element as its child.
+
 An application running with no open window still observes successfully, and the
-observation says so with `note: "no-windows"`. The note is the authority, not the
-tree's shape: macOS capture deliberately keeps the application's menu bar as a tree
-root when there is no window, because that chrome is how a caller opens one again
-(File > New Window). Without the note, a menu-bar-only tree and a one-window tree
-look alike from the outside, and a caller has to guess from a degenerate screenshot
-height. `note` shares the vocabulary of the `look(since:)` fallback notes: a stable
-kebab-case statement about the response as a whole.
+observation says so with `note: "no-windows"`. The note is the authority on windows, and
+`app.windows` agrees with it; the menu bars are present either way, and the note is
+what tells a caller that File > New is the next step rather than something to infer
+from a menu-bar-only tree or a degenerate screenshot height. `note` shares the
+vocabulary of the `look(since:)` fallback notes: a stable kebab-case statement about
+the response as a whole. The change check (`look(since:)`, `wait_for_stability`) and
+the `changed` postcondition compare windows only: a menu item's enabled state follows
+selection and focus, so counting it would make every action look like a change.
 
 The note states an answer, never a silence. When the window query itself fails — an
 application busy enough to time it out — the observation says nothing about windows
 rather than reporting zero, so `no-windows` always means the application answered
 that it has none.
 
-Only the two macOS backends reach this state today. The Windows backend roots capture
+Only the macOS backend reaches this state today. The Windows backend roots capture
 at a matched top-level window and refuses an application that has none, and the Linux
 backend roots capture at the AT-SPI application object, which is presented as a single
 window whether or not any frame is open.
