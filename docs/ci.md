@@ -25,9 +25,9 @@ bgsrv-win's single compile slot on its first run.
 | `sdk-python` | `sdk-python` | review | any Linux | 61–68 s | Full; Python 3.11 installed per run by uv |
 | `rust-core` | `rust-core` | review | bgsrv-ub | 3 s (81 s) | Full |
 | `rust-linux` | `rust-linux` | review | fedora | 28–66 s | Full |
-| `rust-macos` | `rust-macos` | review | bginf-studio | 7 s (15 s) | Full |
-| `rust-windows` | `rust-windows` | review | Windows (bgsrv-win) | 254 s | Full |
-| `swift` | `swift` | review | local (the operator's Mac) | see the PR | Partial: ad hoc signing, and it runs on the operator's desktop |
+| `rust-macos` | `rust-macos` | review | bginf-studio | 1–7 s (15 s) | Full |
+| `rust-windows` | `rust-windows` | review | Windows (bgsrv-win) | 104 s (254 s) | Full |
+| `swift` | `swift` | review | local (the operator's Mac) | not yet measured | Not shown: see below |
 
 The `write` checks run right after a commit that touches their inputs; the `review` checks run
 at the turn end of a job that ships a PR. Each check's `impact` globs name the files it reads, so
@@ -61,8 +61,11 @@ run where that is already installed.
   `import Testing` fails with `no such module 'Testing'`, and on bginf-studio (Swift 6.4.2) every
   `@Test` fails with `plugin for module 'TestingMacros' not found`. Both reproduce on `main`.
   GitHub's job installs a swift.org toolchain with `setup-swift`, which an executor cannot do
-  without writing outside its sandbox. `local` has Xcode and reaches crates.io directly. Moving
-  this check off the operator's desktop needs a full toolchain installed on bginf-studio.
+  without writing outside its sandbox. `local` has Xcode and reaches crates.io directly, so the
+  check is pinned there, but `local` is the operator's working desktop: when this was written,
+  its first request waited more than an hour behind that machine's own load without being
+  placed. The durable fix is a full Swift toolchain (Xcode or a swift.org package) installed on
+  bginf-studio, after which the pin moves there.
 - **`powershell-installer` and `rust-windows` need Windows**, the only executor with `pwsh`. Their
   commands run under Git Bash there.
 
