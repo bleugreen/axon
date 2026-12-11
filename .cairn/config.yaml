@@ -1,0 +1,254 @@
+# Cairn project configuration. docs/ci.md explains how these checks map onto
+# .github/workflows/test.yml, where each one runs, and why.
+#
+# No setupCommands: nothing must run in every fresh cell. Each check provisions
+# what its own job needs (a Python 3.11 venv through uv, Node 20 from npm,
+# `bun install` in sdk/ts) inside its command, the way the GitHub job's setup
+# actions do.
+#
+# Machine pins are deliberate and are explained in docs/ci.md. In short:
+#   - bgsrv-mac is never used for Rust: macOS Local Network privacy blocks cargo
+#     from reaching the crate mirror in its ~/.cargo/config.toml, so the macOS
+#     checks name a machine rather than `os: macos`.
+#   - There is no swift check yet: no fleet Mac but the operator's desktop has a
+#     full Swift toolchain, so test.yml's `swift` job stays on GitHub Actions.
+#     docs/ci.md holds the definition to restore once bginf-studio has one.
+#   - rust-linux needs Xvfb (with RECORD), dbus-daemon and Tesseract; only
+#     fedora has all of them, and executors cannot apt-get install.
+#   - pwsh exists only on the Windows executor.
+
+checks:
+  # --- write cadence: seconds-long, scoped to the files they read ----------
+
+  version:
+    command: ./scripts/check-version
+    when: write
+    policy: advisory
+    impact:
+      - VERSION
+      - scripts/check-version
+      - Sources/AxonClient/AxonVersion.swift
+      - rust/Cargo.toml
+      - rust/axon-core/Cargo.toml
+      - rust/axon-mac/Cargo.toml
+      - rust/axon-win/Cargo.toml
+      - rust/axon-linux/Cargo.toml
+      - sdk/ts/package.json
+      - sdk/python/pyproject.toml
+      - schema/tool-surface-v1.json
+    executor:
+      os: linux
+    verdictPlatforms: [linux]
+
+  macos-live-contract:
+    command: |
+      set -euo pipefail
+      python3 scripts/test-macos-live-filters.py
+      python3 scripts/test-macos-live-recovery
+    when: write
+    policy: advisory
+    impact:
+      # The recovery rehearsal symlinks scripts/ into its fake workspace and
+      # extracts step bodies from live.yml.
+      - scripts/**
+      - .github/workflows/live.yml
+    executor:
+      os: linux
+    verdictPlatforms: [linux]
+
+  powershell-installer:
+    command: |
+      pwsh -NoProfile -Command '$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("site/public/install.ps1", [ref]$null, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }'
+    when: write
+    policy: advisory
+    impact:
+      - site/public/install.ps1
+    executor:
+      os: windows
+    verdictPlatforms: [windows]
+
+  # --- review cadence: the SDK and per-platform suites -------------------
+
+  sdk-typescript:
+    command: |
+      set -euo pipefail
+      # The oldest runtime sdk/ts/package.json's `engines` claims, so the clean-consumer
+      # import in check-sdk-ts-package proves the claim. Executors ship Node 24.
+      NODE20="${CAIRN_TOOL_CACHE:-$HOME/.cache}/node20"
+      npm install --silent --no-save --no-audit --no-fund --prefix "$NODE20" node@20 >/dev/null
+      export PATH="$NODE20/node_modules/.bin:$PATH"
+      echo "node $(node --version), bun $(bun --version)"
+      ./scripts/check-sdk-ts
+      (cd sdk/ts && bun install --frozen-lockfile && bun run typecheck && bun test)
+      ./scripts/check-sdk-ts-package
+    when: review
+    policy: advisory
+    impact:
+      - sdk/**
+      - schema/**
+      - VERSION
+      - scripts/check-sdk-ts
+      - scripts/check-sdk-ts-package
+      - scripts/check-version
+      - Sources/AxonClient/AxonVersion.swift
+      - rust/Cargo.toml
+      - rust/axon-*/Cargo.toml
+    executor:
+      os: linux
+    verdictPlatforms: [linux]
+
+  sdk-python:
+    command: |
+      set -euo pipefail
+      # The oldest interpreter sdk/python claims. uv installs it into the tool cache,
+      # the one machine-wide directory a confined cell may write.
+      export UV_PYTHON_INSTALL_DIR="${CAIRN_TOOL_CACHE:-$HOME/.cache}/uv-python"
+      # Explicit, because some executors' check environments disable uv's on-demand downloads.
+      export UV_PYTHON_DOWNLOADS=automatic
+      uv python install 3.11
+      VENV="$(mktemp -d)/venv"
+      uv venv -q --python 3.11 "$VENV"
+      uv pip install -q --python "$VENV/bin/python" --upgrade pip pytest pyright build
+      export PATH="$VENV/bin:$PATH"
+      python --version
+      ./scripts/check-sdk-python
+      (cd sdk/python && pyright && pytest)
+      ./scripts/verify-published-sdk --self-test
+      ./scripts/check-sdk-python-package
+    when: review
+    policy: advisory
+    impact:
+      - sdk/**
+      - schema/**
+      - VERSION
+      - scripts/check-sdk-python
+      - scripts/check-sdk-python-package
+      - scripts/verify-published-sdk
+      - scripts/check-version
+      - Sources/AxonClient/AxonVersion.swift
+      - rust/Cargo.toml
+      - rust/axon-*/Cargo.toml
+    executor:
+      os: linux
+    verdictPlatforms: [linux]
+
+  rust-core:
+    command: |
+      set -euo pipefail
+      # Workspace clippy compiles axon-linux, whose pipewire bindings run bindgen.
+      export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
+      cd rust
+      cargo test -p axon-core
+      cargo fmt --all -- --check
+      cargo clippy --workspace --all-targets -- -D warnings
+    when: review
+    policy: advisory
+    impact:
+      - rust/**
+    executor:
+      name: bgsrv-ub
+    verdictPlatforms: [linux]
+
+  rust-linux:
+    command: |
+      set -euo pipefail
+      export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
+      (cd rust && cargo test -p axon-linux)
+
+      # Hermetic desktop tests against a private Xvfb. The display number comes from
+      # -displayfd rather than a fixed :99, because this machine is shared with other lanes.
+      xvfb_dir="$(mktemp -d)"
+      Xvfb -displayfd 3 -screen 0 1280x1024x24 +extension RECORD 3>"$xvfb_dir/display" &
+      xvfb_pid=$!
+      trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+      for _ in $(seq 1 100); do
+        [[ -s "$xvfb_dir/display" ]] && break
+        sleep 0.1
+      done
+      export DISPLAY=":$(tr -d '[:space:]' < "$xvfb_dir/display")"
+      xdpyinfo -display "$DISPLAY" >/dev/null
+      echo "X extensions on $DISPLAY:"
+      xdpyinfo -display "$DISPLAY" | sed -n '/number of extensions/,/^default screen number/p'
+      (cd rust && cargo test -p axon-linux -- --ignored --test-threads=1)
+      kill "$xvfb_pid" 2>/dev/null || true
+
+      (cd rust && cargo build --release --locked -p axon-linux)
+
+      # Linux release package layout.
+      ./scripts/package-rust axon-linux > /dev/null
+      VERSION="$(./scripts/check-version)"
+      ARCHIVE="dist/axon-linux-$VERSION-linux-x86_64.tar.gz"
+      test -f "$ARCHIVE.sha256"
+      LISTING="$(tar -tzf "$ARCHIVE")"
+      grep -q "axon-linux-$VERSION-linux-x86_64/axon-linux" <<<"$LISTING"
+      grep -q "systemd/axon.service.in" <<<"$LISTING"
+      test -x "dist/axon-linux-$VERSION-linux-x86_64/axon-linux"
+      ACTUAL="$(dist/axon-linux-$VERSION-linux-x86_64/axon-linux version)"
+      [[ "$ACTUAL" == "$VERSION" ]]
+
+      # Split staging and archiving phases.
+      NAME="axon-linux-$VERSION-linux-x86_64"
+      rm -rf "dist/$NAME" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
+      if ./scripts/package-rust axon-linux --archive-only > /dev/null 2>&1; then
+        echo "error: --archive-only produced an archive with nothing staged"
+        exit 1
+      fi
+      ./scripts/package-rust axon-linux --stage-only > /dev/null
+      test -x "dist/$NAME/axon-linux"
+      test ! -e "dist/$NAME.tar.gz"
+      STAMP="dist/.$NAME.stage"
+      KEPT="$(cat "$STAMP")"
+      echo "axon-linux $VERSION 0000000000000000000000000000000000000000" > "$STAMP"
+      if ./scripts/package-rust axon-linux --archive-only > /dev/null 2>&1; then
+        echo "error: --archive-only archived a staging directory built from another revision"
+        exit 1
+      fi
+      echo "$KEPT" > "$STAMP"
+      printf 'signature' >> "dist/$NAME/axon-linux"
+      ./scripts/package-rust axon-linux --archive-only > /dev/null
+      cd dist
+      sha256sum -c "$NAME.tar.gz.sha256"
+      tar -xzf "$NAME.tar.gz" -O "$NAME/axon-linux" | cmp - "$NAME/axon-linux"
+    when: review
+    policy: advisory
+    impact:
+      - rust/**
+      - scripts/package-rust
+      - scripts/check-version
+      - VERSION
+    executor:
+      name: fedora
+    verdictPlatforms: [linux]
+
+  rust-macos:
+    command: |
+      set -euo pipefail
+      cd rust
+      cargo test -p axon-mac
+      cargo clippy -p axon-mac --all-targets -- -D warnings
+    when: review
+    policy: advisory
+    impact:
+      - rust/**
+    executor:
+      name: bginf-studio
+    verdictPlatforms: [macos]
+
+  rust-windows:
+    # Runs under Git Bash on the Windows executor; pwsh is PowerShell 7 there.
+    command: |
+      set -euo pipefail
+      pwsh -NoProfile -File scripts/test-windows-live-recovery.ps1
+      cd rust
+      cargo test -p axon-win
+      cargo clippy -p axon-win --all-targets -- -D warnings
+      cargo build --release --locked -p axon-win
+    when: review
+    policy: advisory
+    impact:
+      - rust/**
+      - scripts/test-windows-live-recovery.ps1
+      - .github/scripts/**
+    executor:
+      os: windows
+    verdictPlatforms: [windows]
