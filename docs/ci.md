@@ -83,13 +83,11 @@ run where that is already installed.
   on-demand downloads. `sdk-typescript` installs Node 20 from npm the same way, so the
   clean-consumer import still proves the `engines: >=20` claim; npm itself runs on the
   executor's Node 24.
-The last three points apply to the `swift` check once it is restored.
-
-- **SwiftPM runs with `--disable-sandbox`.** SwiftPM sandboxes manifest evaluation with
+- **(`swift`, once restored) SwiftPM runs with `--disable-sandbox`.** SwiftPM sandboxes manifest evaluation with
   `sandbox-exec`, which macOS refuses inside the executor's own sandbox.
   `scripts/check-tool-surface` already passes the flag for the same reason. `scripts/package-app`
   is unchanged; the check hands it a `$SWIFT` shim that adds the flag.
-- **The macOS package is signed ad hoc.** The GitHub job unlocks the login keychain with the
+- **(`swift`, once restored) The macOS package is signed ad hoc.** The GitHub job unlocks the login keychain with the
   `BGLAB_MAC_KEYCHAIN_PASSWORD` secret and signs with the Developer ID identity. The check sets
   `AXON_CODESIGN_IDENTITY=-`, so it proves the bundle layout, entitlements and archive, but not
   that Developer ID signing works. That is still exercised by every release.
