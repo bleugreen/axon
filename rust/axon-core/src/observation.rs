@@ -1020,7 +1020,13 @@ pub(crate) mod since_tests {
         windowless.app.windows.clear();
         windowless.app.menu_bars = vec![bar];
 
-        let value = format_snapshot(&windowless, &LookDisplayOptions::default());
+        let full = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: true,
+            format: LookFormat::Observation,
+        };
+        let value = format_snapshot(&windowless, &full);
         assert_eq!(value["note"], OBSERVATION_NOTE_NO_WINDOWS);
         assert_eq!(value["app"]["windows"], serde_json::json!([]));
         assert_eq!(value["app"]["menuBars"][0]["children"][0]["title"], "File");
@@ -1030,7 +1036,7 @@ pub(crate) mod since_tests {
             &LookDisplayOptions {
                 depth: Some(1),
                 frames: false,
-                ..LookDisplayOptions::default()
+                ..full.clone()
             },
         );
         let file = &trimmed["app"]["menuBars"][0]["children"][0];
@@ -1038,7 +1044,7 @@ pub(crate) mod since_tests {
         assert!(file.get("children").is_none());
 
         // A windowed observation has no note, and an application without menu bars no key.
-        let windowed = format_snapshot(&snapshot(), &LookDisplayOptions::default());
+        let windowed = format_snapshot(&snapshot(), &full);
         assert!(windowed.get("note").is_none());
         assert!(windowed["app"].get("menuBars").is_none());
     }
