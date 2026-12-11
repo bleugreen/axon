@@ -578,12 +578,20 @@ pub enum SemanticRegistrationCoverage {
 
 impl SemanticRegistrationCoverage {
     /// Capture intent and native markers, before any display-only pruning is applied.
+    ///
+    /// Only the windows' markers count. A menu bar is always captured to a fixed depth with its
+    /// submenus left for paging, so counting that bound would make every macOS registration
+    /// partial, and a full look could then never retire the names of a window that has closed.
     pub fn for_capture(snapshot: &Snapshot, child_depth: Option<usize>) -> Self {
         fn truncated(node: &crate::Node) -> bool {
             node.truncation_reason.is_some() || node.children.iter().any(truncated)
         }
         if child_depth.is_some()
-            || snapshot.app.roots().any(|(root, _)| truncated(root))
+            || snapshot
+                .app
+                .windows
+                .iter()
+                .any(|window| truncated(&window.root))
         {
             Self::Partial
         } else {
@@ -1685,6 +1693,11 @@ mod tests {
     #[test]
     fn coverage_uses_capture_intent_and_recursive_native_markers() {
         let mut capture = hierarchical_capture("coverage");
+        // A menu bar's submenus are left for paging by design, which is not a partial capture.
+        let mut bar = menu_bar(&[("File", &["Open Recent"])]);
+        bar.children[0].children[0].children[0].truncation_reason =
+            Some("depth limit reached".into());
+        capture.app.menu_bars = vec![bar];
         assert_eq!(
             SemanticRegistrationCoverage::for_capture(&capture, None),
             SemanticRegistrationCoverage::Complete
