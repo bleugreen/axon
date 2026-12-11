@@ -182,14 +182,6 @@ fn collect(
     )
     .then(|| role.clone());
     let segment = leaf.clone().or(landmark.clone());
-    // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
-    // whatever the root above it, the vocabulary the Swift daemon named menus with.
-    if role == "AXMenuBar" {
-        for child in &node.children {
-            collect(child, &["menu".to_owned()], &[true], index, out);
-        }
-        return;
-    }
     let next = segment
         .clone()
         .map(|s| append_distinct(lineage.to_vec(), s))
@@ -205,6 +197,13 @@ fn collect(
             }
         })
         .unwrap_or_else(|| human.to_vec());
+    // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
+    // whatever the root above it: the vocabulary the Swift daemon named menus with.
+    let (next, next_human) = if role == "AXMenuBar" {
+        (vec!["menu".to_owned()], vec![true])
+    } else {
+        (next, next_human)
+    };
     if let (Some(label), Some(leaf)) = (raw, leaf)
         && !matches!(
             role.as_str(),
