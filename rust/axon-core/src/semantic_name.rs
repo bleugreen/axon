@@ -1142,7 +1142,6 @@ mod tests {
         assert_eq!(names, menu_names);
     }
 
-
     fn empty_node() -> Node {
         Node {
             role: String::new(),
