@@ -3881,9 +3881,7 @@ mod tests {
                 let index = active
                     .index_for_handle(target)
                     .expect("paging must reject stale cache handles");
-                let target_node = active
-                    .node(index)
-                    .expect("paging needs valid native index");
+                let target_node = active.node(index).expect("paging needs valid native index");
                 let (role, title) = (target_node.role.clone(), target_node.title.clone());
                 fn find<'a>(
                     node: &'a axon_core::Node,
