@@ -3159,16 +3159,26 @@ struct CloneError {
     stale_handle: bool,
     capability: Option<Capability>,
     capability_reason_code: Option<&'static str>,
+    action_failure: Option<axon_core::ActionFailureKind>,
     operation: String,
     message: String,
 }
 impl From<&BackendError> for CloneError {
     fn from(e: &BackendError) -> Self {
         match e {
+            BackendError::ActionFailed { kind, message } => Self {
+                stale_handle: false,
+                capability: None,
+                capability_reason_code: None,
+                action_failure: Some(*kind),
+                operation: String::new(),
+                message: message.clone(),
+            },
             BackendError::StaleHandle { operation, message } => Self {
                 stale_handle: true,
                 capability: None,
                 capability_reason_code: None,
+                action_failure: None,
                 operation: operation.clone(),
                 message: message.clone(),
             },
@@ -3178,6 +3188,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: Some(*capability),
                 capability_reason_code: None,
+                action_failure: None,
                 operation: String::new(),
                 message: reason.clone(),
             },
@@ -3190,6 +3201,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: Some(*capability),
                 capability_reason_code: Some(code),
+                action_failure: None,
                 operation: String::new(),
                 message: reason.clone(),
             },
@@ -3199,6 +3211,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: None,
                 capability_reason_code: None,
+                action_failure: None,
                 operation: operation.clone(),
                 message: message.clone(),
             },
@@ -3207,7 +3220,12 @@ impl From<&BackendError> for CloneError {
 }
 impl From<CloneError> for BackendError {
     fn from(e: CloneError) -> Self {
-        if let Some(capability) = e.capability {
+        if let Some(kind) = e.action_failure {
+            BackendError::ActionFailed {
+                kind,
+                message: e.message,
+            }
+        } else if let Some(capability) = e.capability {
             if let Some(code) = e.capability_reason_code {
                 BackendError::CapabilityReason {
                     capability,
