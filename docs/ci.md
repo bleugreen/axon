@@ -24,7 +24,7 @@ bgsrv-win's single compile slot on its first run.
 | `sdk-typescript` | `sdk-typescript` | review | any Linux | 8 s (15 s) | Full; Node 20 installed per run from npm |
 | `sdk-python` | `sdk-python` | review | any Linux | 61–68 s | Full; Python 3.11 installed per run by uv |
 | `rust-core` | `rust-core` | review | bgsrv-ub | 3 s (81 s) | Full |
-| `rust-linux` | `rust-linux` | review | fedora | 28–66 s | Full |
+| `rust-linux` | `rust-linux` | review | bginf-halo (Fedora 43) | 28–66 s | Full |
 | `rust-macos` | `rust-macos` | review | bginf-studio | 1–7 s (15 s) | Full |
 | `rust-windows` | `rust-windows` | review | Windows (bgsrv-win) | 104 s (254 s) | Full |
 | `swift` | none yet | — | stays on GitHub Actions | — | Not moved: no fleet Mac but the operator's desktop can build the Swift tests (below) |
@@ -39,9 +39,17 @@ The placement is forced by what the machines have, not chosen for speed. Executo
 `sudo`, so unlike a GitHub runner a check cannot `apt-get install` what its job needs; it has to
 run where that is already installed.
 
-- **`rust-linux` needs fedora.** The hermetic desktop tests need Xvfb with the RECORD extension,
-  `xdpyinfo`, `dbus-daemon`, and Tesseract with English data, and the build needs the dbus and
-  pipewire development files and libclang. Only fedora has all of them. The check takes its X
+- **`rust-linux` needs bginf-halo.** The hermetic desktop tests need Xvfb with the RECORD
+  extension and Tesseract with English data, and of the x86_64 Linux executors only bginf-halo
+  (Fedora 43) has them: both are absent from bgsrv-ub, bgsrv-ub3 and bbs, and bbs also lacks
+  `xdpyinfo`. The check also needs `dbus-daemon`, `xdpyinfo`, the dbus and pipewire development
+  files and libclang, but bgsrv-ub has those too, so they are not why it is pinned. A
+  `requiredToolchains` selector cannot express system packages, because executors advertise only
+  their probed toolchains (rust, bun, node, npm, cairn-cli), so the check pins a machine name.
+  That name is the runner's enrollment name, `bginf-halo`. The machine's own `executor.json` still
+  advertises `fedora`, its name before a rename, but a selector matches only the enrollment name;
+  pinning `fedora` after the rename left the lane unplaceable without ever turning red (axn/280).
+  The check takes its X
   display number from `Xvfb -displayfd` rather than the job's fixed `:99`, because a fleet
   machine runs other lanes at the same time and a GitHub VM does not. The release archive is
   named `linux-x86_64`, so this check must stay on x86_64.
@@ -184,3 +192,9 @@ the files its command reads, or a change to an unlisted file will reuse a stale 
 pinning a check to a machine, confirm from a `run` batch on that machine that the tools exist and
 that cargo reaches its registry. Probe with cargo or python3, never `/usr/bin/curl`, which is
 exempt from macOS Local Network privacy and answers where cargo cannot.
+
+Pin by the name `cairn://executors` lists. That is the runner's enrollment name, which is not
+necessarily what the host calls itself in its own `executor.json`. A pinned lane whose name stops
+matching any enrolled executor is shown as not placeable (⊘) on the checks page, not as a failure,
+so nothing turns red. After a fleet rename, grep `.cairn/config.yaml` for `name:` and check every
+value against `cairn://executors`.
