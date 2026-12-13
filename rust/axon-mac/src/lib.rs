@@ -3692,6 +3692,8 @@ mod tests {
             fields: Option<FakeFields>,
             /// Every focused-state read, by the scope it asked for.
             focus_reads: Vec<FocusScope>,
+            /// What every `invoke` answers.
+            invoke_outcome: Result<axon_core::InvokeEffect, axon_core::BackendError>,
         }
 
         /// Fields that apply a posted input only after a few reads, the way WebKit applies a
@@ -3852,6 +3854,7 @@ mod tests {
                     leaks_command: false,
                     fields: None,
                     focus_reads: Vec::new(),
+                    invoke_outcome: Ok(axon_core::InvokeEffect::Performed),
                 }
             }
 
@@ -3975,7 +3978,16 @@ mod tests {
                     .find_map(|(root, _)| find(root, &role, &title))
                     .unwrap()
                     .clone();
-                let mut children = parent.children.clone();
+                let child_roles: Vec<_> = parent
+                    .children
+                    .iter()
+                    .map(|child| Some(child.role.as_str()))
+                    .collect();
+                let mut children = if pages_through_menu(&parent.role, &child_roles) {
+                    parent.children[0].children.clone()
+                } else {
+                    parent.children.clone()
+                };
                 if !request.include_descendants {
                     for child in &mut children {
                         if !child.children.is_empty() {
@@ -4009,7 +4021,7 @@ mod tests {
                 &mut self,
                 target: &SnapshotHandle,
                 action: &str,
-            ) -> Result<(), axon_core::BackendError> {
+            ) -> Result<axon_core::InvokeEffect, axon_core::BackendError> {
                 self.last_capture
                     .as_ref()
                     .expect("invoke needs active capture")
@@ -4017,7 +4029,7 @@ mod tests {
                     .expect("invoke must reject stale cache handles");
                 self.invoked_handles.push(target.clone());
                 self.invokes.push(action.into());
-                Ok(())
+                self.invoke_outcome.clone()
             }
             fn read_value(
                 &self,
@@ -4674,7 +4686,10 @@ mod tests {
             );
             // A page names its nodes relative to the paged node, as every page does, so it never
             // reissues a name the full capture assigned.
-            let tree = page["children"]["tree"].to_string();
+            // The bar item pages its menu's items, not the single menu that holds them.
+            assert_eq!(page["children"]["total"], 2);
+            assert_eq!(page["children"]["children"][1]["title"], "Open…");
+            let tree = page["children"]["children"].to_string();
             assert!(tree.contains("file/open"), "{tree}");
             assert!(!tree.contains("menu/file/open"), "{tree}");
 
@@ -4806,7 +4821,7 @@ mod tests {
             );
             assert_eq!(result["children"]["parent"], target);
             assert_eq!(result["children"]["total"], 0);
-            assert_eq!(result["children"]["tree"], "[]");
+            assert_eq!(result["children"]["children"], json!([]));
             let expected = if retained {
                 recorded
             } else {
@@ -4980,7 +4995,7 @@ mod tests {
             let target = observed_save(&mut router);
             let page = ok(&mut router, "look", json!({"target":target,"all":true}));
             assert_eq!(page["children"]["total"], 0);
-            assert_eq!(page["children"]["tree"], "[]");
+            assert_eq!(page["children"]["children"], json!([]));
             invoke_observed_save(&mut router, target);
         }
 
@@ -5066,8 +5081,7 @@ mod tests {
                 "look",
                 json!({"target":target,"direct":true,"offset":0,"limit":1}),
             );
-            let children: Value =
-                serde_json::from_str(page["children"]["tree"].as_str().unwrap()).unwrap();
+            let children = page["children"]["children"].clone();
             assert_eq!(page["children"]["total"], 1);
             assert_eq!(children[0]["title"], "Deep");
             json!({"app":"TextEdit","name":children[0]["name"]})
@@ -5091,8 +5105,7 @@ mod tests {
             let deep = page_deep_child(&mut router, target);
             let captures = router.backend.capture_queries.len();
             let result = ok(&mut router, "look", json!({"target":deep,"direct":true}));
-            let children: Value =
-                serde_json::from_str(result["children"]["tree"].as_str().unwrap()).unwrap();
+            let children = &result["children"]["children"];
             assert_eq!(children[0]["title"], "End");
             assert_eq!(
                 router.backend.capture_queries.len(),
