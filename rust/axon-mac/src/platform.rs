@@ -613,6 +613,7 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
             editable: editable(&role),
             focused: bool_attribute(element.0, "AXFocused"),
             enabled: bool_attribute(element.0, "AXEnabled"),
+            checked: None,
             children,
             child_count,
             truncation_reason,

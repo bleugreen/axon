@@ -510,6 +510,7 @@ impl ElementDescription {
             editable: false,
             focused: None,
             enabled: None,
+            checked: None,
             children: Vec::new(),
             child_count: None,
             truncation_reason: None,

@@ -253,6 +253,7 @@ mod tests {
             editable,
             focused: None,
             enabled: None,
+            checked: None,
             children: vec![],
             child_count: None,
             truncation_reason: None,
