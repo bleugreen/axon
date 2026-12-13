@@ -4591,7 +4591,7 @@ mod tests {
         }
 
         #[test]
-        fn paging_a_bar_item_names_its_items_under_menu_and_they_stay_invocable() {
+        fn paging_a_bar_item_shows_its_items_and_both_names_stay_invocable() {
             let mut router = windowed_menu_router();
             look(&mut router);
             let page = ok(
@@ -4599,19 +4599,74 @@ mod tests {
                 "look",
                 json!({"target":{"app":"TextEdit","name":"menu/file"}}),
             );
+            // A page names its nodes relative to the paged node, as every page does, so it never
+            // reissues a name the full capture assigned.
             let tree = page["children"]["tree"].to_string();
-            assert!(tree.contains("menu/file/new"), "{tree}");
-            assert!(tree.contains("menu/file/open"), "{tree}");
+            assert!(tree.contains("file/open"), "{tree}");
+            assert!(!tree.contains("menu/file/open"), "{tree}");
 
-            let result = ok(
+            for name in ["file/open", "menu/file/open"] {
+                let result = ok(
+                    &mut router,
+                    "invoke",
+                    json!({"target":{"app":"TextEdit","name":name},"name":"AXPress"}),
+                );
+                assert_eq!(result["resolution"]["status"], "unique", "{name}");
+                assert_eq!(
+                    pressed_menu_item(&router),
+                    ("AXMenuItem".to_owned(), Some("Open…".to_owned()))
+                );
+            }
+        }
+
+        /// Paging one of two menus whose titles slug alike must not take over the name the full
+        /// capture gave the other menu's item: there the page has no collision to qualify, and
+        /// the full capture did.
+        #[test]
+        fn paging_a_colliding_menu_leaves_the_full_capture_name_on_its_original_item() {
+            let mut fake = NativeFake::new();
+            let mut bar = menu_bar();
+            let mut second = bar.children[1].clone();
+            second.title = Some("File!".into());
+            second.identifier = Some("second-file".into());
+            for item in &mut second.children[0].children {
+                item.frame = Some(rect(400.0, 24.0, 200.0, 20.0));
+                item.identifier = Some(format!("second-{}", item.title.as_deref().unwrap()));
+            }
+            bar.children[1].identifier = Some("first-file".into());
+            bar.children.push(second);
+            bar.child_count = Some(bar.children.len());
+            fake.snapshot.app.menu_bars = vec![bar];
+            let mut router = router(fake);
+
+            let observed = look(&mut router);
+            let second_name = observed["app"]["menuBars"][0]["children"][2]["name"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            ok(
+                &mut router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":second_name}}),
+            );
+
+            ok(
                 &mut router,
                 "invoke",
                 json!({"target":{"app":"TextEdit","name":"menu/file/open"},"name":"AXPress"}),
             );
-            assert_eq!(result["resolution"]["status"], "unique");
+            let fresh = router.backend.last_capture.as_ref().unwrap();
+            let pressed = fresh
+                .node(
+                    fresh
+                        .index_for_handle(router.backend.invoked_handles.last().unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!(pressed.title.as_deref(), Some("Open…"));
             assert_eq!(
-                pressed_menu_item(&router),
-                ("AXMenuItem".to_owned(), Some("Open…".to_owned()))
+                pressed.identifier, None,
+                "menu/file/open must still press the first File menu's item"
             );
         }
 
