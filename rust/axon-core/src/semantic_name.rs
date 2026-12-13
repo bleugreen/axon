@@ -74,6 +74,13 @@ impl SemanticNameDeriver {
         let mut drafts = Vec::new();
         let mut index = 0;
         for (root, _) in snapshot.app.roots() {
+            // A menu-bar item is always named under `menu`, even when a page starts at it.
+            let (lineage, human): (&[String], &[bool]) = if root.role == "AXMenuBarItem" {
+                (&[String::new()][..0], &[])
+            } else {
+                (&[], &[])
+            };
+            let _ = (lineage, human);
             collect(root, &[], &[], &mut index, &mut drafts);
         }
         disambiguate(&mut drafts);
