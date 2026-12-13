@@ -167,8 +167,28 @@ in its menu, the vocabulary the Swift daemon named menus with, so recorded names
 resolving. Menu items resolve, page, and `invoke ... AXPress` through the same semantic
 names and locators as any other element. Capture walks the menu bar to its menu items
 and no deeper: a submenu item such as File > Open Recent reports a depth truncation with
-its child count, and its items are reached by paging it with `look(target:)`. That
-bound keeps the menu bar to roughly 50 to 365 elements; a whole one is up to 800.
+its child count, and paging it with `look(target:)` shows its items. Those submenu items
+cannot yet be invoked, because resolution recaptures the menu bar at the same bound and
+never sees them ([axn/282](cairn://p/axn/282)). That bound keeps the menu bar to roughly
+50 to 365 elements; a whole one is up to 800.
+
+What an observation renders of a menu bar depends on whether the application has a
+window. With a window open, a default observation renders each menu bar only to its bar
+items (`menu/file`, `menu/edit`, the status items), each carrying its `childCount`, and
+`look(target: {app, name: "menu/file"})` pages a menu's items.
+
+A menu page issues page-relative names, as every child page does: paging `menu/file`
+names its New item `file/new`, not `menu/file/new`. The look-issued `menu/file/new`
+remains valid, so the item answers to both names, and both press it. A page does not
+reissue `menu/...` names because it is named from its own subtree, without the full
+capture's disambiguation, and could give a `menu/...` name to a different item than the
+full capture did ([axn/283](cairn://p/axn/283)).
+
+With no window the menu bar is the whole interface and renders in
+full. An explicit `depth` sets windows and menu bars alike, in either direction. Rendering
+never limits naming: every captured menu item is named and invocable whether or not it
+was displayed, because display depth does not make a capture partial (see
+[semantic name lifetime](#semantic-name-lifetime)).
 
 The second, when the application owns status items, is its status-item bar
 (`AXExtrasMenuBar`). Measured on macOS 26.4, the owning application still exposes its

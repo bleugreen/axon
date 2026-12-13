@@ -3881,21 +3881,25 @@ mod tests {
                 let index = active
                     .index_for_handle(target)
                     .expect("paging must reject stale cache handles");
-                let title = active
-                    .node(index)
-                    .expect("paging needs valid native index")
-                    .title
-                    .clone();
+                let target_node = active.node(index).expect("paging needs valid native index");
+                let (role, title) = (target_node.role.clone(), target_node.title.clone());
                 fn find<'a>(
                     node: &'a axon_core::Node,
+                    role: &str,
                     title: &Option<String>,
                 ) -> Option<&'a axon_core::Node> {
-                    if &node.title == title {
+                    if node.role == role && &node.title == title {
                         return Some(node);
                     }
-                    node.children.iter().find_map(|child| find(child, title))
+                    node.children
+                        .iter()
+                        .find_map(|child| find(child, role, title))
                 }
-                let mut parent = find(&self.snapshot.app.windows[0].root, &title)
+                let mut parent = self
+                    .snapshot
+                    .app
+                    .roots()
+                    .find_map(|(root, _)| find(root, &role, &title))
                     .unwrap()
                     .clone();
                 let mut children = parent.children.clone();
@@ -4444,7 +4448,7 @@ mod tests {
         }
 
         /// TextEdit's menu bar as AppKit exposes it: bar items whose one untitled menu holds the
-        /// menu items.
+        /// menu items, each node carrying the child count capture records.
         fn menu_bar() -> axon_core::Node {
             let bar_item = |title: &str, x: f64, items: &[&str]| {
                 let mut menu = node("AXMenu", None, &[], rect(x, 24.0, 200.0, 100.0));
@@ -4459,6 +4463,7 @@ mod tests {
                         )
                     })
                     .collect();
+                menu.child_count = Some(menu.children.len());
                 let mut bar_item = node(
                     "AXMenuBarItem",
                     Some(title),
@@ -4466,6 +4471,7 @@ mod tests {
                     rect(x, 0.0, 40.0, 24.0),
                 );
                 bar_item.children = vec![menu];
+                bar_item.child_count = Some(1);
                 bar_item
             };
             let mut bar = node("AXMenuBar", None, &[], rect(0.0, 0.0, 1440.0, 24.0));
@@ -4473,6 +4479,7 @@ mod tests {
                 bar_item("Apple", 0.0, &["About This Mac"]),
                 bar_item("File", 40.0, &["New", "Open…"]),
             ];
+            bar.child_count = Some(bar.children.len());
             bar
         }
 
@@ -4535,16 +4542,146 @@ mod tests {
             let observed = look(&mut router);
             assert!(observed.get("note").is_none());
             assert_eq!(observed["app"]["windows"], window_names);
-            assert_eq!(
-                observed["app"]["menuBars"][0]["children"][1]["children"][0]["children"][1]["name"],
-                "menu/file/open"
-            );
+            // Beside a window the menu bar renders to its bar items, each with its child count.
+            let file = &observed["app"]["menuBars"][0]["children"][1];
+            assert_eq!(file["name"], "menu/file");
+            assert!(file.get("children").is_none());
+            assert_eq!(file["childCount"], 1);
+            // Its items were captured and named all the same, so they resolve undisplayed.
             let found = ok(
                 &mut router,
                 "find",
                 json!({"target":{"app":"TextEdit","name":"menu/file/open"}}),
             );
             assert_eq!(found["resolution"]["status"], "unique");
+        }
+
+        fn windowed_menu_router() -> Router<NativeFake> {
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.menu_bars = vec![menu_bar()];
+            router(fake)
+        }
+
+        fn pressed_menu_item(router: &Router<NativeFake>) -> (String, Option<String>) {
+            let fresh = router.backend.last_capture.as_ref().unwrap();
+            let pressed = fresh
+                .node(
+                    fresh
+                        .index_for_handle(router.backend.invoked_handles.last().unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+            (pressed.role.clone(), pressed.title.clone())
+        }
+
+        #[test]
+        fn a_windowed_look_invokes_an_undisplayed_menu_item_without_paging() {
+            let mut router = windowed_menu_router();
+            look(&mut router);
+            let result = ok(
+                &mut router,
+                "invoke",
+                json!({"target":{"app":"TextEdit","name":"menu/file/new"},"name":"AXPress"}),
+            );
+            assert_eq!(result["resolution"]["status"], "unique");
+            assert_eq!(
+                pressed_menu_item(&router),
+                ("AXMenuItem".to_owned(), Some("New".to_owned()))
+            );
+        }
+
+        #[test]
+        fn paging_a_bar_item_shows_its_items_and_both_names_stay_invocable() {
+            let mut router = windowed_menu_router();
+            look(&mut router);
+            let page = ok(
+                &mut router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":"menu/file"}}),
+            );
+            // A page names its nodes relative to the paged node, as every page does, so it never
+            // reissues a name the full capture assigned.
+            let tree = page["children"]["tree"].to_string();
+            assert!(tree.contains("file/open"), "{tree}");
+            assert!(!tree.contains("menu/file/open"), "{tree}");
+
+            for name in ["file/open", "menu/file/open"] {
+                let result = ok(
+                    &mut router,
+                    "invoke",
+                    json!({"target":{"app":"TextEdit","name":name},"name":"AXPress"}),
+                );
+                assert_eq!(result["resolution"]["status"], "unique", "{name}");
+                assert_eq!(
+                    pressed_menu_item(&router),
+                    ("AXMenuItem".to_owned(), Some("Open…".to_owned()))
+                );
+            }
+        }
+
+        /// Paging one of two menus whose titles slug alike must not take over the name the full
+        /// capture gave the other menu's item: there the page has no collision to qualify, and
+        /// the full capture did.
+        #[test]
+        fn paging_a_colliding_menu_leaves_the_full_capture_name_on_its_original_item() {
+            let mut fake = NativeFake::new();
+            let mut bar = menu_bar();
+            let mut second = bar.children[1].clone();
+            second.title = Some("File!".into());
+            second.identifier = Some("second-file".into());
+            for item in &mut second.children[0].children {
+                item.frame = Some(rect(400.0, 24.0, 200.0, 20.0));
+                item.identifier = Some(format!("second-{}", item.title.as_deref().unwrap()));
+            }
+            bar.children[1].identifier = Some("first-file".into());
+            bar.children.push(second);
+            bar.child_count = Some(bar.children.len());
+            fake.snapshot.app.menu_bars = vec![bar];
+            let mut router = router(fake);
+
+            let observed = look(&mut router);
+            let second_name = observed["app"]["menuBars"][0]["children"][2]["name"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            ok(
+                &mut router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":second_name}}),
+            );
+
+            ok(
+                &mut router,
+                "invoke",
+                json!({"target":{"app":"TextEdit","name":"menu/file/open"},"name":"AXPress"}),
+            );
+            let fresh = router.backend.last_capture.as_ref().unwrap();
+            let pressed = fresh
+                .node(
+                    fresh
+                        .index_for_handle(router.backend.invoked_handles.last().unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!(pressed.title.as_deref(), Some("Open…"));
+            assert_eq!(
+                pressed.identifier, None,
+                "menu/file/open must still press the first File menu's item"
+            );
+        }
+
+        #[test]
+        fn an_explicit_depth_renders_a_windowed_application_s_menus() {
+            let mut router = windowed_menu_router();
+            let observed = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false,"depth":10}),
+            );
+            assert_eq!(
+                observed["app"]["menuBars"][0]["children"][1]["children"][0]["children"][0]["name"],
+                "menu/file/new"
+            );
         }
 
         fn observed_save(router: &mut Router<NativeFake>) -> Value {
