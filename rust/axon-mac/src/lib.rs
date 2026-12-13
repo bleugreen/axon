@@ -4450,7 +4450,7 @@ mod tests {
         }
 
         /// TextEdit's menu bar as AppKit exposes it: bar items whose one untitled menu holds the
-        /// menu items.
+        /// menu items, each node carrying the child count capture records.
         fn menu_bar() -> axon_core::Node {
             let bar_item = |title: &str, x: f64, items: &[&str]| {
                 let mut menu = node("AXMenu", None, &[], rect(x, 24.0, 200.0, 100.0));
@@ -4465,6 +4465,7 @@ mod tests {
                         )
                     })
                     .collect();
+                menu.child_count = Some(menu.children.len());
                 let mut bar_item = node(
                     "AXMenuBarItem",
                     Some(title),
@@ -4472,6 +4473,7 @@ mod tests {
                     rect(x, 0.0, 40.0, 24.0),
                 );
                 bar_item.children = vec![menu];
+                bar_item.child_count = Some(1);
                 bar_item
             };
             let mut bar = node("AXMenuBar", None, &[], rect(0.0, 0.0, 1440.0, 24.0));
@@ -4479,6 +4481,7 @@ mod tests {
                 bar_item("Apple", 0.0, &["About This Mac"]),
                 bar_item("File", 40.0, &["New", "Open…"]),
             ];
+            bar.child_count = Some(bar.children.len());
             bar
         }
 
