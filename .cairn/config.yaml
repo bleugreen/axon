@@ -13,8 +13,9 @@
 #   - There is no swift check yet: no fleet Mac but the operator's desktop has a
 #     full Swift toolchain, so test.yml's `swift` job stays on GitHub Actions.
 #     docs/ci.md holds the definition to restore once bginf-studio has one.
-#   - rust-linux needs Xvfb (with RECORD), dbus-daemon and Tesseract; only
-#     fedora has all of them, and executors cannot apt-get install.
+#   - rust-linux needs Xvfb (with RECORD), xdpyinfo and Tesseract; only
+#     bginf-halo (Fedora, formerly enrolled as "fedora") has them, executors
+#     cannot apt-get install, and no toolchain selector can name them.
 #   - pwsh exists only on the Windows executor.
 
 checks:
@@ -217,7 +218,8 @@ checks:
       - scripts/check-version
       - VERSION
     executor:
-      name: fedora
+      # Fedora 43; the only x86_64 Linux executor with Xvfb and Tesseract (docs/ci.md)
+      name: bginf-halo
     verdictPlatforms: [linux]
 
   rust-macos:
