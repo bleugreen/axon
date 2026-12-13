@@ -679,7 +679,7 @@ jobs:
                   | select(.role == "AXMenuBarItem" and .name == "status/axon")] | length == 1)
             and ([.result.structuredContent.app.menuBars[]? | .. | objects
                   | select(.role == "AXMenuItem" and (.name // "" | startswith("status/axon/"))
-                    and (.title // "" | startswith("Daemon")) and (.title | contains("ready")))]
+                    and (.title // "" | test("^Daemon [^ ]+: ready$")))]
                  | length >= 1)
             and ([.result.structuredContent.app.menuBars[]? | .. | objects
                   | select(.name == "status/axon/quit-axon-menu" and .enabled == true)] | length == 1)
