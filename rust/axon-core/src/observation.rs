@@ -1142,6 +1142,82 @@ pub(crate) mod since_tests {
     }
 
     #[test]
+    fn checked_reaches_the_wire_only_for_a_marked_item() {
+        let template = snapshot().app.windows[0].root.clone();
+        let marked = Node {
+            role: "AXMenuItem".into(),
+            checked: Some(true),
+            ..template.clone()
+        };
+        assert_eq!(serde_json::to_value(&marked).unwrap()["checked"], true);
+        let unmarked = serde_json::to_value(&template).unwrap();
+        assert!(unmarked.get("checked").is_none());
+    }
+
+    #[test]
+    fn a_child_page_carries_rendered_nodes_and_their_base_index() {
+        let template = snapshot().app.windows[0].root.clone();
+        // A nameless group whose only content is a named button: the page must hand the reader
+        // the group's subtree, not a summary of it.
+        let group = Node {
+            role: "AXGroup".into(),
+            title: None,
+            children: vec![Node {
+                role: "AXButton".into(),
+                name: Some("main/save".into()),
+                title: Some("Save".into()),
+                frame: Some(crate::Rect::default()),
+                ..template.clone()
+            }],
+            ..template.clone()
+        };
+        let mut rendered = snapshot();
+        rendered.id = SnapshotId("page-1".into());
+        rendered.app.windows[0].root.children = vec![group.clone()];
+        let capture = crate::ChildPageCapture {
+            snapshot: rendered.id.clone(),
+            parent: template.clone(),
+            offset: 0,
+            limit: 1,
+            total: Some(1),
+            children: vec![group],
+        };
+        let target = WireElementTarget {
+            app: "Fixture".into(),
+            name: "main".into(),
+        };
+        let options = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        };
+        let page = format_child_page(&capture, &target, &rendered, &options);
+        assert!(page.get("tree").is_none());
+        assert_eq!(page["baseIndex"], CHILD_PAGE_BASE_INDEX);
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["nextOffset"], Value::Null);
+        let button = &page["children"][0]["children"][0];
+        assert_eq!(button["name"], "main/save");
+        assert!(button.get("frame").is_none(), "display options apply");
+
+        // The debug form pages the same nodes, and an empty page is an empty array.
+        let debug = format_child_page(
+            &capture,
+            &target,
+            &rendered,
+            &LookDisplayOptions {
+                format: LookFormat::Debug,
+                ..options.clone()
+            },
+        );
+        assert_eq!(debug["children"], page["children"]);
+        rendered.app.windows[0].root.children.clear();
+        let empty = format_child_page(&capture, &target, &rendered, &options);
+        assert_eq!(empty["children"], serde_json::json!([]));
+    }
+
+    #[test]
     fn token_round_trip_and_validation() {
         let token = SinceToken::new("fixture.app", &SnapshotId("s.1/opaque".into()), 42);
         assert!(token.as_str().starts_with("obs-"));
