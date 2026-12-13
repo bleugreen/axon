@@ -4650,7 +4650,10 @@ mod tests {
             assert_eq!(items[1]["enabled"], false);
             assert!(items[1].get("checked").is_none());
             // The application's own menus keep their `menu/` names beside it.
-            assert_eq!(observed["app"]["menuBars"][0]["children"][1]["name"], "menu/file");
+            assert_eq!(
+                observed["app"]["menuBars"][0]["children"][1]["name"],
+                "menu/file"
+            );
         }
 
         #[test]

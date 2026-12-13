@@ -4,21 +4,20 @@ use crate::{
     BackgroundDispatchError, NativeInput, PointerTargetVerifier, ReadableStateProvider,
     VisualObservation, VisualObservationProvider,
     accessibility::{self, AxAccess},
-    pages_through_menu,
     core_foundation::string_value,
     input::{self, native::Destination},
-    workspace,
+    pages_through_menu, workspace,
 };
 use serde_json::{Map, Value};
 
 #[path = "capture.rs"]
 mod window_capture;
 use axon_core::{
-    ActionFailureKind, AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, InvokeEffect, KeyboardIntent, Modifier,
-    Node, Observation, PlatformBackend, RecordedFocusedEvidence, RecordedPoint,
-    RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect, Screenshot,
-    Snapshot, SnapshotHandle, Window,
+    ActionFailureKind, AppQuery, Application, BackendError, Capability, CapabilityInfo,
+    CaptureBounds, ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, InvokeEffect,
+    KeyboardIntent, Modifier, Node, Observation, PlatformBackend, RecordedFocusedEvidence,
+    RecordedPoint, RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect,
+    Screenshot, Snapshot, SnapshotHandle, Window,
 };
 use std::{
     collections::HashMap,
@@ -1250,7 +1249,11 @@ impl PlatformBackend for MacBackend {
             children,
         })
     }
-    fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<InvokeEffect, BackendError> {
+    fn invoke(
+        &mut self,
+        target: &SnapshotHandle,
+        action: &str,
+    ) -> Result<InvokeEffect, BackendError> {
         let element = self.element(target)?;
         let name = cfstr(action)?;
         let menu_press = action == "AXPress"
@@ -1623,7 +1626,10 @@ mod tests {
             assert!(pages_through_menu(role, &[Some("AXMenu")]));
         }
         assert!(!pages_through_menu("AXMenuBarItem", &[]));
-        assert!(!pages_through_menu("AXMenuItem", &[Some("AXMenu"), Some("AXMenu")]));
+        assert!(!pages_through_menu(
+            "AXMenuItem",
+            &[Some("AXMenu"), Some("AXMenu")]
+        ));
         assert!(!pages_through_menu("AXMenuItem", &[Some("AXMenuItem")]));
         assert!(!pages_through_menu("AXGroup", &[Some("AXMenu")]));
     }

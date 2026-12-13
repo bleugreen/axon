@@ -268,8 +268,11 @@ pub trait PlatformBackend {
             diagnostic: None,
         })
     }
-    fn invoke(&mut self, target: &SnapshotHandle, action: &str)
-    -> Result<InvokeEffect, BackendError>;
+    fn invoke(
+        &mut self,
+        target: &SnapshotHandle,
+        action: &str,
+    ) -> Result<InvokeEffect, BackendError>;
     fn read_value(&self, target: &SnapshotHandle) -> Result<Option<String>, BackendError>;
     fn set_value(&mut self, target: &SnapshotHandle, value: &str) -> Result<(), BackendError>;
     fn focus(&mut self, target: &SnapshotHandle) -> Result<(), BackendError>;
