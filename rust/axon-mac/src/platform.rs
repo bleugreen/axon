@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 #[path = "capture.rs"]
 mod window_capture;
 use axon_core::{
-    AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, KeyboardIntent, Modifier,
+    ActionFailureKind, AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
+    ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, InvokeEffect, KeyboardIntent, Modifier,
     Node, Observation, PlatformBackend, RecordedFocusedEvidence, RecordedPoint,
     RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect, Screenshot,
     Snapshot, SnapshotHandle, Window,
@@ -678,7 +678,7 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
     let mut truncation_reason = None;
     if depth >= max_depth && child_count.unwrap_or(0) > 0 {
         truncation_reason = Some("depth limit reached".into());
-    } else if !walks_children(&role, depth) {
+    } else if child_count.unwrap_or(0) > 0 && !walks_children(&role, depth) {
         truncation_reason = Some("application element".into());
     } else if let Some(array) = child_count.and_then(|total| child_range(element.0, 0, total)) {
         for index in 0..unsafe { CFArrayGetCount(array.0) } {
