@@ -915,7 +915,9 @@ impl ScreenshotUnavailable {
                 reason,
             },
             BackendError::CapabilityReason { code, reason, .. } => Self { code, reason },
-            BackendError::Operation { message, .. } | BackendError::StaleHandle { message, .. } => {
+            BackendError::Operation { message, .. }
+            | BackendError::StaleHandle { message, .. }
+            | BackendError::ActionFailed { message, .. } => {
                 Self {
                     code: "capture-failed",
                     reason: message,
