@@ -39,7 +39,8 @@
           },
           "snapshot": "s2",
           "total": 0,
-          "tree": "[]"
+          "baseIndex": 1,
+          "children": []
         }
       }
     }
