@@ -402,6 +402,14 @@ pub fn format_child_page(
     )
 }
 
+/// The element index of a page's first child. A page snapshot holds the paged parent at index 0
+/// and its children after it in preorder, the order handles are numbered in, so a reader that
+/// numbers the `children` forest from here names each node with the handle the backend issued.
+pub const CHILD_PAGE_BASE_INDEX: usize = 1;
+
+/// A child page: the paged node's children as rendered JSON nodes, in the same form as the roots
+/// of `app.windows` and `app.menuBars` (names applied, display options and redaction honoured),
+/// with `baseIndex` for readers that number nodes themselves.
 pub fn format_child_page_with_redaction(
     capture: &crate::ChildPageCapture,
     parent: &WireElementTarget,
@@ -409,15 +417,17 @@ pub fn format_child_page_with_redaction(
     options: &LookDisplayOptions,
     redaction: &ObservationRedactionContext,
 ) -> Value {
-    let mut tree = format_snapshot_with_redaction(rendered, options, redaction);
+    let mut formatted = format_snapshot_with_redaction(rendered, options, redaction);
     if options.format == LookFormat::Debug {
-        tree = tree.get("observation").cloned().unwrap_or(Value::Null);
+        formatted = formatted
+            .get_mut("observation")
+            .map(Value::take)
+            .unwrap_or(Value::Null);
     }
-    let tree = tree
-        .pointer("/app/windows/0/root/children")
-        .cloned()
-        .map(|children| serde_json::to_string(&children).expect("rendered children serialize"))
-        .unwrap_or_default();
+    let children = formatted
+        .pointer_mut("/app/windows/0/root/children")
+        .map(Value::take)
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     let next_offset = capture.total.and_then(|total| {
         let next = capture.offset.saturating_add(capture.children.len());
         (next < total).then_some(next)
@@ -430,7 +440,8 @@ pub fn format_child_page_with_redaction(
         "limit": capture.limit,
         "total": capture.total,
         "nextOffset": next_offset,
-        "tree": tree,
+        "baseIndex": CHILD_PAGE_BASE_INDEX,
+        "children": children,
     })
 }
 
