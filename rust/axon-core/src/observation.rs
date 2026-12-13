@@ -379,8 +379,7 @@ fn format_snapshot_value(
             format_node(root, menu_depth, options);
         }
     }
-    if !has_windows && let Some(object) = value.as_object_mut()
-    {
+    if !has_windows && let Some(object) = value.as_object_mut() {
         object.insert(
             "note".into(),
             Value::String(OBSERVATION_NOTE_NO_WINDOWS.into()),
@@ -456,12 +455,8 @@ pub fn format_child_page_with_redaction(
             stamp(child, &rendered.id.0, &mut index);
         }
     }
-    let mut formatted = format_snapshot_value(
-        value,
-        !rendered.app.windows.is_empty(),
-        options,
-        redaction,
-    );
+    let mut formatted =
+        format_snapshot_value(value, !rendered.app.windows.is_empty(), options, redaction);
     if options.format == LookFormat::Debug {
         formatted = formatted
             .get_mut("observation")
