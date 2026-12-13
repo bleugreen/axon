@@ -165,6 +165,20 @@ presents it as one window whether or not a frame is open, so its window count is
 those two answer the same question is a change to what each backend calls a window, which is a
 larger piece of work than stating a fact the macOS backends already know.
 
+### Status items take a `status/` lineage
+
+The status-item bar (`AXExtrasMenuBar`) reports the role `AXMenuBar`, the same as the application's
+menu bar, so naming restarted its lineage at `menu` and Axon Menu's item came out as `menu/axon`.
+That was harmless while only the status items were captured. Capturing their menus (axn/281) would
+have put status-menu items in the same `menu/` space as the application menu, and real applications
+collide there: Stream Deck's status item and its application menu are both "Stream Deck", so both
+would have offered `menu/stream-deck/preferences`, and disambiguation would have renamed one of
+them depending on what else the capture held. The thread decided (axn/281, q-1) that a status item
+on its bar restarts the lineage at `status` instead: `status/stream-deck/preferences` and
+`menu/stream-deck/preferences` are both unique, and application-menu names stay byte-identical to
+what they were. A status item with no text of its own falls back to the application's name, because
+that is what a person calls an image-only status item.
+
 ## Deferred Design Notes
 
 These are not blocking questions. They are details that should be decided when implementation reaches the relevant layer.
