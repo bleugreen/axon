@@ -191,7 +191,8 @@ fn collect(
     // and sharing `menu/` with it collides wherever the two carry the application's name (Stream
     // Deck's status item and its application menu are both "Stream Deck"). A status item that is
     // the root of a child page keeps page-relative naming like any other paged node.
-    let (lineage, human) = if status && parent_role == Some("AXMenuBar") {
+    let on_status_bar = status && parent_role == Some("AXMenuBar");
+    let (lineage, human) = if on_status_bar {
         (vec!["status".to_owned()], vec![true])
     } else {
         (lineage.to_vec(), human.to_vec())
@@ -234,6 +235,12 @@ fn collect(
         (vec!["menu".to_owned()], vec![true])
     } else {
         (next, next_human)
+    };
+    // The namespace and the status item are two segments even when they are spelled alike: a
+    // status item called "Status" must not fold into `status` and leave its items unqualified.
+    let (next, next_human) = match (on_status_bar, &leaf) {
+        (true, Some(leaf)) => (vec!["status".to_owned(), leaf.clone()], vec![true, true]),
+        _ => (next, next_human),
     };
     if let (Some(label), Some(leaf)) = (raw, leaf)
         && !matches!(
@@ -1290,6 +1297,28 @@ mod tests {
                     SemanticNameResolution::Ambiguous,
                     Some("status/amphetamine/indefinitely-2")
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_status_item_called_status_keeps_its_own_segment() {
+        let mut app = snapshot("status", vec![]);
+        app.app.name = "Status".into();
+        app.app.windows.clear();
+        app.app.menu_bars = vec![menu_bar(&[("Status", &["Preferences…"])])];
+        let app_menu = names_of(&app);
+        assert_eq!(app_menu, ["menu/status", "menu/status/preferences"]);
+        app.app
+            .menu_bars
+            .push(status_bar(&[(None, &["Preferences…"])]));
+        assert_eq!(
+            names_of(&app),
+            [
+                "menu/status",
+                "menu/status/preferences",
+                "status/status",
+                "status/status/preferences",
             ]
         );
     }
