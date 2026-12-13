@@ -2035,8 +2035,13 @@ impl PlatformBackend for WindowsBackend {
     ) -> Result<ChildPageCapture, BackendError> {
         self.call(|tx| Command::CaptureChildPage(target.clone(), request, tx))
     }
-    fn invoke(&mut self, h: &SnapshotHandle, _: &str) -> Result<(), BackendError> {
+    fn invoke(
+        &mut self,
+        h: &SnapshotHandle,
+        _: &str,
+    ) -> Result<axon_core::InvokeEffect, BackendError> {
         self.call(|tx| Command::Invoke(h.clone(), tx))
+            .map(|()| axon_core::InvokeEffect::Performed)
     }
     fn read_value(&self, h: &SnapshotHandle) -> Result<Option<String>, BackendError> {
         self.call(|tx| Command::Read(h.clone(), tx))

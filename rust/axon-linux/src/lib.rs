@@ -3155,7 +3155,11 @@ mod tests {
             *self.captured_snapshots.borrow_mut() = vec![active];
             Ok(page)
         }
-        fn invoke(&mut self, handle: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
+        fn invoke(
+            &mut self,
+            handle: &SnapshotHandle,
+            action: &str,
+        ) -> Result<axon_core::InvokeEffect, BackendError> {
             self.captured_snapshots
                 .borrow()
                 .last()
@@ -3164,7 +3168,7 @@ mod tests {
                 .expect("invoke requires fresh handle");
             self.invoked_handles.borrow_mut().push(handle.clone());
             self.invokes.borrow_mut().push(action.into());
-            Ok(())
+            Ok(axon_core::InvokeEffect::Performed)
         }
         fn read_value(&self, _: &SnapshotHandle) -> Result<Option<String>, BackendError> {
             if !self.value_reads.borrow().is_empty() {

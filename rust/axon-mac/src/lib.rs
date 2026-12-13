@@ -2866,7 +2866,11 @@ mod tests {
                     .collect(),
             }))
         }
-        fn invoke(&mut self, _: &SnapshotHandle, _: &str) -> Result<(), axon_core::BackendError> {
+        fn invoke(
+            &mut self,
+            _: &SnapshotHandle,
+            _: &str,
+        ) -> Result<axon_core::InvokeEffect, axon_core::BackendError> {
             unreachable!()
         }
         fn read_value(

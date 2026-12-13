@@ -141,7 +141,7 @@ impl PlatformBackend for FakeSession {
     fn capture(&mut self, _: &AppQuery) -> Result<Snapshot, BackendError> {
         unreachable!()
     }
-    fn invoke(&mut self, _: &SnapshotHandle, _: &str) -> Result<(), BackendError> {
+    fn invoke(&mut self, _: &SnapshotHandle, _: &str) -> Result<axon_core::InvokeEffect, BackendError> {
         unreachable!()
     }
     fn read_value(&self, _: &SnapshotHandle) -> Result<Option<String>, BackendError> {

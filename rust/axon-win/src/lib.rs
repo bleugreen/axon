@@ -2532,10 +2532,14 @@ mod tests {
                 children,
             })
         }
-        fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
+        fn invoke(
+            &mut self,
+            target: &SnapshotHandle,
+            action: &str,
+        ) -> Result<axon_core::InvokeEffect, BackendError> {
             self.require_active_handle(target)?;
             self.invoked.push((target.clone(), action.into()));
-            Ok(())
+            Ok(axon_core::InvokeEffect::Performed)
         }
         fn read_value(&self, _: &SnapshotHandle) -> Result<Option<String>, BackendError> {
             if !self.value_reads.borrow().is_empty() {
