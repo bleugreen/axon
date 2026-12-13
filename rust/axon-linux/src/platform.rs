@@ -725,8 +725,13 @@ impl PlatformBackend for LinuxBackend {
     ) -> Result<ChildPageCapture, BackendError> {
         self.ask(|r| Command::CaptureChildPage(target.clone(), request, r))
     }
-    fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
+    fn invoke(
+        &mut self,
+        target: &SnapshotHandle,
+        action: &str,
+    ) -> Result<axon_core::InvokeEffect, BackendError> {
         self.ask(|r| Command::Invoke(target.clone(), action.into(), r))
+            .map(|()| axon_core::InvokeEffect::Performed)
     }
     fn read_value(&self, target: &SnapshotHandle) -> Result<Option<String>, BackendError> {
         self.ask(|r| Command::Read(target.clone(), r))

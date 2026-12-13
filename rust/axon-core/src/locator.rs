@@ -286,6 +286,7 @@ pub(crate) fn identity_skeleton(snapshot: &Snapshot) -> Snapshot {
             editable: false,
             focused: None,
             enabled: None,
+            checked: None,
             child_count: None,
             truncation_reason: None,
         }

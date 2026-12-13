@@ -118,6 +118,46 @@ pub enum BackendError {
         message: String,
         diagnostic: Option<String>,
     },
+    /// An element action was dispatched, or was refused before dispatch because the element
+    /// cannot take it, and did not complete. Unlike a delivery refusal, a `NotCompleted` action
+    /// may already have had its effect: the application simply did not confirm it.
+    #[error("action failed ({}): {message}", kind.key())]
+    ActionFailed {
+        kind: ActionFailureKind,
+        message: String,
+    },
+}
+
+/// What a successful element action did, when it did more than perform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvokeEffect {
+    /// The action ran and returned.
+    Performed,
+    /// Pressing a menu-bar or status item opened its menu, and the application is now tracking
+    /// that menu modally until an item is chosen or the menu is dismissed.
+    MenuOpened,
+}
+
+/// Why an element action did not complete, in the vocabulary callers see as `outcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionFailureKind {
+    /// The application did not confirm the action in time, or reported it could not complete.
+    /// Its effect is unknown.
+    NotCompleted,
+    /// The element does not support the action.
+    Unsupported,
+    /// The element is disabled, so the action was not dispatched.
+    Disabled,
+}
+
+impl ActionFailureKind {
+    pub fn key(&self) -> &'static str {
+        match self {
+            ActionFailureKind::NotCompleted => "actionNotCompleted",
+            ActionFailureKind::Unsupported => "actionUnsupported",
+            ActionFailureKind::Disabled => "elementDisabled",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,7 +268,11 @@ pub trait PlatformBackend {
             diagnostic: None,
         })
     }
-    fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<(), BackendError>;
+    fn invoke(
+        &mut self,
+        target: &SnapshotHandle,
+        action: &str,
+    ) -> Result<InvokeEffect, BackendError>;
     fn read_value(&self, target: &SnapshotHandle) -> Result<Option<String>, BackendError>;
     fn set_value(&mut self, target: &SnapshotHandle, value: &str) -> Result<(), BackendError>;
     fn focus(&mut self, target: &SnapshotHandle) -> Result<(), BackendError>;

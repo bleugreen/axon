@@ -6,18 +6,18 @@ use crate::{
     accessibility::{self, AxAccess},
     core_foundation::string_value,
     input::{self, native::Destination},
-    workspace,
+    pages_through_menu, workspace,
 };
 use serde_json::{Map, Value};
 
 #[path = "capture.rs"]
 mod window_capture;
 use axon_core::{
-    AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, KeyboardIntent, Modifier,
-    Node, Observation, PlatformBackend, RecordedFocusedEvidence, RecordedPoint,
-    RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect, Screenshot,
-    Snapshot, SnapshotHandle, Window,
+    ActionFailureKind, AppQuery, Application, BackendError, Capability, CapabilityInfo,
+    CaptureBounds, ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, InvokeEffect,
+    KeyboardIntent, Modifier, Node, Observation, PlatformBackend, RecordedFocusedEvidence,
+    RecordedPoint, RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect,
+    Screenshot, Snapshot, SnapshotHandle, Window,
 };
 use std::{
     collections::HashMap,
@@ -35,17 +35,24 @@ type AXValueRef = *const c_void;
 const UTF8: u32 = 0x0800_0100;
 const MAX_DEPTH: usize = 24;
 const MAX_NODES: usize = 5_000;
-/// How far below `AXMenuBar` capture walks: bar items (1), their menus (2), and the menu items (3).
+/// How far below a menu bar capture walks: bar items (1), their menus (2), and the menu items (3).
 ///
 /// A whole menu bar is 150 to 800 elements and 50 to 900 ms of Accessibility reads (measured on
 /// macOS 26.4 across 30 running applications); stopping at the menu items keeps it to 50 to 365
 /// elements while every top-level menu item still gets a `menu/<bar item>/<item>` name. A submenu's
 /// items sit deeper, are reported as a depth truncation, and are reached by paging the item.
+///
+/// The status-item bar (`AXExtrasMenuBar`) has the same shape: an NSMenu-backed status item's
+/// child is its `AXMenu`, readable while closed, so its items are named
+/// `status/<status item>/<item>`. A popover-style status item has no children.
 const MENU_BAR_DEPTH: usize = 3;
-/// How far below `AXExtrasMenuBar` capture walks: only the status items themselves. A status item
-/// lists its owning application element as its child, so walking further would recapture the
-/// application through it.
-const STATUS_ITEM_BAR_DEPTH: usize = 1;
+/// How long a press on a menu-bar or status item may wait for its application. A press that opens
+/// the menu does not return until the menu closes, because AppKit tracks an open menu modally
+/// inside the action handler; without a bound the call waits out the system default (about six
+/// seconds) and still reports nothing useful.
+const MENU_PRESS_TIMEOUT_SECONDS: f32 = 1.0;
+/// `kAXErrorActionUnsupported`.
+const AX_ERROR_ACTION_UNSUPPORTED: i32 = -25206;
 const AX_VALUE_CGPOINT: i64 = 1;
 const AX_VALUE_CGSIZE: i64 = 2;
 
@@ -540,8 +547,95 @@ fn application_windows<T>(
 /// The application-level chrome `look` captures beside the windows, with how deep each is walked.
 const MENU_BARS: [(&str, usize); 2] = [
     ("AXMenuBar", MENU_BAR_DEPTH),
-    ("AXExtrasMenuBar", STATUS_ITEM_BAR_DEPTH),
+    ("AXExtrasMenuBar", MENU_BAR_DEPTH),
 ];
+
+/// Whether capture walks a node's children. An application element below the root would make
+/// capture recapture the whole application through it; no measured status item lists one, but
+/// the check costs only the role read capture already makes.
+fn walks_children(role: &str, depth: usize) -> bool {
+    depth == 0 || role != "AXApplication"
+}
+
+/// A menu item's checked state from its `AXMenuItemMarkChar`: marked when the mark is non-empty,
+/// and absent otherwise, so unmarked items and every other role carry nothing.
+fn checked_from_mark(mark: Option<String>) -> Option<bool> {
+    mark.filter(|mark| !mark.is_empty()).map(|_| true)
+}
+
+/// The menu a paged element's page is drawn from, when [`pages_through_menu`] says so.
+fn paged_menu(element: AXUIElementRef) -> Option<Owned> {
+    let role = text_attribute(element, "AXRole")?;
+    if child_count(element)? != 1 {
+        return None;
+    }
+    let array = child_range(element, 0, 1)?;
+    let child = unsafe { CFArrayGetValueAtIndex(array.0, 0) };
+    if child.is_null() {
+        return None;
+    }
+    // CFArray does not transfer ownership. The menu must survive the array release.
+    let menu = Owned(unsafe { CFRetain(child) });
+    let menu_role = text_attribute(menu.0, "AXRole");
+    pages_through_menu(&role, &[menu_role.as_deref()]).then_some(menu)
+}
+
+/// The caller-facing outcome of `AXUIElementPerformAction`.
+///
+/// `menu_press` marks a press on a menu-bar or status item made under
+/// [`MENU_PRESS_TIMEOUT_SECONDS`], and `selected` is that item's `AXSelected` read after a
+/// `kAXErrorCannotComplete`: a selected item means the menu opened and the application is
+/// tracking it, which is the press succeeding rather than failing.
+fn invoke_outcome(
+    status: i32,
+    menu_press: bool,
+    selected: Option<bool>,
+) -> Result<InvokeEffect, BackendError> {
+    let failed = |kind, message: String| Err(BackendError::ActionFailed { kind, message });
+    match status {
+        accessibility::AX_ERROR_SUCCESS => Ok(InvokeEffect::Performed),
+        accessibility::AX_ERROR_CANNOT_COMPLETE if menu_press && selected == Some(true) => {
+            Ok(InvokeEffect::MenuOpened)
+        }
+        accessibility::AX_ERROR_CANNOT_COMPLETE if menu_press => failed(
+            ActionFailureKind::NotCompleted,
+            format!(
+                "kAXErrorCannotComplete (-25204): the application did not answer within \
+                 {MENU_PRESS_TIMEOUT_SECONDS} s and its menu is not open; the effect is unknown"
+            ),
+        ),
+        AX_ERROR_ACTION_UNSUPPORTED => failed(
+            ActionFailureKind::Unsupported,
+            "kAXErrorActionUnsupported (-25206): the element does not support this action".into(),
+        ),
+        status => failed(
+            ActionFailureKind::NotCompleted,
+            format!(
+                "{}: the application did not complete the action; the effect is unknown",
+                ax_error_name(status)
+            ),
+        ),
+    }
+}
+
+/// An `AXError` by its SDK constant name, with its value.
+fn ax_error_name(status: i32) -> String {
+    let name = match status {
+        -25200 => "kAXErrorFailure",
+        -25201 => "kAXErrorIllegalArgument",
+        -25202 => "kAXErrorInvalidUIElement",
+        -25203 => "kAXErrorInvalidUIElementObserver",
+        -25204 => "kAXErrorCannotComplete",
+        -25205 => "kAXErrorAttributeUnsupported",
+        -25206 => "kAXErrorActionUnsupported",
+        -25207 => "kAXErrorNotificationUnsupported",
+        -25208 => "kAXErrorNotImplemented",
+        -25211 => "kAXErrorAPIDisabled",
+        -25212 => "kAXErrorNoValue",
+        _ => "AXError",
+    };
+    format!("{name} ({status})")
+}
 
 /// The depth one menu bar is walked to: its own ceiling, lowered further by a caller's bound.
 fn menu_bar_depth(ceiling: usize, requested: Option<usize>) -> usize {
@@ -577,6 +671,8 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
     let mut truncation_reason = None;
     if depth >= max_depth && child_count.unwrap_or(0) > 0 {
         truncation_reason = Some("depth limit reached".into());
+    } else if child_count.unwrap_or(0) > 0 && !walks_children(&role, depth) {
+        truncation_reason = Some("application element".into());
     } else if let Some(array) = child_count.and_then(|total| child_range(element.0, 0, total)) {
         for index in 0..unsafe { CFArrayGetCount(array.0) } {
             if *count >= MAX_NODES {
@@ -613,6 +709,9 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
             editable: editable(&role),
             focused: bool_attribute(element.0, "AXFocused"),
             enabled: bool_attribute(element.0, "AXEnabled"),
+            checked: (role == "AXMenuItem")
+                .then(|| checked_from_mark(text_attribute(element.0, "AXMenuItemMarkChar")))
+                .flatten(),
             children,
             child_count,
             truncation_reason,
@@ -1102,7 +1201,9 @@ impl PlatformBackend for MacBackend {
         request: ChildPageRequest,
     ) -> Result<ChildPageCapture, BackendError> {
         let element = Owned(unsafe { CFRetain(self.element(target)?) });
-        let total = child_count(element.0)
+        // A menu-bearing item pages its menu's items; the item stays the page's parent.
+        let source = paged_menu(element.0).unwrap_or_else(|| element.clone());
+        let total = child_count(source.0)
             .ok_or_else(|| op("captureChildPage", "AXChildren count is unavailable"))?;
         let (offset, limit) = requested_range(total, request.offset, request.limit);
         let mut parent = capture_node(element.clone(), 0, 0, &mut 0).node;
@@ -1112,7 +1213,7 @@ impl PlatformBackend for MacBackend {
         let mut children = Vec::new();
         let mut all_elements = vec![element];
         let mut count = 1;
-        if let Some(array) = child_range(all_elements[0].0, offset, limit) {
+        if let Some(array) = child_range(source.0, offset, limit) {
             for index in 0..unsafe { CFArrayGetCount(array.0) } {
                 if count >= MAX_NODES {
                     parent.truncation_reason = Some("node limit reached".into());
@@ -1148,12 +1249,27 @@ impl PlatformBackend for MacBackend {
             children,
         })
     }
-    fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
-        let action = cfstr(action)?;
-        let status = unsafe { AXUIElementPerformAction(self.element(target)?, action.0) };
-        (status == 0)
-            .then_some(())
-            .ok_or_else(|| op("invoke", format!("AXError {status}")))
+    fn invoke(
+        &mut self,
+        target: &SnapshotHandle,
+        action: &str,
+    ) -> Result<InvokeEffect, BackendError> {
+        let element = self.element(target)?;
+        let name = cfstr(action)?;
+        let menu_press = action == "AXPress"
+            && text_attribute(element, "AXRole").as_deref() == Some("AXMenuBarItem");
+        if menu_press {
+            unsafe { AXUIElementSetMessagingTimeout(element, MENU_PRESS_TIMEOUT_SECONDS) };
+        }
+        let status = unsafe { AXUIElementPerformAction(element, name.0) };
+        let selected = (menu_press && status == accessibility::AX_ERROR_CANNOT_COMPLETE)
+            .then(|| bool_attribute(element, "AXSelected"))
+            .flatten();
+        if menu_press {
+            // Zero restores the system-wide default for this element.
+            unsafe { AXUIElementSetMessagingTimeout(element, 0.0) };
+        }
+        invoke_outcome(status, menu_press, selected)
     }
     fn read_value(&self, target: &SnapshotHandle) -> Result<Option<String>, BackendError> {
         Ok(text_attribute(self.element(target)?, "AXValue"))
@@ -1169,7 +1285,7 @@ impl PlatformBackend for MacBackend {
         self.set_attribute(target, "AXFocused", unsafe { kCFBooleanTrue }, "focus")
     }
     fn scroll(&mut self, target: &SnapshotHandle, _: (f64, f64)) -> Result<(), BackendError> {
-        self.invoke(target, "AXScrollToVisible")
+        self.invoke(target, "AXScrollToVisible").map(|_| ())
     }
     /// Global keyboard input through the HID tap. Only ever called inside a proved foreground
     /// transaction, so the keystrokes reach the application that was just brought forward.
@@ -1487,7 +1603,71 @@ mod tests {
         assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, None), 3);
         assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(24)), 3);
         assert_eq!(menu_bar_depth(MENU_BAR_DEPTH, Some(0)), 0);
-        assert_eq!(menu_bar_depth(STATUS_ITEM_BAR_DEPTH, None), 1);
+        assert_eq!(MENU_BARS, [("AXMenuBar", 3), ("AXExtrasMenuBar", 3)]);
+    }
+
+    #[test]
+    fn capture_never_walks_into_an_application_element_below_the_root() {
+        assert!(walks_children("AXApplication", 0));
+        assert!(!walks_children("AXApplication", 2));
+        assert!(walks_children("AXMenu", 2));
+    }
+
+    #[test]
+    fn only_a_non_empty_mark_checks_a_menu_item() {
+        assert_eq!(checked_from_mark(Some("✓".into())), Some(true));
+        assert_eq!(checked_from_mark(Some(String::new())), None);
+        assert_eq!(checked_from_mark(None), None);
+    }
+
+    #[test]
+    fn a_menu_bearing_item_pages_through_its_menu() {
+        for role in ["AXMenuBarItem", "AXMenuItem"] {
+            assert!(pages_through_menu(role, &[Some("AXMenu")]));
+        }
+        assert!(!pages_through_menu("AXMenuBarItem", &[]));
+        assert!(!pages_through_menu(
+            "AXMenuItem",
+            &[Some("AXMenu"), Some("AXMenu")]
+        ));
+        assert!(!pages_through_menu("AXMenuItem", &[Some("AXMenuItem")]));
+        assert!(!pages_through_menu("AXGroup", &[Some("AXMenu")]));
+    }
+
+    #[test]
+    fn ax_statuses_map_to_typed_invoke_outcomes() {
+        let kind = |result: Result<InvokeEffect, BackendError>| match result {
+            Err(BackendError::ActionFailed { kind, message }) => {
+                assert!(message.starts_with("kAXError"), "{message}");
+                Some(kind)
+            }
+            Ok(_) => None,
+            Err(other) => panic!("untyped invoke failure {other:?}"),
+        };
+        assert_eq!(invoke_outcome(0, false, None), Ok(InvokeEffect::Performed));
+        assert_eq!(
+            invoke_outcome(-25204, true, Some(true)),
+            Ok(InvokeEffect::MenuOpened)
+        );
+        for selected in [Some(false), None] {
+            assert_eq!(
+                kind(invoke_outcome(-25204, true, selected)),
+                Some(ActionFailureKind::NotCompleted)
+            );
+        }
+        // Only a bounded menu press reads a selected item as an open menu.
+        assert_eq!(
+            kind(invoke_outcome(-25204, false, Some(true))),
+            Some(ActionFailureKind::NotCompleted)
+        );
+        assert_eq!(
+            kind(invoke_outcome(-25206, false, None)),
+            Some(ActionFailureKind::Unsupported)
+        );
+        assert_eq!(
+            kind(invoke_outcome(-25202, false, None)),
+            Some(ActionFailureKind::NotCompleted)
+        );
     }
 
     #[test]

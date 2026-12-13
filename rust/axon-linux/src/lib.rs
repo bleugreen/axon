@@ -2443,7 +2443,7 @@ mod tests {
             json!({"target":{"app":app,"name":name},"offset":0,"limit":1,"direct":true}),
         );
         assert_eq!(page["children"]["total"], 0);
-        assert_eq!(page["children"]["tree"], "[]");
+        assert_eq!(page["children"]["children"], json!([]));
         assert_eq!(page["children"]["parent"]["app"], app);
         let queries = router.backend.capture_queries.borrow();
         assert_eq!(queries.len(), captures_before + usize::from(!cached));
@@ -2588,7 +2588,7 @@ mod tests {
             json!({"target":{"app":"4101","name":name},"all":true}),
         );
         assert_eq!(page["children"]["total"], 0);
-        assert_eq!(page["children"]["tree"], "[]");
+        assert_eq!(page["children"]["children"], json!([]));
         coverage_invoke(&mut router, &name);
     }
 
@@ -2632,8 +2632,7 @@ mod tests {
             "look",
             json!({"target":{"app":"4101","name":parent},"direct":true,"limit":1}),
         );
-        let children: Value =
-            serde_json::from_str(page["children"]["tree"].as_str().unwrap()).unwrap();
+        let children: Value = page["children"]["children"].clone();
         assert_eq!(page["children"]["total"], 1);
         let name = children[0]["name"].as_str().unwrap().to_owned();
         assert!(name.contains("deep"));
@@ -2651,8 +2650,7 @@ mod tests {
         );
         assert_eq!(router.backend.capture_queries.borrow().len(), captures);
         assert_eq!(captures, 1);
-        let children: Value =
-            serde_json::from_str(page["children"]["tree"].as_str().unwrap()).unwrap();
+        let children: Value = page["children"]["children"].clone();
         assert_eq!(page["children"]["total"], 1);
         assert!(children[0]["name"].as_str().unwrap().contains("tip"));
         assert_eq!(router.snapshot.as_ref().unwrap().app.name, "App");
@@ -3155,7 +3153,11 @@ mod tests {
             *self.captured_snapshots.borrow_mut() = vec![active];
             Ok(page)
         }
-        fn invoke(&mut self, handle: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
+        fn invoke(
+            &mut self,
+            handle: &SnapshotHandle,
+            action: &str,
+        ) -> Result<axon_core::InvokeEffect, BackendError> {
             self.captured_snapshots
                 .borrow()
                 .last()
@@ -3164,7 +3166,7 @@ mod tests {
                 .expect("invoke requires fresh handle");
             self.invoked_handles.borrow_mut().push(handle.clone());
             self.invokes.borrow_mut().push(action.into());
-            Ok(())
+            Ok(axon_core::InvokeEffect::Performed)
         }
         fn read_value(&self, _: &SnapshotHandle) -> Result<Option<String>, BackendError> {
             if !self.value_reads.borrow().is_empty() {
@@ -3297,6 +3299,7 @@ mod tests {
             editable: false,
             focused: None,
             enabled: None,
+            checked: None,
             children: vec![],
             child_count: Some(0),
             truncation_reason: None,

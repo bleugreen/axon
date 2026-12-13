@@ -74,7 +74,15 @@ impl SemanticNameDeriver {
         let mut drafts = Vec::new();
         let mut index = 0;
         for (root, _) in snapshot.app.roots() {
-            collect(root, &[], &[], &mut index, &mut drafts);
+            collect(
+                root,
+                None,
+                &[],
+                &[],
+                &snapshot.app.name,
+                &mut index,
+                &mut drafts,
+            );
         }
         disambiguate(&mut drafts);
         drafts
@@ -159,21 +167,45 @@ fn append_distinct(mut v: Vec<String>, s: String) -> Vec<String> {
     }
     v
 }
+/// Whether a node is a status item: the menu-bar extra an application puts on the right of the
+/// menu bar, as opposed to one of its own menu bar's items.
+fn status_item(node: &crate::Node) -> bool {
+    node.role == "AXMenuBarItem" && node.subrole.as_deref() == Some("AXMenuExtra")
+}
+
 fn collect(
     node: &crate::Node,
+    parent_role: Option<&str>,
     lineage: &[String],
     human: &[bool],
+    app_name: &str,
     index: &mut usize,
     out: &mut Vec<Draft>,
 ) {
     let own = *index;
     *index += 1;
     let role = node.role.clone();
+    let status = status_item(node);
+    // A status item on its bar restarts the lineage at `status`, so its menu's items are named
+    // `status/<status item>/<item>`. The extras bar is an `AXMenuBar` like the application's own,
+    // and sharing `menu/` with it collides wherever the two carry the application's name (Stream
+    // Deck's status item and its application menu are both "Stream Deck"). A status item that is
+    // the root of a child page keeps page-relative naming like any other paged node.
+    let on_status_bar = status && parent_role == Some("AXMenuBar");
+    let (lineage, human) = if on_status_bar {
+        (vec!["status".to_owned()], vec![true])
+    } else {
+        (lineage.to_vec(), human.to_vec())
+    };
+    let (lineage, human) = (lineage.as_slice(), human.as_slice());
     let identifier = meaningful(node.identifier.as_deref()).filter(|v| !generated(v));
     let human_label = meaningful(node.title.as_deref())
         .or_else(|| meaningful(node.label.as_deref()))
         .or_else(|| meaningful(node.value.as_deref()))
-        .or_else(|| meaningful(node.description.as_deref()));
+        .or_else(|| meaningful(node.description.as_deref()))
+        // Many status items carry no text of their own, only an image; the application they
+        // belong to is the name a person knows them by.
+        .or_else(|| status.then(|| meaningful(Some(app_name))).flatten());
     let raw = human_label.clone().or_else(|| identifier.clone());
     let leaf = raw.as_deref().and_then(|v| semantic_slug(v, 32));
     let landmark = matches!(
@@ -203,6 +235,12 @@ fn collect(
         (vec!["menu".to_owned()], vec![true])
     } else {
         (next, next_human)
+    };
+    // The namespace and the status item are two segments even when they are spelled alike: a
+    // status item called "Status" must not fold into `status` and leave its items unqualified.
+    let (next, next_human) = match (on_status_bar, &leaf) {
+        (true, Some(leaf)) => (vec!["status".to_owned(), leaf.clone()], vec![true, true]),
+        _ => (next, next_human),
     };
     if let (Some(label), Some(leaf)) = (raw, leaf)
         && !matches!(
@@ -239,7 +277,15 @@ fn collect(
         });
     }
     for child in &node.children {
-        collect(child, &next, &next_human, index, out);
+        collect(
+            child,
+            Some(&node.role),
+            &next,
+            &next_human,
+            app_name,
+            index,
+            out,
+        );
     }
 }
 fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
@@ -1142,6 +1188,149 @@ mod tests {
         assert_eq!(names, menu_names);
     }
 
+    /// A status-item bar the way AppKit exposes one: an `AXMenuBar` whose `AXMenuExtra` items each
+    /// hold one untitled menu. Each status item is labelled only by its help text, if at all.
+    fn status_bar(items: &[(Option<&str>, &[&str])]) -> Node {
+        let mut bar = menu_bar(
+            &items
+                .iter()
+                .map(|(_, menu)| ("", *menu))
+                .collect::<Vec<_>>(),
+        );
+        for (item, (help, _)) in bar.children.iter_mut().zip(items) {
+            item.title = None;
+            item.subrole = Some("AXMenuExtra".into());
+            item.description = help.map(str::to_owned);
+        }
+        bar
+    }
+
+    fn names_of(snapshot: &Snapshot) -> Vec<String> {
+        SemanticNameDeriver::derive(snapshot)
+            .into_iter()
+            .map(|name| name.name)
+            .collect()
+    }
+
+    #[test]
+    fn status_items_are_named_under_status_apart_from_the_application_menu() {
+        let mut app = snapshot("status", vec![]);
+        app.app.name = "Stream Deck".into();
+        app.app.windows.clear();
+        app.app.menu_bars = vec![menu_bar(&[("Stream Deck", &["Preferences…"])])];
+        let app_menu_only = SemanticNameDeriver::derive(&app);
+        app.app.menu_bars.push(status_bar(&[(
+            Some("Stream Deck"),
+            &["Preferences…", "Profile 2"],
+        )]));
+        let names = SemanticNameDeriver::derive(&app);
+
+        // The application menu's names are exactly what they were without the status bar.
+        assert_eq!(names[..app_menu_only.len()], app_menu_only[..]);
+        let status: Vec<_> = names[app_menu_only.len()..]
+            .iter()
+            .map(|name| (name.name.as_str(), name.collision_free))
+            .collect();
+        assert_eq!(
+            status,
+            [
+                ("status/stream-deck", true),
+                ("status/stream-deck/preferences", true),
+                ("status/stream-deck/profile-2", true),
+            ]
+        );
+        assert!(
+            names
+                .iter()
+                .any(|name| name.name == "menu/stream-deck/preferences" && name.collision_free)
+        );
+    }
+
+    #[test]
+    fn an_unlabelled_status_item_takes_its_application_s_name() {
+        let mut app = snapshot("status", vec![]);
+        app.app.name = "Amphetamine".into();
+        app.app.windows.clear();
+        app.app.menu_bars = vec![status_bar(&[(None, &["Indefinitely"])])];
+        assert_eq!(
+            names_of(&app),
+            ["status/amphetamine", "status/amphetamine/indefinitely"]
+        );
+
+        // Two unlabelled status items of one application both fall back to its name, and the
+        // collision is reported rather than resolved to either of them.
+        app.app.menu_bars = vec![status_bar(&[
+            (None, &["Indefinitely"]),
+            (None, &["Indefinitely"]),
+        ])];
+        let names = SemanticNameDeriver::derive(&app);
+        let items: Vec<_> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.name.as_str(),
+                    name.resolution.clone(),
+                    name.candidate_label.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (
+                    "status/amphetamine",
+                    SemanticNameResolution::Ambiguous,
+                    Some("status/amphetamine-1")
+                ),
+                (
+                    "status/amphetamine/indefinitely",
+                    SemanticNameResolution::Ambiguous,
+                    Some("status/amphetamine/indefinitely-1")
+                ),
+                (
+                    "status/amphetamine",
+                    SemanticNameResolution::Ambiguous,
+                    Some("status/amphetamine-2")
+                ),
+                (
+                    "status/amphetamine/indefinitely",
+                    SemanticNameResolution::Ambiguous,
+                    Some("status/amphetamine/indefinitely-2")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_status_item_called_status_keeps_its_own_segment() {
+        let mut app = snapshot("status", vec![]);
+        app.app.name = "Status".into();
+        app.app.windows.clear();
+        app.app.menu_bars = vec![menu_bar(&[("Status", &["Preferences…"])])];
+        let app_menu = names_of(&app);
+        assert_eq!(app_menu, ["menu/status", "menu/status/preferences"]);
+        app.app
+            .menu_bars
+            .push(status_bar(&[(None, &["Preferences…"])]));
+        assert_eq!(
+            names_of(&app),
+            [
+                "menu/status",
+                "menu/status/preferences",
+                "status/status",
+                "status/status/preferences",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_paged_status_item_names_its_items_relative_to_itself() {
+        let bar = status_bar(&[(Some("Axon"), &["Quit Axon Menu"])]);
+        let mut page = snapshot("page", vec![]);
+        page.app.windows[0].root = bar.children[0].clone();
+        assert_eq!(names_of(&page), ["axon", "axon/quit-axon-menu"]);
+    }
+
     fn empty_node() -> Node {
         Node {
             role: String::new(),
@@ -1157,6 +1346,7 @@ mod tests {
             editable: false,
             focused: None,
             enabled: None,
+            checked: None,
             children: vec![],
             child_count: None,
             truncation_reason: None,

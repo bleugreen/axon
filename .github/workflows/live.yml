@@ -667,6 +667,29 @@ jobs:
           echo "invoking $new_name opened a TextEdit window (0 -> 1)"
           killall TextEdit >/dev/null 2>&1 || true
 
+          # The candidate menu's status menu, read while closed (axn/281). Axon Menu has no window,
+          # so its status item renders in full: named `status/axon`, with the daemon line and the
+          # quit item beneath it. Read-only: nothing here is pressed, because the menu must
+          # survive the probes.
+          status_menu="$(jq -cn --arg app "pid:$menu_pid" '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"look","arguments":{"app":$app,"screenshot":false,"frames":false}}}' | "$cli" mcp)"
+          if ! printf '%s' "$status_menu" | jq -e '
+            .result.isError == false
+            and .result.structuredContent.note == "no-windows"
+            and ([.result.structuredContent.app.menuBars[]? | .. | objects
+                  | select(.role == "AXMenuBarItem" and .name == "status/axon")] | length == 1)
+            and ([.result.structuredContent.app.menuBars[]? | .. | objects
+                  | select(.role == "AXMenuItem" and (.name // "" | startswith("status/axon/"))
+                    and (.title // "" | test("^Daemon [^ ]+: ready$")))]
+                 | length >= 1)
+            and ([.result.structuredContent.app.menuBars[]? | .. | objects
+                  | select(.name == "status/axon/quit-axon-menu" and .enabled == true)] | length == 1)
+          ' >/dev/null; then
+            echo "::error::the candidate menu (pid $menu_pid) did not observe its status menu as status/axon with a ready daemon line and an enabled quit item"
+            printf '%s\n' "$status_menu" | jq '{isError: .result.isError, note: .result.structuredContent.note, menuItems: [.result.structuredContent.app.menuBars[]? | .. | objects | select(.role == "AXMenuBarItem" or .role == "AXMenuItem") | {role, name, title, enabled, checked}][0:40]}'
+            exit 1
+          fi
+          echo 'the candidate menu observes its status menu under status/axon'
+
           # The menu has been talking to the candidate for the whole probe; one that died on any
           # of it would otherwise pass unnoticed, because nothing above is its client.
           if [[ -z "$(job_pid "$AXON_LIVE_MENU_LABEL")" ]]; then

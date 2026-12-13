@@ -331,7 +331,18 @@ pub fn format_snapshot_with_redaction(
     options: &LookDisplayOptions,
     redaction: &ObservationRedactionContext,
 ) -> Value {
-    let mut value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    let value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    format_snapshot_value(value, !snapshot.app.windows.is_empty(), options, redaction)
+}
+
+/// Display options, the no-windows note, redaction and the debug envelope, applied to a
+/// serialized snapshot.
+fn format_snapshot_value(
+    mut value: Value,
+    has_windows: bool,
+    options: &LookDisplayOptions,
+    redaction: &ObservationRedactionContext,
+) -> Value {
     fn format_node(node: &mut Map<String, Value>, depth: usize, options: &LookDisplayOptions) {
         if !options.frames {
             node.remove("frame");
@@ -349,7 +360,7 @@ pub fn format_snapshot_with_redaction(
         }
     }
     let depth = options.depth.unwrap_or(usize::MAX);
-    let menu_depth = menu_bar_display_depth(options.depth, !snapshot.app.windows.is_empty());
+    let menu_depth = menu_bar_display_depth(options.depth, has_windows);
     if let Some(windows) = value
         .pointer_mut("/app/windows")
         .and_then(Value::as_array_mut)
@@ -368,9 +379,7 @@ pub fn format_snapshot_with_redaction(
             format_node(root, menu_depth, options);
         }
     }
-    if snapshot.app.windows.is_empty()
-        && let Some(object) = value.as_object_mut()
-    {
+    if !has_windows && let Some(object) = value.as_object_mut() {
         object.insert(
             "note".into(),
             Value::String(OBSERVATION_NOTE_NO_WINDOWS.into()),
@@ -402,6 +411,18 @@ pub fn format_child_page(
     )
 }
 
+/// The element index of a page's first child. A page snapshot holds the paged parent at index 0
+/// and its children after it in preorder, the order handles are numbered in, so a reader that
+/// numbers the `children` forest from here names each node with the handle the backend issued.
+pub const CHILD_PAGE_BASE_INDEX: usize = 1;
+
+/// A child page: the paged node's children as rendered JSON nodes, in the same form as the roots
+/// of `app.windows` and `app.menuBars` (names applied, display options and redaction honoured),
+/// with `baseIndex` for readers that number nodes themselves.
+///
+/// A node without a semantic name carries its page handle as `handle`. A reader numbering nodes
+/// from `baseIndex` can only count the nodes it receives, and a display `depth` drops captured
+/// descendants it never sees, which would shift every later count onto another element.
 pub fn format_child_page_with_redaction(
     capture: &crate::ChildPageCapture,
     parent: &WireElementTarget,
@@ -409,15 +430,43 @@ pub fn format_child_page_with_redaction(
     options: &LookDisplayOptions,
     redaction: &ObservationRedactionContext,
 ) -> Value {
-    let mut tree = format_snapshot_with_redaction(rendered, options, redaction);
-    if options.format == LookFormat::Debug {
-        tree = tree.get("observation").cloned().unwrap_or(Value::Null);
+    fn stamp(node: &mut Value, snapshot: &str, index: &mut usize) {
+        let own = *index;
+        *index += 1;
+        let Some(object) = node.as_object_mut() else {
+            return;
+        };
+        if !object.get("name").is_some_and(Value::is_string) {
+            object.insert("handle".into(), Value::String(format!("{snapshot}:{own}")));
+        }
+        if let Some(children) = object.get_mut("children").and_then(Value::as_array_mut) {
+            for child in children {
+                stamp(child, snapshot, index);
+            }
+        }
     }
-    let tree = tree
-        .pointer("/app/windows/0/root/children")
-        .cloned()
-        .map(|children| serde_json::to_string(&children).expect("rendered children serialize"))
-        .unwrap_or_default();
+    let mut value = serde_json::to_value(rendered).expect("snapshot serialization cannot fail");
+    if let Some(children) = value
+        .pointer_mut("/app/windows/0/root/children")
+        .and_then(Value::as_array_mut)
+    {
+        let mut index = CHILD_PAGE_BASE_INDEX;
+        for child in children {
+            stamp(child, &rendered.id.0, &mut index);
+        }
+    }
+    let mut formatted =
+        format_snapshot_value(value, !rendered.app.windows.is_empty(), options, redaction);
+    if options.format == LookFormat::Debug {
+        formatted = formatted
+            .get_mut("observation")
+            .map(Value::take)
+            .unwrap_or(Value::Null);
+    }
+    let children = formatted
+        .pointer_mut("/app/windows/0/root/children")
+        .map(Value::take)
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     let next_offset = capture.total.and_then(|total| {
         let next = capture.offset.saturating_add(capture.children.len());
         (next < total).then_some(next)
@@ -430,7 +479,8 @@ pub fn format_child_page_with_redaction(
         "limit": capture.limit,
         "total": capture.total,
         "nextOffset": next_offset,
-        "tree": tree,
+        "baseIndex": CHILD_PAGE_BASE_INDEX,
+        "children": children,
     })
 }
 
@@ -904,12 +954,12 @@ impl ScreenshotUnavailable {
                 reason,
             },
             BackendError::CapabilityReason { code, reason, .. } => Self { code, reason },
-            BackendError::Operation { message, .. } | BackendError::StaleHandle { message, .. } => {
-                Self {
-                    code: "capture-failed",
-                    reason: message,
-                }
-            }
+            BackendError::Operation { message, .. }
+            | BackendError::StaleHandle { message, .. }
+            | BackendError::ActionFailed { message, .. } => Self {
+                code: "capture-failed",
+                reason: message,
+            },
         }
     }
 }
@@ -1005,6 +1055,7 @@ pub(crate) mod since_tests {
                         editable: false,
                         focused: None,
                         enabled: None,
+                        checked: None,
                         children: vec![],
                         child_count: None,
                         truncation_reason: None,
@@ -1127,6 +1178,113 @@ pub(crate) mod since_tests {
         assert_eq!(file(&deep)["children"][0]["children"][0]["title"], "New");
         let trimmed = format_snapshot(&windowless, &at(Some(1)));
         assert!(file(&trimmed).get("children").is_none());
+    }
+
+    #[test]
+    fn checked_reaches_the_wire_only_for_a_marked_item() {
+        let template = snapshot().app.windows[0].root.clone();
+        let marked = Node {
+            role: "AXMenuItem".into(),
+            checked: Some(true),
+            ..template.clone()
+        };
+        assert_eq!(serde_json::to_value(&marked).unwrap()["checked"], true);
+        let unmarked = serde_json::to_value(&template).unwrap();
+        assert!(unmarked.get("checked").is_none());
+    }
+
+    #[test]
+    fn a_child_page_carries_rendered_nodes_and_their_base_index() {
+        let template = snapshot().app.windows[0].root.clone();
+        // A nameless group whose only content is a named button: the page must hand the reader
+        // the group's subtree, not a summary of it.
+        let group = Node {
+            role: "AXGroup".into(),
+            title: None,
+            children: vec![Node {
+                role: "AXButton".into(),
+                name: Some("main/save".into()),
+                title: Some("Save".into()),
+                frame: Some(crate::Rect::default()),
+                ..template.clone()
+            }],
+            ..template.clone()
+        };
+        let mut rendered = snapshot();
+        rendered.id = SnapshotId("page-1".into());
+        rendered.app.windows[0].root.children = vec![group.clone()];
+        let capture = crate::ChildPageCapture {
+            snapshot: rendered.id.clone(),
+            parent: template.clone(),
+            offset: 0,
+            limit: 1,
+            total: Some(1),
+            children: vec![group],
+        };
+        let target = WireElementTarget {
+            app: "Fixture".into(),
+            name: "main".into(),
+        };
+        let options = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        };
+        let page = format_child_page(&capture, &target, &rendered, &options);
+        assert!(page.get("tree").is_none());
+        assert_eq!(page["baseIndex"], CHILD_PAGE_BASE_INDEX);
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["nextOffset"], Value::Null);
+        let button = &page["children"][0]["children"][0];
+        assert_eq!(button["name"], "main/save");
+        assert!(button.get("frame").is_none(), "display options apply");
+
+        // Nameless page nodes carry their page handle, and those counts survive a display depth
+        // that hides a subtree before them: A -> A1 is captured as 1 -> 2, so a nameless B after
+        // it is 3 whether or not A1 is shown.
+        let nameless = |role: &str, children: Vec<Node>| Node {
+            role: role.into(),
+            title: None,
+            children,
+            ..template.clone()
+        };
+        let mut trimmed = rendered.clone();
+        trimmed.app.windows[0].root.children = vec![
+            Node {
+                name: Some("main/a".into()),
+                ..nameless("AXGroup", vec![nameless("AXGroup", vec![])])
+            },
+            nameless("AXGroup", vec![]),
+        ];
+        let shallow = format_child_page(
+            &capture,
+            &target,
+            &trimmed,
+            &LookDisplayOptions {
+                depth: Some(1),
+                ..options.clone()
+            },
+        );
+        assert!(shallow["children"][0].get("children").is_none());
+        assert!(shallow["children"][0].get("handle").is_none(), "named");
+        assert_eq!(shallow["children"][1]["handle"], "page-1:3");
+        assert_eq!(page["children"][0]["handle"], "page-1:1");
+
+        // The debug form pages the same nodes, and an empty page is an empty array.
+        let debug = format_child_page(
+            &capture,
+            &target,
+            &rendered,
+            &LookDisplayOptions {
+                format: LookFormat::Debug,
+                ..options.clone()
+            },
+        );
+        assert_eq!(debug["children"], page["children"]);
+        rendered.app.windows[0].root.children.clear();
+        let empty = format_child_page(&capture, &target, &rendered, &options);
+        assert_eq!(empty["children"], serde_json::json!([]));
     }
 
     #[test]

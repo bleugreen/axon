@@ -27,7 +27,7 @@ def shallow:
 def child_page:
   ok and (observation.children |
     .format == "children" and .offset == 0 and .limit == 0 and .total == 0
-    and has("nextOffset") and .nextOffset == null and .tree == "[]")
+    and has("nextOffset") and .nextOffset == null and .children == [])
   and ([.result.content[]? | select(.type == "image")] | length == 0);
 def invoked:
   ok and observation.dispatch.success == true and observation.resolution.status == "unique";

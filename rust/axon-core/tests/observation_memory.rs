@@ -63,6 +63,7 @@ fn leaf(window: usize, index: usize) -> Node {
         editable: false,
         focused: None,
         enabled: Some(true),
+        checked: None,
         children: vec![],
         child_count: Some(0),
         truncation_reason: None,

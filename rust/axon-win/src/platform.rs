@@ -993,6 +993,7 @@ fn immediate_node(e: &IUIAutomationElement) -> Result<Node, BackendError> {
         editable: ct == UIA_EditControlTypeId || ct == UIA_DocumentControlTypeId,
         focused: unsafe { e.CurrentHasKeyboardFocus() }.ok().map(bool::from),
         enabled: unsafe { e.CurrentIsEnabled() }.ok().map(bool::from),
+        checked: None,
         children: vec![],
         child_count: None,
         truncation_reason: None,
@@ -1867,6 +1868,7 @@ impl UiaState {
             editable: ct == UIA_EditControlTypeId || ct == UIA_DocumentControlTypeId,
             focused: unsafe { e.CurrentHasKeyboardFocus() }.ok().map(bool::from),
             enabled: unsafe { e.CurrentIsEnabled() }.ok().map(bool::from),
+            checked: None,
             children,
             child_count: Some(child_count),
             truncation_reason: trunc,
@@ -2033,8 +2035,13 @@ impl PlatformBackend for WindowsBackend {
     ) -> Result<ChildPageCapture, BackendError> {
         self.call(|tx| Command::CaptureChildPage(target.clone(), request, tx))
     }
-    fn invoke(&mut self, h: &SnapshotHandle, _: &str) -> Result<(), BackendError> {
+    fn invoke(
+        &mut self,
+        h: &SnapshotHandle,
+        _: &str,
+    ) -> Result<axon_core::InvokeEffect, BackendError> {
         self.call(|tx| Command::Invoke(h.clone(), tx))
+            .map(|()| axon_core::InvokeEffect::Performed)
     }
     fn read_value(&self, h: &SnapshotHandle) -> Result<Option<String>, BackendError> {
         self.call(|tx| Command::Read(h.clone(), tx))
@@ -3152,16 +3159,26 @@ struct CloneError {
     stale_handle: bool,
     capability: Option<Capability>,
     capability_reason_code: Option<&'static str>,
+    action_failure: Option<axon_core::ActionFailureKind>,
     operation: String,
     message: String,
 }
 impl From<&BackendError> for CloneError {
     fn from(e: &BackendError) -> Self {
         match e {
+            BackendError::ActionFailed { kind, message } => Self {
+                stale_handle: false,
+                capability: None,
+                capability_reason_code: None,
+                action_failure: Some(*kind),
+                operation: String::new(),
+                message: message.clone(),
+            },
             BackendError::StaleHandle { operation, message } => Self {
                 stale_handle: true,
                 capability: None,
                 capability_reason_code: None,
+                action_failure: None,
                 operation: operation.clone(),
                 message: message.clone(),
             },
@@ -3171,6 +3188,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: Some(*capability),
                 capability_reason_code: None,
+                action_failure: None,
                 operation: String::new(),
                 message: reason.clone(),
             },
@@ -3183,6 +3201,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: Some(*capability),
                 capability_reason_code: Some(code),
+                action_failure: None,
                 operation: String::new(),
                 message: reason.clone(),
             },
@@ -3192,6 +3211,7 @@ impl From<&BackendError> for CloneError {
                 stale_handle: false,
                 capability: None,
                 capability_reason_code: None,
+                action_failure: None,
                 operation: operation.clone(),
                 message: message.clone(),
             },
@@ -3200,7 +3220,12 @@ impl From<&BackendError> for CloneError {
 }
 impl From<CloneError> for BackendError {
     fn from(e: CloneError) -> Self {
-        if let Some(capability) = e.capability {
+        if let Some(kind) = e.action_failure {
+            BackendError::ActionFailed {
+                kind,
+                message: e.message,
+            }
+        } else if let Some(capability) = e.capability {
             if let Some(code) = e.capability_reason_code {
                 BackendError::CapabilityReason {
                     capability,

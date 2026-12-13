@@ -2532,10 +2532,14 @@ mod tests {
                 children,
             })
         }
-        fn invoke(&mut self, target: &SnapshotHandle, action: &str) -> Result<(), BackendError> {
+        fn invoke(
+            &mut self,
+            target: &SnapshotHandle,
+            action: &str,
+        ) -> Result<axon_core::InvokeEffect, BackendError> {
             self.require_active_handle(target)?;
             self.invoked.push((target.clone(), action.into()));
-            Ok(())
+            Ok(axon_core::InvokeEffect::Performed)
         }
         fn read_value(&self, _: &SnapshotHandle) -> Result<Option<String>, BackendError> {
             if !self.value_reads.borrow().is_empty() {
@@ -2630,6 +2634,7 @@ mod tests {
             editable: false,
             focused: None,
             enabled: None,
+            checked: None,
             children: vec![],
             child_count: Some(0),
             truncation_reason: None,
@@ -2799,7 +2804,7 @@ mod tests {
             json!({"target":{"app":app,"name":name},"offset":0,"limit":1,"direct":true,"format":"debug","tree":true}),
         );
         assert_eq!(result["children"]["total"], 0);
-        assert_eq!(result["children"]["tree"], "[]");
+        assert_eq!(result["children"]["children"], json!([]));
         assert_eq!(result["children"]["parent"]["app"], app);
         assert_eq!(router.backend.child_page_requests.len(), 1);
         let (handle, request) = &router.backend.child_page_requests[0];
@@ -2946,7 +2951,7 @@ mod tests {
             json!({"target":{"app":"App","name":name},"all":true,"format":"debug","tree":true}),
         );
         assert_eq!(page["children"]["total"], 0);
-        assert_eq!(page["children"]["tree"], "[]");
+        assert_eq!(page["children"]["children"], json!([]));
         assert_eq!(router.backend.child_page_requests[0].1.limit, None);
         coverage_invoke(&mut router, &name);
     }
@@ -3027,8 +3032,7 @@ mod tests {
             "look",
             json!({"target":{"app":"App","name":branch},"direct":true,"format":"debug","tree":true}),
         );
-        let children: Value =
-            serde_json::from_str(page["children"]["tree"].as_str().unwrap()).unwrap();
+        let children: Value = page["children"]["children"].clone();
         children[0]["name"].as_str().unwrap().to_owned()
     }
 

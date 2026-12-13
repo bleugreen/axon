@@ -1414,14 +1414,34 @@ impl<
             "invoke" => {
                 let action = required_str(params, "name")?;
                 let (handle, resolution) = self.resolve(params)?;
-                self.backend
-                    .invoke(&handle, action)
-                    .map_err(backend_error)?;
-                Ok(delivered(
-                    json!({"dispatch":{"success":true,"mechanism":"AX action"},"verification":{"verified":false,"reason":"invoke has no declared postcondition"},"resolution":resolution}),
-                    policy,
-                    DeliveryRung::Semantic,
-                ))
+                let resolution = json!(resolution);
+                if self
+                    .snapshot_node(&handle)
+                    .is_some_and(|node| node.enabled == Some(false))
+                {
+                    return Ok(action_failed(
+                        axon_core::ActionFailureKind::Disabled,
+                        "the element is disabled, so the action was not dispatched",
+                        policy,
+                        resolution,
+                    ));
+                }
+                match self.backend.invoke(&handle, action) {
+                    Ok(axon_core::InvokeEffect::Performed) => Ok(delivered(
+                        json!({"dispatch":{"success":true,"mechanism":"AX action"},"verification":{"verified":false,"reason":"invoke has no declared postcondition"},"resolution":resolution}),
+                        policy,
+                        DeliveryRung::Semantic,
+                    )),
+                    Ok(axon_core::InvokeEffect::MenuOpened) => Ok(delivered(
+                        json!({"dispatch":{"success":true,"mechanism":"AX action","outcome":"menuOpened"},"verification":{"verified":true,"reason":MENU_OPENED_REASON},"resolution":resolution}),
+                        policy,
+                        DeliveryRung::Semantic,
+                    )),
+                    Err(axon_core::BackendError::ActionFailed { kind, message }) => {
+                        Ok(action_failed(kind, &message, policy, resolution))
+                    }
+                    Err(error) => Err(backend_error(error)),
+                }
             }
             "scroll" => {
                 // These defaults mirror the generated public schema: pixels, with -120 one notch.
@@ -2668,6 +2688,48 @@ fn delivered(mut result: Value, policy: DeliveryPolicy, rung: DeliveryRung) -> V
     result
 }
 
+/// Whether paging a node pages its menu's items instead of the node's own children: a menu-bar,
+/// status or menu item whose only child is its `AXMenu`. Paging that single menu would answer one
+/// child, which makes `offset` and `limit` useless on a long menu.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) fn pages_through_menu(parent_role: &str, child_roles: &[Option<&str>]) -> bool {
+    matches!(parent_role, "AXMenuBarItem" | "AXMenuItem") && matches!(child_roles, [Some("AXMenu")])
+}
+
+/// Why a press that opened a menu counts as verified, and what to do next.
+const MENU_OPENED_REASON: &str = "the menu is open and the application is tracking it; invoke one \
+     of its items to choose it, or press Escape with keyboard to close it. Items can be invoked \
+     without opening the menu.";
+
+/// An element action that did not complete, as an ordinary failed result rather than a transport
+/// error, the way a refused click is, so `run` and `.axn` replay see one failed step. A disabled
+/// element was never dispatched to; the other kinds were dispatched on the semantic rung.
+fn action_failed(
+    kind: axon_core::ActionFailureKind,
+    message: &str,
+    policy: DeliveryPolicy,
+    resolution: Value,
+) -> Value {
+    let mut result = json!({
+        "success": false,
+        "message": message,
+        "dispatch": {"success": false, "mechanism": "AX action", "outcome": kind.key()},
+        "verification": {"verified": false, "reason": message},
+        "resolution": resolution,
+    });
+    if let Some(object) = result.as_object_mut() {
+        DeliveryOutcome {
+            policy,
+            delivery: (kind != axon_core::ActionFailureKind::Disabled)
+                .then_some(DeliveryRung::Semantic),
+            dispatch_success: false,
+            refusal: None,
+        }
+        .merge_into(object);
+    }
+    result
+}
+
 fn rpc_error(code: i64, message: impl Into<String>) -> JsonRpcError {
     JsonRpcError {
         code,
@@ -2702,6 +2764,11 @@ fn backend_error(e: axon_core::BackendError) -> JsonRpcError {
             data: Some(
                 json!({"kind":"capability-unavailable","capability":capability.key(),"code":code,"reason":reason,"diagnostic":diagnostic}),
             ),
+        },
+        axon_core::BackendError::ActionFailed { kind, message } => JsonRpcError {
+            code: -32000,
+            message: format!("action failed ({}): {message}", kind.key()),
+            data: Some(json!({"kind":"action-failed","outcome":kind.key(),"reason":message})),
         },
         other => rpc_error(-32000, other.to_string()),
     }
@@ -2857,6 +2924,7 @@ mod tests {
                             editable: false,
                             focused: None,
                             enabled: None,
+                            checked: None,
                             children: Vec::new(),
                             child_count: None,
                             truncation_reason: None,
@@ -2865,7 +2933,11 @@ mod tests {
                     .collect(),
             }))
         }
-        fn invoke(&mut self, _: &SnapshotHandle, _: &str) -> Result<(), axon_core::BackendError> {
+        fn invoke(
+            &mut self,
+            _: &SnapshotHandle,
+            _: &str,
+        ) -> Result<axon_core::InvokeEffect, axon_core::BackendError> {
             unreachable!()
         }
         fn read_value(
@@ -3565,6 +3637,7 @@ mod tests {
                 editable: role == "AXTextArea",
                 focused: None,
                 enabled: Some(true),
+                checked: None,
                 children: Vec::new(),
                 child_count: None,
                 truncation_reason: None,
@@ -3619,6 +3692,8 @@ mod tests {
             fields: Option<FakeFields>,
             /// Every focused-state read, by the scope it asked for.
             focus_reads: Vec<FocusScope>,
+            /// What every `invoke` answers.
+            invoke_outcome: Result<axon_core::InvokeEffect, axon_core::BackendError>,
         }
 
         /// Fields that apply a posted input only after a few reads, the way WebKit applies a
@@ -3779,6 +3854,7 @@ mod tests {
                     leaks_command: false,
                     fields: None,
                     focus_reads: Vec::new(),
+                    invoke_outcome: Ok(axon_core::InvokeEffect::Performed),
                 }
             }
 
@@ -3902,7 +3978,22 @@ mod tests {
                     .find_map(|(root, _)| find(root, &role, &title))
                     .unwrap()
                     .clone();
-                let mut children = parent.children.clone();
+                let child_roles: Vec<_> = parent
+                    .children
+                    .iter()
+                    .map(|child| Some(child.role.as_str()))
+                    .collect();
+                let all_children = if pages_through_menu(&parent.role, &child_roles) {
+                    parent.children[0].children.clone()
+                } else {
+                    parent.children.clone()
+                };
+                let total = all_children.len();
+                let mut children: Vec<_> = all_children
+                    .into_iter()
+                    .skip(request.offset)
+                    .take(request.limit.unwrap_or(usize::MAX))
+                    .collect();
                 if !request.include_descendants {
                     for child in &mut children {
                         if !child.children.is_empty() {
@@ -3921,8 +4012,8 @@ mod tests {
                     snapshot: axon_core::SnapshotId(format!("mac-page-{}", self.capture_sequence)),
                     parent,
                     offset: request.offset,
-                    limit: request.limit.unwrap_or(1),
-                    total: Some(children.len()),
+                    limit: request.limit.unwrap_or(total),
+                    total: Some(total),
                     children,
                 };
                 let mut active = self.snapshot.clone();
@@ -3936,7 +4027,7 @@ mod tests {
                 &mut self,
                 target: &SnapshotHandle,
                 action: &str,
-            ) -> Result<(), axon_core::BackendError> {
+            ) -> Result<axon_core::InvokeEffect, axon_core::BackendError> {
                 self.last_capture
                     .as_ref()
                     .expect("invoke needs active capture")
@@ -3944,7 +4035,7 @@ mod tests {
                     .expect("invoke must reject stale cache handles");
                 self.invoked_handles.push(target.clone());
                 self.invokes.push(action.into());
-                Ok(())
+                self.invoke_outcome.clone()
             }
             fn read_value(
                 &self,
@@ -4487,6 +4578,168 @@ mod tests {
             ok(router, "look", json!({"app":"TextEdit","screenshot":false}))
         }
 
+        /// A status-item bar the way AppKit exposes an NSMenu-backed status item: the
+        /// `AXMenuExtra` item's one untitled menu holds a checked toggle, a disabled item, and a
+        /// submenu item whose own menu sits below capture depth.
+        fn status_item_bar() -> axon_core::Node {
+            let item = |title: &str, checked: bool, enabled: bool| {
+                let mut item = node(
+                    "AXMenuItem",
+                    Some(title),
+                    &["AXPress"],
+                    rect(1200.0, 24.0, 200.0, 20.0),
+                );
+                item.checked = checked.then_some(true);
+                item.enabled = Some(enabled);
+                item
+            };
+            let mut more = item("More", false, true);
+            more.child_count = Some(1);
+            more.truncation_reason = Some("depth limit reached".into());
+            let mut menu = node("AXMenu", None, &[], rect(1200.0, 24.0, 200.0, 60.0));
+            menu.identifier = Some("_NS:8".into());
+            menu.children = vec![
+                item("Toggle", true, true),
+                item("Disabled", false, false),
+                more,
+            ];
+            menu.child_count = Some(menu.children.len());
+            let mut status = node(
+                "AXMenuBarItem",
+                Some("Axon"),
+                &["AXPress"],
+                rect(1200.0, 0.0, 24.0, 24.0),
+            );
+            status.subrole = Some("AXMenuExtra".into());
+            status.children = vec![menu];
+            status.child_count = Some(1);
+            let mut bar = node("AXMenuBar", None, &[], rect(1100.0, 0.0, 340.0, 24.0));
+            bar.children = vec![status];
+            bar.child_count = Some(1);
+            bar
+        }
+
+        fn status_router(windowed: bool) -> Router<NativeFake> {
+            let mut fake = NativeFake::new();
+            if !windowed {
+                fake.snapshot.app.windows.clear();
+            }
+            fake.snapshot.app.menu_bars = vec![menu_bar(), status_item_bar()];
+            router(fake)
+        }
+
+        fn invoke_status(router: &mut Router<NativeFake>, name: &str) -> Value {
+            ok(
+                router,
+                "invoke",
+                json!({"target":{"app":"TextEdit","name":name},"name":"AXPress"}),
+            )
+        }
+
+        #[test]
+        fn a_windowless_look_shows_the_status_menu_with_its_checked_and_enabled_state() {
+            let mut router = status_router(false);
+            let observed = look(&mut router);
+            assert_eq!(observed["note"], "no-windows");
+            let status = &observed["app"]["menuBars"][1]["children"][0];
+            assert_eq!(status["name"], "status/axon");
+            let items = &status["children"][0]["children"];
+            assert_eq!(items[0]["name"], "status/axon/toggle");
+            assert_eq!(items[0]["checked"], true);
+            assert_eq!(items[1]["name"], "status/axon/disabled");
+            assert_eq!(items[1]["enabled"], false);
+            assert!(items[1].get("checked").is_none());
+            // The application's own menus keep their `menu/` names beside it.
+            assert_eq!(
+                observed["app"]["menuBars"][0]["children"][1]["name"],
+                "menu/file"
+            );
+        }
+
+        #[test]
+        fn a_windowed_look_shows_the_status_item_and_invokes_its_items_without_paging() {
+            let window = look(&mut router(NativeFake::new()))["app"]["windows"].clone();
+            let mut router = status_router(true);
+            let observed = look(&mut router);
+            assert_eq!(observed["app"]["windows"], window);
+            let status = &observed["app"]["menuBars"][1]["children"][0];
+            assert_eq!(status["name"], "status/axon");
+            assert!(status.get("children").is_none());
+            assert_eq!(status["childCount"], 1);
+
+            let result = invoke_status(&mut router, "status/axon/toggle");
+            assert_eq!(result["resolution"]["status"], "unique");
+            assert_eq!(result["dispatchSuccess"], true);
+            assert_eq!(
+                pressed_menu_item(&router),
+                ("AXMenuItem".to_owned(), Some("Toggle".to_owned()))
+            );
+        }
+
+        #[test]
+        fn paging_a_status_item_pages_its_menu_items() {
+            let mut router = status_router(true);
+            look(&mut router);
+            let page = ok(
+                &mut router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":"status/axon"},"offset":1,"limit":1}),
+            );
+            let page = &page["children"];
+            assert_eq!(page["total"], 3);
+            assert_eq!(page["nextOffset"], 2);
+            assert_eq!(page["baseIndex"], 1);
+            assert_eq!(page["children"].as_array().unwrap().len(), 1);
+            assert_eq!(page["children"][0]["title"], "Disabled");
+            assert_eq!(page["children"][0]["name"], "axon/disabled");
+            // The name the full look issued still resolves after the page.
+            let result = invoke_status(&mut router, "status/axon/toggle");
+            assert_eq!(result["resolution"]["status"], "unique");
+        }
+
+        #[test]
+        fn invoking_a_disabled_item_answers_element_disabled_without_dispatching() {
+            let mut router = status_router(false);
+            look(&mut router);
+            let result = invoke_status(&mut router, "status/axon/disabled");
+            assert_eq!(result["success"], false);
+            assert_eq!(result["dispatch"]["outcome"], "elementDisabled");
+            assert_eq!(result["dispatchSuccess"], false);
+            assert_eq!(result["delivery"], Value::Null);
+            assert!(router.backend.invokes.is_empty());
+        }
+
+        #[test]
+        fn invoke_outcomes_reach_the_caller_typed() {
+            use axon_core::{ActionFailureKind, BackendError, InvokeEffect};
+            let mut router = status_router(false);
+            look(&mut router);
+
+            router.backend.invoke_outcome = Ok(InvokeEffect::MenuOpened);
+            let opened = invoke_status(&mut router, "status/axon");
+            assert_eq!(opened["success"], true);
+            assert_eq!(opened["dispatch"]["outcome"], "menuOpened");
+            assert_eq!(opened["verification"]["verified"], true);
+
+            for (kind, key) in [
+                (ActionFailureKind::NotCompleted, "actionNotCompleted"),
+                (ActionFailureKind::Unsupported, "actionUnsupported"),
+            ] {
+                router.backend.invoke_outcome = Err(BackendError::ActionFailed {
+                    kind,
+                    message: "kAXErrorCannotComplete (-25204): the effect is unknown".into(),
+                });
+                let failed = invoke_status(&mut router, "status/axon/toggle");
+                assert_eq!(failed["success"], false, "{key}");
+                assert_eq!(failed["dispatch"]["success"], false);
+                assert_eq!(failed["dispatch"]["outcome"], key);
+                assert_eq!(failed["dispatchSuccess"], false);
+                assert_eq!(failed["delivery"], "semantic");
+                assert!(failed["message"].as_str().unwrap().contains("-25204"));
+                assert!(!failed.to_string().contains("AXError -"), "{failed}");
+            }
+        }
+
         #[test]
         fn a_windowless_application_observes_its_menu_bar_and_invokes_a_menu_item_by_name() {
             let mut fake = NativeFake::new();
@@ -4601,7 +4854,10 @@ mod tests {
             );
             // A page names its nodes relative to the paged node, as every page does, so it never
             // reissues a name the full capture assigned.
-            let tree = page["children"]["tree"].to_string();
+            // The bar item pages its menu's items, not the single menu that holds them.
+            assert_eq!(page["children"]["total"], 2);
+            assert_eq!(page["children"]["children"][1]["title"], "Open…");
+            let tree = page["children"]["children"].to_string();
             assert!(tree.contains("file/open"), "{tree}");
             assert!(!tree.contains("menu/file/open"), "{tree}");
 
@@ -4733,7 +4989,7 @@ mod tests {
             );
             assert_eq!(result["children"]["parent"], target);
             assert_eq!(result["children"]["total"], 0);
-            assert_eq!(result["children"]["tree"], "[]");
+            assert_eq!(result["children"]["children"], json!([]));
             let expected = if retained {
                 recorded
             } else {
@@ -4907,7 +5163,7 @@ mod tests {
             let target = observed_save(&mut router);
             let page = ok(&mut router, "look", json!({"target":target,"all":true}));
             assert_eq!(page["children"]["total"], 0);
-            assert_eq!(page["children"]["tree"], "[]");
+            assert_eq!(page["children"]["children"], json!([]));
             invoke_observed_save(&mut router, target);
         }
 
@@ -4993,8 +5249,7 @@ mod tests {
                 "look",
                 json!({"target":target,"direct":true,"offset":0,"limit":1}),
             );
-            let children: Value =
-                serde_json::from_str(page["children"]["tree"].as_str().unwrap()).unwrap();
+            let children = page["children"]["children"].clone();
             assert_eq!(page["children"]["total"], 1);
             assert_eq!(children[0]["title"], "Deep");
             json!({"app":"TextEdit","name":children[0]["name"]})
@@ -5018,8 +5273,7 @@ mod tests {
             let deep = page_deep_child(&mut router, target);
             let captures = router.backend.capture_queries.len();
             let result = ok(&mut router, "look", json!({"target":deep,"direct":true}));
-            let children: Value =
-                serde_json::from_str(result["children"]["tree"].as_str().unwrap()).unwrap();
+            let children = &result["children"]["children"];
             assert_eq!(children[0]["title"], "End");
             assert_eq!(
                 router.backend.capture_queries.len(),

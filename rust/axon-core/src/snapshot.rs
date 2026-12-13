@@ -138,6 +138,10 @@ pub struct Node {
     pub focused: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// A menu item's checkmark, set only when the item is marked. Unmarked items and every
+    /// element that cannot carry a mark leave it absent rather than `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
     #[serde(default)]
     pub children: Vec<Node>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

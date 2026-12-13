@@ -174,8 +174,14 @@ never sees them ([axn/282](cairn://p/axn/282)). That bound keeps the menu bar to
 
 What an observation renders of a menu bar depends on whether the application has a
 window. With a window open, a default observation renders each menu bar only to its bar
-items (`menu/file`, `menu/edit`, the status items), each carrying its `childCount`, and
-`look(target: {app, name: "menu/file"})` pages a menu's items.
+items (`menu/file`, `menu/edit`, and the status items such as `status/axon`), each
+carrying its `childCount`, and `look(target: {app, name: "menu/file"})` pages a menu's
+items. Paging a menu-bearing item (a bar item, a status item, or a submenu item) pages
+its menu's items directly, so `offset`, `limit`, and `total` count menu items rather than
+the single `AXMenu` that holds them.
+
+`format: "debug"` defaults to `tree: false`, which drops every root's children, so a
+debug observation shows the bar items of neither bar until `tree: true` is passed.
 
 A menu page issues page-relative names, as every child page does: paging `menu/file`
 names its New item `file/new`, not `menu/file/new`. The look-issued `menu/file/new`
@@ -193,11 +199,24 @@ was displayed, because display depth does not make a capture partial (see
 The second, when the application owns status items, is its status-item bar
 (`AXExtrasMenuBar`). Measured on macOS 26.4, the owning application still exposes its
 status items there even though the menu bar draws them from Control Center: each is an
-`AXMenuBarItem` with subrole `AXMenuExtra`, an on-screen frame, and `AXPress`. A status
-item usually has no title, so its name comes from its description or help text, such as
-`menu/axon` for Axon's own item; one that exposes neither is captured but has no
-name. Only the status items themselves are captured, because a status item lists its
-owning application element as its child.
+`AXMenuBarItem` with subrole `AXMenuExtra`, an on-screen frame, and `AXPress`. An
+NSMenu-backed status item's child is its menu, readable while the menu is closed, so the
+bar is captured to the same depth as the menu bar: status item, menu, menu items. Status
+items and their menus are named under a `status` lineage of their own: `status/axon` for
+Axon Menu's item and `status/axon/quit-axon-menu` for an item in its menu. A status item
+usually has no title, so its name comes from its description or help text, and failing
+those from the application's name (Amphetamine's image-only item is
+`status/amphetamine`). Two unlabelled status items of one application both take its name
+and are reported ambiguous. A marked menu item carries `checked: true` in the JSON
+observation; the compact CLI text does not show it.
+
+Status-menu items are invoked by name while the menu is closed, so opening a menu is never
+required to choose from it. A window-less application such as Axon Menu or Amphetamine
+shows its status menu in full by default; beside a window the status item shows with its
+`childCount` and is paged with `look(target: {app, name: "status/axon"})`. A
+popover-style status item (AlDente, for one) has no menu and no children: pressing it
+opens a window instead. Status submenu items are subject to the same gap as application
+submenu items ([axn/282](cairn://p/axn/282)).
 
 An application running with no open window still observes successfully, and the
 observation says so with `note: "no-windows"`. The note is the authority on windows, and
@@ -228,7 +247,15 @@ readable here" without dropping to `format: "debug"`.
 `look(target: {app, name})` fetches a named node's child page. Use the `offset`
 and `limit` fields from the returned continuation to page broad sibling lists.
 `direct: true` returns only direct children, and `all: true` includes every
-direct child. Child pages use the same DSL tree format as app observations.
+direct child. A child page carries the children as a `children` array of the same
+JSON nodes as `app.windows` and `app.menuBars` (named, with display options and
+redaction applied), with `total`, `offset`, `limit`, and `nextOffset`, and a `baseIndex`
+of 1: the paged node is element 0 of the page and its children are numbered after it in
+preorder. A node without a semantic name also carries its page `handle`, because a
+display `depth` drops captured descendants that a reader counting from `baseIndex` never
+sees, and would shift every later count onto another element; the CLI's compact text
+prefers that `handle` to its own count. Before axn/281 the Rust daemons sent the children as a JSON-encoded `tree`
+string, which the CLI rendered as an empty line.
 `childDepth: 0` on an app observation retains top-level windows without walking
 descendants so callers can page children by semantic name. Narrower captures and
 child pages follow the [semantic-name lifetime contract](#semantic-name-lifetime).
@@ -723,7 +750,20 @@ key left of it. The Swift daemon before 0.4.0 treated `delete` as Backspace, so 
 `delete` step in a recording it made replays as forward delete today.
 
 `invoke` runs a named AX action such as `AXPress` or `AXShowMenu`. It is always
-semantic and never escalates.
+semantic and never escalates. On macOS a result whose action did not simply perform names
+what happened in `dispatch.outcome`, and a failed one is an ordinary result with
+`success: false` rather than a transport error, so `run` and `.axn` replay see one failed
+step:
+
+| `dispatch.outcome` | `success` | Meaning |
+| --- | --- | --- |
+| `menuOpened` | true | Pressing a menu-bar or status item opened its menu, and the application is tracking it modally. Invoke one of its items to choose it, or press Escape with `keyboard` to close it. The press is bounded at about one second rather than waiting out the system default. |
+| `elementDisabled` | false | The element was disabled in the fresh capture, so nothing was dispatched (`delivery: null`). |
+| `actionUnsupported` | false | The element does not support the action (`kAXErrorActionUnsupported`). |
+| `actionNotCompleted` | false | The application did not complete or confirm the action, for example `kAXErrorCannotComplete`; its effect is unknown. `message` names the AX error. |
+
+A plain success carries no `outcome`. These are not delivery refusals: a refusal means
+nothing was attempted, while `actionNotCompleted` may already have had its effect.
 
 ### Save and replay useful work
 
