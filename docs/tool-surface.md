@@ -251,8 +251,10 @@ direct child. A child page carries the children as a `children` array of the sam
 JSON nodes as `app.windows` and `app.menuBars` (named, with display options and
 redaction applied), with `total`, `offset`, `limit`, and `nextOffset`, and a `baseIndex`
 of 1: the paged node is element 0 of the page and its children are numbered after it in
-preorder, so a reader that numbers nodes itself, like the CLI's compact text, agrees with
-the daemon. Before axn/281 the Rust daemons sent the children as a JSON-encoded `tree`
+preorder. A node without a semantic name also carries its page `handle`, because a
+display `depth` drops captured descendants that a reader counting from `baseIndex` never
+sees, and would shift every later count onto another element; the CLI's compact text
+prefers that `handle` to its own count. Before axn/281 the Rust daemons sent the children as a JSON-encoded `tree`
 string, which the CLI rendered as an empty line.
 `childDepth: 0` on an app observation retains top-level windows without walking
 descendants so callers can page children by semantic name. Narrower captures and
