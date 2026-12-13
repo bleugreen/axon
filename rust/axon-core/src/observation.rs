@@ -331,7 +331,18 @@ pub fn format_snapshot_with_redaction(
     options: &LookDisplayOptions,
     redaction: &ObservationRedactionContext,
 ) -> Value {
-    let mut value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    let value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    format_snapshot_value(value, !snapshot.app.windows.is_empty(), options, redaction)
+}
+
+/// Display options, the no-windows note, redaction and the debug envelope, applied to a
+/// serialized snapshot.
+fn format_snapshot_value(
+    mut value: Value,
+    has_windows: bool,
+    options: &LookDisplayOptions,
+    redaction: &ObservationRedactionContext,
+) -> Value {
     fn format_node(node: &mut Map<String, Value>, depth: usize, options: &LookDisplayOptions) {
         if !options.frames {
             node.remove("frame");
@@ -349,7 +360,7 @@ pub fn format_snapshot_with_redaction(
         }
     }
     let depth = options.depth.unwrap_or(usize::MAX);
-    let menu_depth = menu_bar_display_depth(options.depth, !snapshot.app.windows.is_empty());
+    let menu_depth = menu_bar_display_depth(options.depth, has_windows);
     if let Some(windows) = value
         .pointer_mut("/app/windows")
         .and_then(Value::as_array_mut)
@@ -368,8 +379,7 @@ pub fn format_snapshot_with_redaction(
             format_node(root, menu_depth, options);
         }
     }
-    if snapshot.app.windows.is_empty()
-        && let Some(object) = value.as_object_mut()
+    if !has_windows && let Some(object) = value.as_object_mut()
     {
         object.insert(
             "note".into(),
