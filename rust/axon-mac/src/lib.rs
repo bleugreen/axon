@@ -2757,9 +2757,9 @@ fn backend_error(e: axon_core::BackendError) -> JsonRpcError {
                 json!({"kind":"capability-unavailable","capability":capability.key(),"code":code,"reason":reason,"diagnostic":diagnostic}),
             ),
         },
-        axon_core::BackendError::ActionFailed { kind, ref message } => JsonRpcError {
+        axon_core::BackendError::ActionFailed { kind, message } => JsonRpcError {
             code: -32000,
-            message: e.to_string(),
+            message: format!("action failed ({}): {message}", kind.key()),
             data: Some(json!({"kind":"action-failed","outcome":kind.key(),"reason":message})),
         },
         other => rpc_error(-32000, other.to_string()),
