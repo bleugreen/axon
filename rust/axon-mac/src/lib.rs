@@ -2688,6 +2688,14 @@ fn delivered(mut result: Value, policy: DeliveryPolicy, rung: DeliveryRung) -> V
     result
 }
 
+/// Whether paging a node pages its menu's items instead of the node's own children: a menu-bar,
+/// status or menu item whose only child is its `AXMenu`. Paging that single menu would answer one
+/// child, which makes `offset` and `limit` useless on a long menu.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) fn pages_through_menu(parent_role: &str, child_roles: &[Option<&str>]) -> bool {
+    matches!(parent_role, "AXMenuBarItem" | "AXMenuItem") && matches!(child_roles, [Some("AXMenu")])
+}
+
 /// Why a press that opened a menu counts as verified, and what to do next.
 const MENU_OPENED_REASON: &str = "the menu is open and the application is tracking it; invoke one \
      of its items to choose it, or press Escape with keyboard to close it. Items can be invoked \

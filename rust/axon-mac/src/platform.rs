@@ -4,6 +4,7 @@ use crate::{
     BackgroundDispatchError, NativeInput, PointerTargetVerifier, ReadableStateProvider,
     VisualObservation, VisualObservationProvider,
     accessibility::{self, AxAccess},
+    pages_through_menu,
     core_foundation::string_value,
     input::{self, native::Destination},
     workspace,
@@ -561,13 +562,6 @@ fn walks_children(role: &str, depth: usize) -> bool {
 /// and absent otherwise, so unmarked items and every other role carry nothing.
 fn checked_from_mark(mark: Option<String>) -> Option<bool> {
     mark.filter(|mark| !mark.is_empty()).map(|_| true)
-}
-
-/// Whether paging a node pages its menu's items instead of the node's own children: a menu-bar,
-/// status or menu item whose only child is its `AXMenu`. Paging that single menu would answer one
-/// child, which makes `offset` and `limit` useless on a long menu.
-pub(crate) fn pages_through_menu(parent_role: &str, child_roles: &[Option<&str>]) -> bool {
-    matches!(parent_role, "AXMenuBarItem" | "AXMenuItem") && matches!(child_roles, [Some("AXMenu")])
 }
 
 /// The menu a paged element's page is drawn from, when [`pages_through_menu`] says so.
