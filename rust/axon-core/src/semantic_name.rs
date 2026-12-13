@@ -74,7 +74,15 @@ impl SemanticNameDeriver {
         let mut drafts = Vec::new();
         let mut index = 0;
         for (root, _) in snapshot.app.roots() {
-            collect(root, &[], &[], &mut index, &mut drafts);
+            collect(
+                root,
+                None,
+                &[],
+                &[],
+                &snapshot.app.name,
+                &mut index,
+                &mut drafts,
+            );
         }
         disambiguate(&mut drafts);
         drafts
@@ -159,21 +167,44 @@ fn append_distinct(mut v: Vec<String>, s: String) -> Vec<String> {
     }
     v
 }
+/// Whether a node is a status item: the menu-bar extra an application puts on the right of the
+/// menu bar, as opposed to one of its own menu bar's items.
+fn status_item(node: &crate::Node) -> bool {
+    node.role == "AXMenuBarItem" && node.subrole.as_deref() == Some("AXMenuExtra")
+}
+
 fn collect(
     node: &crate::Node,
+    parent_role: Option<&str>,
     lineage: &[String],
     human: &[bool],
+    app_name: &str,
     index: &mut usize,
     out: &mut Vec<Draft>,
 ) {
     let own = *index;
     *index += 1;
     let role = node.role.clone();
+    let status = status_item(node);
+    // A status item on its bar restarts the lineage at `status`, so its menu's items are named
+    // `status/<status item>/<item>`. The extras bar is an `AXMenuBar` like the application's own,
+    // and sharing `menu/` with it collides wherever the two carry the application's name (Stream
+    // Deck's status item and its application menu are both "Stream Deck"). A status item that is
+    // the root of a child page keeps page-relative naming like any other paged node.
+    let (lineage, human) = if status && parent_role == Some("AXMenuBar") {
+        (vec!["status".to_owned()], vec![true])
+    } else {
+        (lineage.to_vec(), human.to_vec())
+    };
+    let (lineage, human) = (lineage.as_slice(), human.as_slice());
     let identifier = meaningful(node.identifier.as_deref()).filter(|v| !generated(v));
     let human_label = meaningful(node.title.as_deref())
         .or_else(|| meaningful(node.label.as_deref()))
         .or_else(|| meaningful(node.value.as_deref()))
-        .or_else(|| meaningful(node.description.as_deref()));
+        .or_else(|| meaningful(node.description.as_deref()))
+        // Many status items carry no text of their own, only an image; the application they
+        // belong to is the name a person knows them by.
+        .or_else(|| status.then(|| meaningful(Some(app_name))).flatten());
     let raw = human_label.clone().or_else(|| identifier.clone());
     let leaf = raw.as_deref().and_then(|v| semantic_slug(v, 32));
     let landmark = matches!(
@@ -239,7 +270,15 @@ fn collect(
         });
     }
     for child in &node.children {
-        collect(child, &next, &next_human, index, out);
+        collect(
+            child,
+            Some(&node.role),
+            &next,
+            &next_human,
+            app_name,
+            index,
+            out,
+        );
     }
 }
 fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
