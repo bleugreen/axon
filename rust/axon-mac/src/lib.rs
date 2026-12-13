@@ -1414,14 +1414,34 @@ impl<
             "invoke" => {
                 let action = required_str(params, "name")?;
                 let (handle, resolution) = self.resolve(params)?;
-                self.backend
-                    .invoke(&handle, action)
-                    .map_err(backend_error)?;
-                Ok(delivered(
-                    json!({"dispatch":{"success":true,"mechanism":"AX action"},"verification":{"verified":false,"reason":"invoke has no declared postcondition"},"resolution":resolution}),
-                    policy,
-                    DeliveryRung::Semantic,
-                ))
+                let resolution = json!(resolution);
+                if self
+                    .snapshot_node(&handle)
+                    .is_some_and(|node| node.enabled == Some(false))
+                {
+                    return Ok(action_failed(
+                        axon_core::ActionFailureKind::Disabled,
+                        "the element is disabled, so the action was not dispatched",
+                        policy,
+                        resolution,
+                    ));
+                }
+                match self.backend.invoke(&handle, action) {
+                    Ok(axon_core::InvokeEffect::Performed) => Ok(delivered(
+                        json!({"dispatch":{"success":true,"mechanism":"AX action"},"verification":{"verified":false,"reason":"invoke has no declared postcondition"},"resolution":resolution}),
+                        policy,
+                        DeliveryRung::Semantic,
+                    )),
+                    Ok(axon_core::InvokeEffect::MenuOpened) => Ok(delivered(
+                        json!({"dispatch":{"success":true,"mechanism":"AX action","outcome":"menuOpened"},"verification":{"verified":true,"reason":MENU_OPENED_REASON},"resolution":resolution}),
+                        policy,
+                        DeliveryRung::Semantic,
+                    )),
+                    Err(axon_core::BackendError::ActionFailed { kind, message }) => {
+                        Ok(action_failed(kind, &message, policy, resolution))
+                    }
+                    Err(error) => Err(backend_error(error)),
+                }
             }
             "scroll" => {
                 // These defaults mirror the generated public schema: pixels, with -120 one notch.
@@ -2668,6 +2688,40 @@ fn delivered(mut result: Value, policy: DeliveryPolicy, rung: DeliveryRung) -> V
     result
 }
 
+/// Why a press that opened a menu counts as verified, and what to do next.
+const MENU_OPENED_REASON: &str = "the menu is open and the application is tracking it; invoke one \
+     of its items to choose it, or press Escape with keyboard to close it. Items can be invoked \
+     without opening the menu.";
+
+/// An element action that did not complete, as an ordinary failed result rather than a transport
+/// error, the way a refused click is, so `run` and `.axn` replay see one failed step. A disabled
+/// element was never dispatched to; the other kinds were dispatched on the semantic rung.
+fn action_failed(
+    kind: axon_core::ActionFailureKind,
+    message: &str,
+    policy: DeliveryPolicy,
+    resolution: Value,
+) -> Value {
+    let mut result = json!({
+        "success": false,
+        "message": message,
+        "dispatch": {"success": false, "mechanism": "AX action", "outcome": kind.key()},
+        "verification": {"verified": false, "reason": message},
+        "resolution": resolution,
+    });
+    if let Some(object) = result.as_object_mut() {
+        DeliveryOutcome {
+            policy,
+            delivery: (kind != axon_core::ActionFailureKind::Disabled)
+                .then_some(DeliveryRung::Semantic),
+            dispatch_success: false,
+            refusal: None,
+        }
+        .merge_into(object);
+    }
+    result
+}
+
 fn rpc_error(code: i64, message: impl Into<String>) -> JsonRpcError {
     JsonRpcError {
         code,
@@ -2702,6 +2756,11 @@ fn backend_error(e: axon_core::BackendError) -> JsonRpcError {
             data: Some(
                 json!({"kind":"capability-unavailable","capability":capability.key(),"code":code,"reason":reason,"diagnostic":diagnostic}),
             ),
+        },
+        axon_core::BackendError::ActionFailed { kind, ref message } => JsonRpcError {
+            code: -32000,
+            message: e.to_string(),
+            data: Some(json!({"kind":"action-failed","outcome":kind.key(),"reason":message})),
         },
         other => rpc_error(-32000, other.to_string()),
     }
