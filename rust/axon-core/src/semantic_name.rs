@@ -75,13 +75,11 @@ impl SemanticNameDeriver {
         let mut index = 0;
         for (root, _) in snapshot.app.roots() {
             // A menu-bar item is always named under `menu`, even when a page starts at it.
-            let (lineage, human): (&[String], &[bool]) = if root.role == "AXMenuBarItem" {
-                (&[String::new()][..0], &[])
+            if root.role == "AXMenuBarItem" {
+                collect(root, &["menu".to_owned()], &[true], &mut index, &mut drafts);
             } else {
-                (&[], &[])
-            };
-            let _ = (lineage, human);
-            collect(root, &[], &[], &mut index, &mut drafts);
+                collect(root, &[], &[], &mut index, &mut drafts);
+            }
         }
         disambiguate(&mut drafts);
         drafts
@@ -1147,6 +1145,18 @@ mod tests {
             .map(|name| name.name)
             .collect();
         assert_eq!(names, menu_names);
+    }
+
+    #[test]
+    fn a_page_rooted_at_a_menu_bar_item_keeps_the_menu_lineage() {
+        let file = menu_bar(&[("File", &["New"])]).children.remove(0);
+        let mut page = snapshot("page", vec![]);
+        page.app.windows[0].root = file;
+        let names: Vec<_> = SemanticNameDeriver::derive(&page)
+            .into_iter()
+            .map(|name| name.name)
+            .collect();
+        assert_eq!(names, ["menu/file", "menu/file/new"]);
     }
 
     fn empty_node() -> Node {

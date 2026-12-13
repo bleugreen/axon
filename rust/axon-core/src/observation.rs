@@ -308,6 +308,20 @@ pub enum LookObservationKind {
     ChildPage,
 }
 
+/// How deep `app.menuBars` render. With a window open, the window is what the caller came for:
+/// only the bar items show, and each menu is reached by paging its bar item. Without one, the
+/// menu bar is the whole interface and renders in full. An explicit `depth` wins either way.
+/// Rendering never limits naming: every captured menu item stays named and invocable.
+const MENU_BAR_DISPLAY_DEPTH_BESIDE_WINDOWS: usize = 1;
+
+fn menu_bar_display_depth(explicit: Option<usize>, has_windows: bool) -> usize {
+    match explicit {
+        Some(depth) => depth,
+        None if has_windows => MENU_BAR_DISPLAY_DEPTH_BESIDE_WINDOWS,
+        None => usize::MAX,
+    }
+}
+
 pub fn format_snapshot(snapshot: &Snapshot, options: &LookDisplayOptions) -> Value {
     format_snapshot_with_redaction(snapshot, options, &ObservationRedactionContext::default())
 }
@@ -335,6 +349,7 @@ pub fn format_snapshot_with_redaction(
         }
     }
     let depth = options.depth.unwrap_or(usize::MAX);
+    let menu_depth = menu_bar_display_depth(options.depth, !snapshot.app.windows.is_empty());
     if let Some(windows) = value
         .pointer_mut("/app/windows")
         .and_then(Value::as_array_mut)
@@ -350,7 +365,7 @@ pub fn format_snapshot_with_redaction(
         .and_then(Value::as_array_mut)
     {
         for root in menu_bars.iter_mut().filter_map(Value::as_object_mut) {
-            format_node(root, depth, options);
+            format_node(root, menu_depth, options);
         }
     }
     if snapshot.app.windows.is_empty()
@@ -1053,6 +1068,65 @@ pub(crate) mod since_tests {
         let windowed = format_snapshot(&snapshot(), &full);
         assert!(windowed.get("note").is_none());
         assert!(windowed["app"].get("menuBars").is_none());
+    }
+
+    #[test]
+    fn menu_bars_render_shallow_beside_a_window_and_in_full_without_one() {
+        let template = snapshot().app.windows[0].root.clone();
+        let bar = Node {
+            role: "AXMenuBar".into(),
+            title: None,
+            children: vec![Node {
+                role: "AXMenuBarItem".into(),
+                title: Some("File".into()),
+                child_count: Some(1),
+                children: vec![Node {
+                    role: "AXMenu".into(),
+                    title: None,
+                    child_count: Some(1),
+                    children: vec![Node {
+                        role: "AXMenuItem".into(),
+                        title: Some("New".into()),
+                        children: vec![],
+                        ..template.clone()
+                    }],
+                    ..template.clone()
+                }],
+                ..template.clone()
+            }],
+            ..template.clone()
+        };
+        let mut windowed = snapshot();
+        windowed.app.menu_bars = vec![bar];
+        let mut windowless = windowed.clone();
+        windowless.app.windows.clear();
+        let at = |depth| LookDisplayOptions {
+            depth,
+            tree: true,
+            frames: true,
+            format: LookFormat::Observation,
+        };
+        let file = |value: &Value| value["app"]["menuBars"][0]["children"][0].clone();
+
+        // Beside a window only the bar items render, each still carrying its child count, and
+        // the window renders exactly as it would with no menu bar.
+        let shallow = format_snapshot(&windowed, &at(None));
+        assert!(file(&shallow).get("children").is_none());
+        assert_eq!(file(&shallow)["childCount"], 1);
+        assert_eq!(
+            shallow["app"]["windows"],
+            format_snapshot(&snapshot(), &at(None))["app"]["windows"]
+        );
+
+        // Without a window the menu bar is the interface and renders in full.
+        let full = format_snapshot(&windowless, &at(None));
+        assert_eq!(file(&full)["children"][0]["children"][0]["title"], "New");
+
+        // An explicit depth sets menu bars in both directions.
+        let deep = format_snapshot(&windowed, &at(Some(3)));
+        assert_eq!(file(&deep)["children"][0]["children"][0]["title"], "New");
+        let trimmed = format_snapshot(&windowless, &at(Some(1)));
+        assert!(file(&trimmed).get("children").is_none());
     }
 
     #[test]
