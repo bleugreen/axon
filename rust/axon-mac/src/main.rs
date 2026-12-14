@@ -28,13 +28,8 @@ fn main() {
         }
         Entry::Launch { bundle, cli } => launch(&bundle, &cli),
         Entry::Refuse { bundle, identifier } => {
-            let message = format!(
-                "refusing to open {}: its identifier is {}, not {}; run it with `serve` instead",
-                bundle.display(),
-                identifier.as_deref().unwrap_or("unreadable"),
-                launcher::AXON_BUNDLE_IDENTIFIER
-            );
-            log_open(&message);
+            let message = launcher::refusal(&bundle, identifier.as_deref());
+            launcher::log_open(&message);
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 message,
@@ -54,6 +49,7 @@ fn main() {
 /// Runs the bundled CLI's `start` and exits with its status; never returns.
 #[cfg(target_os = "macos")]
 fn launch(bundle: &std::path::Path, cli: &std::path::Path) -> std::io::Result<()> {
+    use axon_mac::launcher::log_open;
     match std::process::Command::new(cli).arg("start").status() {
         Ok(status) if status.success() => std::process::exit(0),
         Ok(status) => {
@@ -72,25 +68,3 @@ fn launch(bundle: &std::path::Path, cli: &std::path::Path) -> std::io::Result<()
     }
 }
 
-/// Appends to `~/Library/Logs/Axon/open.log`: an opened app has no terminal, so this is the one
-/// place a failed open can be read afterwards.
-#[cfg(target_os = "macos")]
-fn log_open(message: &str) {
-    use std::io::Write;
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let directory = std::path::Path::new(&home).join("Library/Logs/Axon");
-    let _ = std::fs::create_dir_all(&directory);
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default();
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(directory.join("open.log"))
-    {
-        let _ = writeln!(file, "{seconds} pid {} {message}", std::process::id());
-    }
-}
