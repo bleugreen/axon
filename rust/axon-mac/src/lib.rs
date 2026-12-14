@@ -48,6 +48,8 @@ mod input;
 #[cfg(target_os = "macos")]
 mod platform;
 #[cfg(target_os = "macos")]
+mod reopen;
+#[cfg(target_os = "macos")]
 mod workspace;
 pub use background::{ApplicationPlan, ApplicationProcess, DenylistEntry};
 #[cfg(target_os = "macos")]

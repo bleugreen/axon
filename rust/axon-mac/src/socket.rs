@@ -142,6 +142,12 @@ pub fn serve() -> io::Result<()> {
         }
         fs::remove_file(&path)?;
     }
+    // Only the launchd daemon is the running instance of an installed bundle, and only once it owns
+    // the socket; it must precede the consent service and the browser verbs, whose first Apple
+    // event call would otherwise create the port before the check-in.
+    if std::env::var(crate::launcher::LAUNCHD_MANAGED_KEY).as_deref() == Ok("1") {
+        crate::reopen::listen();
+    }
     let (router_tx, router_rx) = mpsc::channel::<RouterRequest>();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     // One ledger for the whole daemon: the browser verbs on the worker record the answers macOS

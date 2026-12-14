@@ -1,11 +1,16 @@
 //! What the bundle's main executable does when it is opened rather than supervised.
 //!
-//! `Axon.app/Contents/MacOS/Axon` is this binary, so Finder, `open`, and Spotlight start it with
-//! no verb. launchd starts it the same way, but with `AXON_DAEMON_MANAGED_BY_LAUNCHD=1` in its
-//! environment. Only the supervised launch may serve: a person opening the app wants the installed
-//! daemon and its menu running, which is `axon start`'s job, and a second hand-launched daemon
-//! would only lose the socket lock to the one launchd owns. So an unsupervised, verb-less launch
-//! inside Axon's own bundle runs the bundled CLI's `start` and exits with its status.
+//! `Axon.app/Contents/MacOS/Axon` is this binary, so Finder, `open`, and Spotlight open it. A
+//! person opening the app wants the installed daemon and its menu running, which is `axon start`'s
+//! job; a second hand-launched daemon would only lose the socket lock to the one launchd owns. An
+//! open reaches this binary by one of two routes, and [`opened`] decides both:
+//!
+//! - No Axon instance is registered with LaunchServices, so the open starts a new process with no
+//!   verb. launchd starts the daemon the same way, but with `AXON_DAEMON_MANAGED_BY_LAUNCHD=1` in
+//!   its environment, and only that supervised launch serves; an unsupervised, verb-less launch
+//!   runs the bundled CLI's `start` and exits with its status.
+//! - The serving daemon is registered, so LaunchServices sends it an open or reopen Apple event
+//!   instead, and the daemon runs the same `start` (see `reopen`).
 //!
 //! Anything outside a bundle keeps serving, which is how `cargo run` and the benches use it. A
 //! bundle with any other identifier refuses instead of launching: its CLI's `start` would act on
@@ -64,16 +69,54 @@ pub fn select(
         Some("version" | "--version") => Entry::Version,
         Some(_) => Entry::Usage,
         None if managed => Entry::Serve,
-        None => match enclosing_bundle(executable) {
-            None => Entry::Serve,
-            Some(bundle) => match identifier_of(&bundle) {
-                Some(identifier) if identifier == AXON_BUNDLE_IDENTIFIER => Entry::Launch {
-                    cli: bundle.join(BUNDLED_CLI_RELATIVE_PATH),
-                    bundle,
-                },
-                identifier => Entry::Refuse { bundle, identifier },
-            },
+        None => opened(executable, identifier_of),
+    }
+}
+
+/// What an open of the bundle around `executable` means: [`Entry::Launch`] for Axon's own bundle,
+/// [`Entry::Refuse`] for any other, and [`Entry::Serve`] when there is no bundle to open.
+pub fn opened(executable: &Path, identifier_of: impl Fn(&Path) -> Option<String>) -> Entry {
+    let Some(bundle) = enclosing_bundle(executable) else {
+        return Entry::Serve;
+    };
+    match identifier_of(&bundle) {
+        Some(identifier) if identifier == AXON_BUNDLE_IDENTIFIER => Entry::Launch {
+            cli: bundle.join(BUNDLED_CLI_RELATIVE_PATH),
+            bundle,
         },
+        identifier => Entry::Refuse { bundle, identifier },
+    }
+}
+
+/// Why an open of `bundle` was refused, in the words both routes log.
+pub fn refusal(bundle: &Path, identifier: Option<&str>) -> String {
+    format!(
+        "refusing to open {}: its identifier is {}, not {AXON_BUNDLE_IDENTIFIER}; run it with \
+         `serve` instead",
+        bundle.display(),
+        identifier.unwrap_or("unreadable"),
+    )
+}
+
+/// Appends to `~/Library/Logs/Axon/open.log`: an opened app has no terminal, and a reopen event
+/// has no caller that reads errors, so this is the one place a failed open can be read afterwards.
+pub fn log_open(message: &str) {
+    use std::io::Write;
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let directory = Path::new(&home).join("Library/Logs/Axon");
+    let _ = std::fs::create_dir_all(&directory);
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("open.log"))
+    {
+        let _ = writeln!(file, "{seconds} pid {} {message}", std::process::id());
     }
 }
 
@@ -177,6 +220,38 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn an_open_is_decided_by_the_bundle_alone() {
+        assert_eq!(
+            opened(Path::new(MAIN), axon),
+            Entry::Launch {
+                bundle: PathBuf::from("/Applications/Axon.app"),
+                cli: PathBuf::from("/Applications/Axon.app/Contents/Resources/bin/axon"),
+            }
+        );
+        assert_eq!(
+            opened(Path::new(MAIN), |_| Some("dev.axon.mac-bench".to_owned())),
+            Entry::Refuse {
+                bundle: PathBuf::from("/Applications/Axon.app"),
+                identifier: Some("dev.axon.mac-bench".to_owned()),
+            }
+        );
+        assert_eq!(
+            opened(Path::new(MAIN), |_| None),
+            Entry::Refuse {
+                bundle: PathBuf::from("/Applications/Axon.app"),
+                identifier: None,
+            }
+        );
+        assert_eq!(
+            opened(
+                Path::new("/Users/dev/axon/rust/target/release/axon-mac"),
+                axon
+            ),
+            Entry::Serve
+        );
     }
 
     #[test]

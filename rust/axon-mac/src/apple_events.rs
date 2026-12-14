@@ -9,7 +9,8 @@
 //!
 //! The request and reply model and [`AppleEventTransport`] are platform-neutral so the verb logic
 //! can be exercised with a scripted browser anywhere; [`system`] is the macOS implementation, and
-//! the one home of the Apple Event Manager bindings (the consent determination included).
+//! the one home of the Apple Event Manager bindings (the consent determination, and the receiving
+//! side the daemon answers LaunchServices' open and reopen events with, included).
 
 use std::time::Duration;
 
@@ -130,7 +131,11 @@ pub(crate) trait AppleEventTransport: Send + Sync {
 #[cfg(target_os = "macos")]
 pub(crate) mod system {
     use super::{AeError, AeQuery, AeValue, AppleEventTransport, Code, Spec};
-    use std::{ffi::c_void, time::Duration};
+    use std::{
+        ffi::c_void,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     /// `AEDesc`, which the Apple Event Manager headers pack to two-byte alignment: twelve bytes
     /// with the data handle at offset four on arm64, measured on bgsrv-mac. Only ever handed to
@@ -163,6 +168,8 @@ pub(crate) mod system {
     const KEY_OBJECT_CLASS: Code = Code::of(b"kocl");
     const KEY_ERROR_NUMBER: Code = Code::of(b"errn");
     const KEY_ERROR_STRING: Code = Code::of(b"errs");
+    const KEY_REPLY_PORT: Code = Code::of(b"repp");
+    const TYPE_MACH_PORT: Code = Code::of(b"port");
 
     const AUTO_GENERATE_RETURN_ID: i16 = -1;
     const ANY_TRANSACTION_ID: i32 = 0;
@@ -229,6 +236,178 @@ pub(crate) mod system {
         ) -> i16;
         fn AEGetDescDataSize(desc: *const AEDesc) -> isize;
         fn AEGetDescData(desc: *const AEDesc, data: *mut c_void, maximum_size: isize) -> i16;
+        fn AEPutAttributePtr(
+            event: *mut AEDesc,
+            keyword: u32,
+            type_code: u32,
+            data: *const c_void,
+            size: isize,
+        ) -> i16;
+        fn AEInstallEventHandler(
+            event_class: u32,
+            event_id: u32,
+            handler: EventHandler,
+            refcon: isize,
+            is_system_handler: u8,
+        ) -> i16;
+        fn AEGetRegisteredMachPort() -> u32;
+        fn AEProcessMessage(header: *mut c_void) -> i32;
+    }
+
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn mach_port_allocate(task: u32, right: u32, name: *mut u32) -> i32;
+        fn mach_port_insert_right(task: u32, name: u32, port: u32, disposition: u32) -> i32;
+        fn mach_port_mod_refs(task: u32, name: u32, right: u32, delta: i32) -> i32;
+        fn mach_port_deallocate(task: u32, name: u32) -> i32;
+        fn mach_msg(
+            message: *mut c_void,
+            option: i32,
+            send_size: u32,
+            receive_limit: u32,
+            receive_name: u32,
+            timeout: u32,
+            notify: u32,
+        ) -> i32;
+    }
+
+    const MACH_PORT_RIGHT_RECEIVE: u32 = 1;
+    const MACH_MSG_TYPE_MAKE_SEND: u32 = 20;
+
+    /// An `AEEventHandlerUPP`, which on 64-bit macOS is the procedure pointer itself.
+    pub(crate) type EventHandler = extern "C" fn(*const AEDesc, *mut AEDesc, isize) -> i16;
+
+    /// Whether this process has made an Apple Event Manager call that can create its registered
+    /// port. See [`used`].
+    static USED: AtomicBool = AtomicBool::new(false);
+
+    /// Whether any send or consent determination has run in this process yet.
+    ///
+    /// The first such call creates the process's registered Apple event port. LaunchServices
+    /// records that port when the process checks in, and only then: a port created *before* the
+    /// check-in is never published, and every later open or reopen of the app fails with
+    /// procNotFound (-600). Measured on bgsrv-mac (axn/285): one `AESendMessage`, or one
+    /// `AEDeterminePermissionToAutomateTarget`, before the check-in reproduces it exactly. So the
+    /// daemon checks in before anything here runs, and `reopen::listen` asserts that it did.
+    pub(crate) fn used() -> bool {
+        USED.load(Ordering::Acquire)
+    }
+
+    fn mark_used() {
+        USED.store(true, Ordering::Release);
+    }
+
+    /// A private receive port a waiting send names as its `keyReplyPortAttr`.
+    ///
+    /// Without one, the reply to a waiting send arrives on the process's registered port, where
+    /// the daemon's open and reopen receiver also listens: the receiver takes the reply first, and
+    /// the sender gets it about 500 ms late, or not at all (measured on bginf-studio, axn/285).
+    /// With one, replies never touch the registered port.
+    struct ReplyPort(u32);
+
+    impl ReplyPort {
+        fn new() -> Result<Self, AeError> {
+            let mut name = 0;
+            let failed = |status| AeError::Failed {
+                status,
+                message: Some("could not allocate a reply port".into()),
+            };
+            let status = unsafe {
+                mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &raw mut name)
+            };
+            if status != 0 {
+                return Err(failed(status));
+            }
+            let port = Self(name);
+            let status = unsafe {
+                mach_port_insert_right(mach_task_self_, name, name, MACH_MSG_TYPE_MAKE_SEND)
+            };
+            if status != 0 {
+                return Err(failed(status));
+            }
+            Ok(port)
+        }
+    }
+
+    impl Drop for ReplyPort {
+        fn drop(&mut self) {
+            unsafe {
+                mach_port_mod_refs(mach_task_self_, self.0, MACH_PORT_RIGHT_RECEIVE, -1);
+                mach_port_deallocate(mach_task_self_, self.0);
+            }
+        }
+    }
+
+    /// Installs `handler` for `class`/`id` in this process's application handler table, with the
+    /// event id as its reference constant. Returns the `OSErr`.
+    pub(crate) fn install_handler(class: Code, id: Code, handler: EventHandler) -> i16 {
+        unsafe { AEInstallEventHandler(class.0, id.0, handler, id.0 as isize, 0) }
+    }
+
+    /// Creates (on first use) and returns the port other processes address this one's Apple
+    /// events to. Only after the LaunchServices check-in; see [`used`].
+    pub(crate) fn registered_port() -> u32 {
+        mark_used();
+        unsafe { AEGetRegisteredMachPort() }
+    }
+
+    /// Receives Apple events on `port` and dispatches each to the installed handlers, until the
+    /// port can no longer be received from.
+    ///
+    /// The one receiver of the registered port: `AEProcessMessage` is not thread safe, so nothing
+    /// else may dispatch. The audit trailer is required. The Apple Event Manager authorizes the
+    /// sender from it, and without it every reopen fails with errAEPrivilegeError (-10004) before
+    /// any handler runs, while the first open's `oapp` still gets through (measured on bgsrv-mac,
+    /// axn/285).
+    pub(crate) fn receive_events(port: u32) {
+        const MACH_RCV_MSG: i32 = 0x2;
+        const MACH_RCV_LARGE: i32 = 0x4;
+        // MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+        // MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT)
+        const MACH_RCV_AUDIT_TRAILER: i32 = 3 << 24;
+        const MACH_RCV_TOO_LARGE: i32 = 0x1000_4004;
+        // Statuses no retry recovers from: the name is not a receive right, or it died, moved
+        // into a port set, or changed under the receive.
+        const MACH_RCV_INVALID_NAME: i32 = 0x1000_4002;
+        const MACH_RCV_PORT_CHANGED: i32 = 0x1000_4006;
+        const MACH_RCV_PORT_DIED: i32 = 0x1000_4009;
+        const MACH_RCV_IN_SET: i32 = 0x1000_400A;
+        // The largest trailer the kernel appends.
+        const MAX_TRAILER: usize = 68;
+        let option = MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_AUDIT_TRAILER;
+        let mut buffer = vec![0u64; 64 * 1024 / 8];
+        loop {
+            let limit = (buffer.len() * 8) as u32;
+            let status =
+                unsafe { mach_msg(buffer.as_mut_ptr().cast(), option, 0, limit, port, 0, 0) };
+            match status {
+                0 => {
+                    let status = unsafe { AEProcessMessage(buffer.as_mut_ptr().cast()) };
+                    if status != 0 {
+                        eprintln!("axon-mac: apple event dispatch status={status}");
+                    }
+                }
+                // The message stays queued; its size is in the header that was received.
+                MACH_RCV_TOO_LARGE => {
+                    let size = unsafe { *(buffer.as_ptr() as *const u32).add(1) } as usize;
+                    buffer = vec![0u64; (size + MAX_TRAILER).div_ceil(8)];
+                }
+                MACH_RCV_INVALID_NAME
+                | MACH_RCV_PORT_CHANGED
+                | MACH_RCV_PORT_DIED
+                | MACH_RCV_IN_SET => {
+                    eprintln!(
+                        "axon-mac: apple event receive on port {port} failed for good: \
+                         {status:#x}; open and reopen events are no longer answered"
+                    );
+                    return;
+                }
+                _ => {
+                    eprintln!("axon-mac: apple event receive failed: {status:#x}");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
     }
 
     /// A descriptor this code owns, disposed when it goes out of scope however a call ends.
@@ -291,6 +470,18 @@ pub(crate) mod system {
 
         fn put(&mut self, keyword: Code, value: &OwnedDesc) -> Result<(), AeError> {
             check(unsafe { AEPutParamDesc(self.mut_ptr(), keyword.0, value.ptr()) })
+        }
+
+        fn reply_to(&mut self, port: &ReplyPort) -> Result<(), AeError> {
+            check(unsafe {
+                AEPutAttributePtr(
+                    self.mut_ptr(),
+                    KEY_REPLY_PORT.0,
+                    TYPE_MACH_PORT.0,
+                    (&raw const port.0).cast(),
+                    std::mem::size_of::<u32>() as isize,
+                )
+            })
         }
     }
 
@@ -476,8 +667,11 @@ pub(crate) mod system {
             timeout: Duration,
         ) -> Result<AeValue, AeError> {
             let started = std::time::Instant::now();
+            mark_used();
             let outcome = (|| {
-                let event = event(&target(bundle_identifier)?, query)?;
+                let mut event = event(&target(bundle_identifier)?, query)?;
+                let reply_port = ReplyPort::new()?;
+                event.reply_to(&reply_port)?;
                 let mut reply = OwnedDesc::null();
                 let status = unsafe {
                     AESendMessage(
@@ -521,6 +715,7 @@ pub(crate) mod system {
     /// `AEDeterminePermissionToAutomateTarget` for every event of `bundle_identifier`. With `ask`
     /// it may present the consent dialog and blocks until a person answers it.
     pub(crate) fn determine_permission(bundle_identifier: &str, ask: bool) -> i32 {
+        mark_used();
         let target = match target(bundle_identifier) {
             Ok(target) => target,
             Err(AeError::Failed { status, .. }) => return status,
@@ -669,6 +864,43 @@ pub(crate) mod system {
             assert_eq!(value(&flag).unwrap(), AeValue::Bool(true));
             let missing = OwnedDesc::create(TYPE_TYPE, &MISSING_VALUE.0.to_ne_bytes()).unwrap();
             assert_eq!(value(&missing).unwrap(), AeValue::Missing);
+        }
+
+        /// A waiting send's reply must not be slowed by a receiver on the registered port. Without
+        /// the private reply port the receiver takes the reply first and it arrives about 500 ms
+        /// late; with it, latency is what it was before any receiver existed.
+        ///
+        /// TCC judges the test binary itself, so it needs Automation consent for Finder in its own
+        /// right; the sends never prompt. A bare `cargo test` binary usually has none, and an
+        /// ad-hoc-signed bundle around it, granted once, does.
+        #[test]
+        #[ignore = "needs a GUI session whose sender holds Automation consent for Finder"]
+        fn a_receiver_on_the_registered_port_does_not_delay_replies() {
+            let ask = || {
+                let started = std::time::Instant::now();
+                let name = SystemTransport.send(
+                    "com.apple.finder",
+                    &AeQuery::Get(Spec::property(Code::of(b"pnam"), Spec::Application)),
+                    Duration::from_secs(5),
+                );
+                if let Err(AeError::WouldRequireConsent | AeError::NotPermitted) = name {
+                    panic!("precondition: this test binary has no Automation consent for Finder");
+                }
+                assert_eq!(name, Ok(AeValue::Text("Finder".into())));
+                started.elapsed()
+            };
+            let before = (0..3).map(|_| ask()).max().unwrap();
+            let port = registered_port();
+            std::thread::spawn(move || receive_events(port));
+            std::thread::sleep(Duration::from_millis(100));
+            let after = (0..3).map(|_| ask()).max().unwrap();
+            eprintln!(
+                "slowest Finder round trip: {before:?} before a receiver, {after:?} with one"
+            );
+            assert!(
+                after < before + Duration::from_millis(200),
+                "a receiver on the registered port slowed replies from {before:?} to {after:?}"
+            );
         }
 
         #[test]

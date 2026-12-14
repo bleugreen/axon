@@ -314,6 +314,12 @@ def processes(fragment):
 # Pure functions (covered by --self-test)
 # ---------------------------------------------------------------------------------------------
 
+def ls_registered(listing, pid):
+    """Whether `lsappinfo list` output has an application entry for process `pid`. Matched on the
+    pid, never the bundle identifier: a stale /Applications/Axon.app can share it."""
+    return re.search(rf"(?m)^\s*pid = {re.escape(str(pid))}\b", listing) is not None
+
+
 def enclosing_bundle(executable):
     """`<X>.app` when `executable` is `<X>.app/Contents/MacOS/<name>`."""
     path = pathlib.Path(executable)
@@ -1477,25 +1483,100 @@ def b5_editor(state):
                                               "'Step debugging isn't available with this Axon daemon yet'?"))
 
 
-def b5_quit_and_reopen(state):
-    daemon_pid = job(PROD_DAEMON).get("pid")
+def registered(pid):
+    """Whether LaunchServices lists this daemon process as a running application, which is what
+    makes an open of the bundle a reopen event to it rather than a new process."""
+    return bool(pid) and ls_registered(sh("/usr/bin/lsappinfo", "list").stdout, pid)
+
+
+def open_log():
+    path = HOME / "Library/Logs/Axon/open.log"
+    return path.read_text(errors="replace").splitlines() if path.exists() else []
+
+
+def serving_daemons(state):
+    return [pid for pid, command in processes(str(state["installedMain"])) if command == str(state["installedMain"])]
+
+
+def menu_processes(state):
+    return [pid for pid, _ in processes(str(menu_executable(state["installed"])))]
+
+
+def quit_menu():
     pause("Choose Quit Axon Menu from the Axon menu bar item.")
-    at_quit = wait_for(lambda: (found := job(PROD_MENU)) and not found.get("pid") and found, 15) or job(PROD_MENU)
+    return wait_for(lambda: (found := job(PROD_MENU)) and not found.get("pid") and found, 15) or job(PROD_MENU)
+
+
+def open_installed(state):
+    clock = time.monotonic()
+    opened = sh("/usr/bin/open", state["installed"], timeout=60)
+    return opened, round((time.monotonic() - clock) * 1000)
+
+
+def open_brings_the_menu_back(state, step, daemon_pid, precondition=True, **evidence):
+    """With the menu quit: `open` of the installed bundle exits 0, the menu comes back, and the same
+    single daemon keeps serving. The daemon must be registered immediately before the open, or the
+    open could have succeeded through the new-process launcher instead of reaching it."""
+    log_before = len(open_log())
+    registered_before = registered(daemon_pid)
+    opened, latency = open_installed(state)
+    back = wait_for(lambda: job(PROD_MENU).get("pid"), 20)
+    sleep(5)
+    daemons = serving_daemons(state)
+    report = health(PROD_SOCKET) or {}
+    seen = ask("Is the Axon menu bar item back, reading ready?")
+    verdict(step, precondition and registered_before and opened.returncode == 0 and bool(back)
+            and daemons == [daemon_pid] and str(report.get("processId")) == str(daemon_pid) and seen,
+            registered=registered_before, **evidence, exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency,
+            menuPid=back, daemonPids=daemons, healthPid=report.get("processId"), daemonPidBefore=daemon_pid,
+            openLog=open_log()[log_before:])
+
+
+def b5_quit_and_reopen(state):
+    """The menu comes back when the installed app is opened while the daemon runs, after the
+    daemon has captured the screen (the state every daemon in use is in), and an open with the
+    menu running changes nothing (axn/285)."""
+    ensure_calculator(state)
+    look = rpc(PROD_SOCKET, "look", {"app": CALCULATOR["app"], "screenshot": True}, timeout=30)
+    captured = bool(((look.get("result") or {}).get("screenshot") or {}).get("base64Data"))
+    daemon_pid = job(PROD_DAEMON).get("pid")
+    at_quit = quit_menu()
     sleep(30)
     later = job(PROD_MENU)
     verdict("B5-quit-stays-quit", not later.get("pid") and at_quit.get("last exit code") == "0", atQuit=at_quit, after30s=later)
-    clock = time.monotonic()
-    opened = sh("/usr/bin/open", state["installed"], timeout=60)
-    latency = round((time.monotonic() - clock) * 1000)
+    # The state every daemon in use is in: it has captured the screen. A failed capture is not it.
+    open_brings_the_menu_back(state, "B5-open-brings-the-menu-back", daemon_pid, precondition=captured,
+                              screenshot=captured, lookError=look.get("error"))
+
+    menu_pid = job(PROD_MENU).get("pid")
+    log_before = len(open_log())
+    registered_before = registered(daemon_pid)
+    opened, latency = open_installed(state)
+    sleep(5)
+    menus = menu_processes(state)
+    daemons = serving_daemons(state)
+    verdict("B5-open-with-menu-running", registered_before and opened.returncode == 0 and bool(menu_pid)
+            and job(PROD_MENU).get("pid") == menu_pid and len(menus) == 1 and daemons == [daemon_pid],
+            registered=registered_before, exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency, menuPidBefore=menu_pid,
+            menuPidAfter=job(PROD_MENU).get("pid"), menuProcesses=menus, daemonPids=daemons, openLog=open_log()[log_before:])
+
+    quit_menu()
+    log_before = len(open_log())
+    pause(f"In Finder, double-click Axon.app at {state['installed']}.")
     back = wait_for(lambda: job(PROD_MENU).get("pid"), 20)
     sleep(5)
-    daemons = [pid for pid, command in processes(str(state["installedMain"])) if command == str(state["installedMain"])]
-    report = health(PROD_SOCKET) or {}
-    seen = ask("Is the Axon menu bar item back, reading ready?")
-    verdict("B5-open-brings-the-menu-back", opened.returncode == 0 and bool(back) and daemons == [daemon_pid]
-            and str(report.get("processId")) == str(daemon_pid) and seen,
-            exit=opened.returncode, latencyMs=latency, menuPid=back, daemonPids=daemons, healthPid=report.get("processId"),
-            daemonPidBefore=daemon_pid)
+    informational("B5-finder-open", menuPid=back, menuProcesses=menu_processes(state), daemonPids=serving_daemons(state),
+                  daemonPidBefore=daemon_pid, registered=registered(daemon_pid),
+                  dialog=ask_text("Did any dialog or error appear? Describe it, or type 'none'."),
+                  openLog=open_log()[log_before:])
+
+
+def b5_open_fresh_daemon(state):
+    """The same on a daemon launchd has just relaunched and that has captured nothing: it checks
+    in with LaunchServices at startup, so an open reaches it as a reopen event too."""
+    daemon_pid = job(PROD_DAEMON).get("pid")
+    quit_menu()
+    open_brings_the_menu_back(state, "B5-open-fresh-daemon", daemon_pid)
 
 
 def b5_shutdown_and_start(state):
@@ -1535,6 +1616,7 @@ def stepB5_shell_and_editor(state):
     b5_quit_and_reopen(state)
     b5_shutdown_and_start(state)
     b5_crash_recovery(state)
+    b5_open_fresh_daemon(state)
     b5_menu_holds_nothing(state)
 
 
@@ -1753,6 +1835,14 @@ def self_test():
     swift = {"version": "0.3.6", "ready": True, "processId": 1, "permissions": healthy["permissions"]}
     check("health: Swift 0.3.6 is no carry but is a good rollback", carry_problems(swift, "0.4.0", main, 1) != []
           and rollback_problems(swift, "0.3.6") == [])
+
+    listing = ('89) "Axon" ASN:0x0-0x92092: \n    bundleID="com.bleugreen.axon"\n'
+               '    pid = 123 token=[sess=100002 pid=4567 uid:501] type="UIElement" flavor=2 \n'
+               '90) "Finder" ASN:0x0-0x93093: \n    pid = 12345 type="Foreground" \n')
+    check("lsappinfo: a registered pid is found by its own entry",
+          ls_registered(listing, 123) and ls_registered(listing, "12345"))
+    check("lsappinfo: a prefix of a pid, or a pid only in a token, is not registered",
+          not ls_registered(listing, 12) and not ls_registered(listing, 1234) and not ls_registered(listing, 4567))
 
     print(f"\n{len(failures)} failed" if failures else "\nall self-tests passed")
     return 1 if failures else 0
