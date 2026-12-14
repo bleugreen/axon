@@ -851,6 +851,10 @@ pub(crate) mod system {
         /// A waiting send's reply must not be slowed by a receiver on the registered port. Without
         /// the private reply port the receiver takes the reply first and it arrives about 500 ms
         /// late; with it, latency is what it was before any receiver existed.
+        ///
+        /// TCC judges the test binary itself, so it needs Automation consent for Finder in its own
+        /// right; the sends never prompt. A bare `cargo test` binary usually has none, and an
+        /// ad-hoc-signed bundle around it, granted once, does.
         #[test]
         #[ignore = "needs a GUI session whose sender holds Automation consent for Finder"]
         fn a_receiver_on_the_registered_port_does_not_delay_replies() {
@@ -861,6 +865,9 @@ pub(crate) mod system {
                     &AeQuery::Get(Spec::property(Code::of(b"pnam"), Spec::Application)),
                     Duration::from_secs(5),
                 );
+                if let Err(AeError::WouldRequireConsent | AeError::NotPermitted) = name {
+                    panic!("precondition: this test binary has no Automation consent for Finder");
+                }
                 assert_eq!(name, Ok(AeValue::Text("Finder".into())));
                 started.elapsed()
             };

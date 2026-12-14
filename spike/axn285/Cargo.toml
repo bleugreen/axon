@@ -1,8 +1,0 @@
-[package]
-name = "spike"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-# Standalone: never part of the rust/ workspace. Removed before the axn/285 PR.
-[workspace]
