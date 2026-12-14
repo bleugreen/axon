@@ -3,8 +3,11 @@
 # Builds Spike.app (com.bleugreen.axon.spike285, log-only handlers) in a temp dir, runs it as the
 # private launchd job dev.axon.spike285, and drives `open` against it. Touches no Axon registration.
 set -u
+# SPIKE_BIN: a prebuilt spike binary (built elsewhere and copied in); otherwise cargo builds it.
+# WORK: the bench directory (default a fresh temp dir); its logs are kept.
 SRC=$(cd "$(dirname "$0")" && pwd)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/axn285-spike.XXXXXX")
+WORK=${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/axn285-spike.XXXXXX")}
+mkdir -p "$WORK"; rm -rf "$WORK/Spike.app" "$WORK"/spike*.log*
 LABEL=dev.axon.spike285
 DOMAIN=gui/$(id -u)
 APP=$WORK/Spike.app
@@ -13,10 +16,14 @@ EXE=$APP/Contents/MacOS/Spike
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
 pkill -f "Spike.app/Contents/MacOS/Spike" 2>/dev/null
 
-echo "== build"
-cargo build -q --release --manifest-path "$SRC/Cargo.toml" --target-dir "$WORK/target" || exit 1
 mkdir -p "$APP/Contents/MacOS"
-cp "$WORK/target/release/spike" "$EXE"
+if [ -n "${SPIKE_BIN:-}" ]; then
+  cp "$SPIKE_BIN" "$EXE"
+else
+  echo "== build"
+  cargo build -q --release --manifest-path "$SRC/Cargo.toml" --target-dir "$WORK/target" || exit 1
+  cp "$WORK/target/release/spike" "$EXE"
+fi
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -44,7 +51,7 @@ cat > "$WORK/$LABEL.plist" <<EOF
 EOF
 
 spikes() { pgrep -f "Spike.app/Contents/MacOS/Spike" | tr '\n' ' '; }
-registered() { lsappinfo list | grep -B4 -A1 "pid = $1 " | grep -E 'bundleID|pid =|sandboxed' || echo "    (not registered)"; }
+registered() { lsappinfo list | grep -B4 -A1 "pid = $1 " | grep -E 'bundleID|pid =|sandboxed' | sed -E 's/token=\[[^]]*\]//' || echo "    (not registered)"; }
 
 echo "== bootstrap"
 launchctl bootstrap "$DOMAIN" "$WORK/$LABEL.plist" || { echo "bootstrap failed"; exit 1; }
@@ -62,6 +69,9 @@ sleep 1
 echo "== check in, take port, start receiver"
 touch "$LOG.checkin"; sleep 4
 echo "-- LaunchServices after check-in:"; registered "$PID"
+echo "-- visibility (type, application mode, front app):"
+lsappinfo info -only type -only applicationType -only isStopped -only hidden "$PID" 2>&1 | head -5
+lsappinfo front | xargs -I{} lsappinfo info -only name {} 2>/dev/null | head -2
 
 for i in 1 2 3 4 5; do
   echo "== open #$i"; s=$(date +%s); open "$APP"; echo "open exit=$? secs=$(( $(date +%s) - s ))"; sleep 2
@@ -74,5 +84,7 @@ echo "== spike log"; cat "$LOG"
 
 launchctl bootout "$DOMAIN/$LABEL"; sleep 0.5
 pkill -f "Spike.app/Contents/MacOS/Spike" 2>/dev/null
-rm -rf "$WORK"
-echo "== cleaned up"
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREG" -u "$APP" 2>&1 | head -3
+rm -rf "$APP" "$WORK/$LABEL.plist"
+echo "== cleaned up (logs kept in $WORK)"; echo "spike pids left: $(spikes)"
