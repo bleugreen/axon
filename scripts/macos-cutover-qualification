@@ -1513,19 +1513,21 @@ def open_installed(state):
     return opened, round((time.monotonic() - clock) * 1000)
 
 
-def open_brings_the_menu_back(state, step, daemon_pid, registered_before):
+def open_brings_the_menu_back(state, step, daemon_pid, precondition=True, **evidence):
     """With the menu quit: `open` of the installed bundle exits 0, the menu comes back, and the same
-    single daemon keeps serving. The daemon must be registered, or the open never reached it."""
+    single daemon keeps serving. The daemon must be registered immediately before the open, or the
+    open could have succeeded through the new-process launcher instead of reaching it."""
     log_before = len(open_log())
+    registered_before = registered(daemon_pid)
     opened, latency = open_installed(state)
     back = wait_for(lambda: job(PROD_MENU).get("pid"), 20)
     sleep(5)
     daemons = serving_daemons(state)
     report = health(PROD_SOCKET) or {}
     seen = ask("Is the Axon menu bar item back, reading ready?")
-    verdict(step, registered_before and opened.returncode == 0 and bool(back) and daemons == [daemon_pid]
-            and str(report.get("processId")) == str(daemon_pid) and seen,
-            registered=registered_before, exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency,
+    verdict(step, precondition and registered_before and opened.returncode == 0 and bool(back)
+            and daemons == [daemon_pid] and str(report.get("processId")) == str(daemon_pid) and seen,
+            registered=registered_before, **evidence, exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency,
             menuPid=back, daemonPids=daemons, healthPid=report.get("processId"), daemonPidBefore=daemon_pid,
             openLog=open_log()[log_before:])
 
@@ -1536,25 +1538,26 @@ def b5_quit_and_reopen(state):
     menu running changes nothing (axn/285)."""
     ensure_calculator(state)
     look = rpc(PROD_SOCKET, "look", {"app": CALCULATOR["app"], "screenshot": True}, timeout=30)
+    captured = bool(((look.get("result") or {}).get("screenshot") or {}).get("base64Data"))
     daemon_pid = job(PROD_DAEMON).get("pid")
-    registered_before = registered(daemon_pid)
-    log("B5-registered", daemonPid=daemon_pid, registered=registered_before,
-        screenshot=bool((look.get("result") or {}).get("screenshot")))
     at_quit = quit_menu()
     sleep(30)
     later = job(PROD_MENU)
     verdict("B5-quit-stays-quit", not later.get("pid") and at_quit.get("last exit code") == "0", atQuit=at_quit, after30s=later)
-    open_brings_the_menu_back(state, "B5-open-brings-the-menu-back", daemon_pid, registered_before)
+    # The state every daemon in use is in: it has captured the screen. A failed capture is not it.
+    open_brings_the_menu_back(state, "B5-open-brings-the-menu-back", daemon_pid, precondition=captured,
+                              screenshot=captured, lookError=look.get("error"))
 
     menu_pid = job(PROD_MENU).get("pid")
     log_before = len(open_log())
+    registered_before = registered(daemon_pid)
     opened, latency = open_installed(state)
     sleep(5)
     menus = menu_processes(state)
     daemons = serving_daemons(state)
-    verdict("B5-open-with-menu-running", opened.returncode == 0 and bool(menu_pid) and job(PROD_MENU).get("pid") == menu_pid
-            and len(menus) == 1 and daemons == [daemon_pid],
-            exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency, menuPidBefore=menu_pid,
+    verdict("B5-open-with-menu-running", registered_before and opened.returncode == 0 and bool(menu_pid)
+            and job(PROD_MENU).get("pid") == menu_pid and len(menus) == 1 and daemons == [daemon_pid],
+            registered=registered_before, exit=opened.returncode, output=combined(opened).strip(), latencyMs=latency, menuPidBefore=menu_pid,
             menuPidAfter=job(PROD_MENU).get("pid"), menuProcesses=menus, daemonPids=daemons, openLog=open_log()[log_before:])
 
     quit_menu()
@@ -1572,9 +1575,8 @@ def b5_open_fresh_daemon(state):
     """The same on a daemon launchd has just relaunched and that has captured nothing: it checks
     in with LaunchServices at startup, so an open reaches it as a reopen event too."""
     daemon_pid = job(PROD_DAEMON).get("pid")
-    registered_before = registered(daemon_pid)
     quit_menu()
-    open_brings_the_menu_back(state, "B5-open-fresh-daemon", daemon_pid, registered_before)
+    open_brings_the_menu_back(state, "B5-open-fresh-daemon", daemon_pid)
 
 
 def b5_shutdown_and_start(state):

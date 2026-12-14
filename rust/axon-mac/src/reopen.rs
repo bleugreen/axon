@@ -135,7 +135,8 @@ impl Exclusive {
     }
 
     fn try_hold(&'static self) -> Option<Held> {
-        (!self.0.swap(true, Ordering::AcqRel)).then_some(Held(&self.0))
+        // Lazily: a `Held` built for a refused attempt would release the flag when dropped.
+        (!self.0.swap(true, Ordering::AcqRel)).then(|| Held(&self.0))
     }
 }
 
@@ -155,6 +156,10 @@ mod tests {
         let first = FLAG.try_hold();
         assert!(first.is_some());
         assert!(FLAG.try_hold().is_none(), "oapp and rapp in one message start twice");
+        assert!(
+            FLAG.try_hold().is_none(),
+            "a refused attempt released the hold, so a third event starts again"
+        );
         drop(first);
         assert!(FLAG.try_hold().is_some(), "a finished start must not block the next open");
     }
