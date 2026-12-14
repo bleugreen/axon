@@ -45,6 +45,8 @@ cat > "$WORK/$LABEL.plist" <<EOF
 <key>EnvironmentVariables</key><dict>
 <key>SPIKE_LOG</key><string>$LOG</string>
 <key>SPIKE_SEND_TO</key><string>com.apple.finder,com.bleugreen.axon.spike285</string>
+<key>SPIKE_EARLY</key><string>${SPIKE_EARLY:-}</string>
+<key>SPIKE_PORT</key><string>${SPIKE_PORT:-1}</string>
 </dict>
 <key>ProcessType</key><string>Interactive</string>
 </dict></plist>

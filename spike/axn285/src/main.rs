@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn AEPutParamDesc(ev: *mut AEDesc, kw: u32, d: *const AEDesc) -> i16;
     fn AEPutAttributePtr(ev: *mut AEDesc, kw: u32, t: u32, data: *const c_void, size: isize) -> i16;
     fn AEDisposeDesc(d: *mut AEDesc) -> i16;
+    fn AEDeterminePermissionToAutomateTarget(target: *const AEDesc, class: u32, id: u32, ask: u8) -> i32;
 }
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -173,6 +174,20 @@ fn main() {
         let s = unsafe { AEInstallEventHandler(code(b"aevt"), code(id), handler, code(id) as isize, 0) };
         log(&format!("install {} -> {s}", four(code(id))));
     }
+    // What the production daemon may do before its first screenshot check-in.
+    match std::env::var("SPIKE_EARLY").unwrap_or_default().as_str() {
+        "determine" => unsafe {
+            let bundle = "com.apple.finder";
+            let mut target = AEDesc::null();
+            AECreateDesc(code(b"bund"), bundle.as_ptr().cast(), bundle.len() as isize, &mut target);
+            let s = AEDeterminePermissionToAutomateTarget(&target, code(b"****"), code(b"****"), 0);
+            log(&format!("EARLY AEDeterminePermissionToAutomateTarget(finder) -> {s}"));
+            AEDisposeDesc(&mut target);
+        },
+        "send" => send_probe("early", "com.apple.finder", false),
+        "" => {}
+        other => log(&format!("unknown SPIKE_EARLY {other}")),
+    }
     let gate = format!("{}.checkin", log_path());
     log("waiting for check-in gate");
     while !std::path::Path::new(&gate).exists() {
@@ -183,13 +198,17 @@ fn main() {
     log(&format!("GetCurrentProcess {r} {psn:?}"));
     std::thread::sleep(Duration::from_millis(300));
     log(&format!("lsappinfo after check-in: {}", lsappinfo()));
-    let port = unsafe { AEGetRegisteredMachPort() };
-    log(&format!("registered port (after check-in) {port}"));
-    std::thread::Builder::new()
-        .name("ae-receive".into())
-        .spawn(move || receive_loop(port))
-        .unwrap();
-    probes("before-opens");
+    if std::env::var("SPIKE_PORT").as_deref() != Ok("0") {
+        let port = unsafe { AEGetRegisteredMachPort() };
+        log(&format!("registered port (after check-in) {port}"));
+        std::thread::Builder::new()
+            .name("ae-receive".into())
+            .spawn(move || receive_loop(port))
+            .unwrap();
+        probes("before-opens");
+    } else {
+        log("no port, no receiver (SPIKE_PORT=0)");
+    }
     let send = format!("{}.send", log_path());
     std::thread::Builder::new()
         .name("probe".into())
@@ -197,7 +216,9 @@ fn main() {
             while !std::path::Path::new(&send).exists() {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            probes("after-opens");
+            if std::env::var("SPIKE_PORT").as_deref() != Ok("0") {
+                probes("after-opens");
+            }
         })
         .unwrap();
     loop {
