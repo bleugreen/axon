@@ -312,8 +312,9 @@ pub(crate) mod system {
                 status,
                 message: Some("could not allocate a reply port".into()),
             };
-            let status =
-                unsafe { mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &raw mut name) };
+            let status = unsafe {
+                mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &raw mut name)
+            };
             if status != 0 {
                 return Err(failed(status));
             }
@@ -391,7 +392,9 @@ pub(crate) mod system {
                     let size = unsafe { *(buffer.as_ptr() as *const u32).add(1) } as usize;
                     buffer = vec![0u64; (size + MAX_TRAILER).div_ceil(8)];
                 }
-                MACH_RCV_INVALID_NAME | MACH_RCV_PORT_CHANGED | MACH_RCV_PORT_DIED
+                MACH_RCV_INVALID_NAME
+                | MACH_RCV_PORT_CHANGED
+                | MACH_RCV_PORT_DIED
                 | MACH_RCV_IN_SET => {
                     eprintln!(
                         "axon-mac: apple event receive on port {port} failed for good: \
@@ -891,7 +894,9 @@ pub(crate) mod system {
             std::thread::spawn(move || receive_events(port));
             std::thread::sleep(Duration::from_millis(100));
             let after = (0..3).map(|_| ask()).max().unwrap();
-            eprintln!("slowest Finder round trip: {before:?} before a receiver, {after:?} with one");
+            eprintln!(
+                "slowest Finder round trip: {before:?} before a receiver, {after:?} with one"
+            );
             assert!(
                 after < before + Duration::from_millis(200),
                 "a receiver on the registered port slowed replies from {before:?} to {after:?}"

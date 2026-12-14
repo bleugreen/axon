@@ -67,4 +67,3 @@ fn launch(bundle: &std::path::Path, cli: &std::path::Path) -> std::io::Result<()
         }
     }
 }
-

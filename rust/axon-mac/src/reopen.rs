@@ -155,12 +155,18 @@ mod tests {
         static FLAG: Exclusive = Exclusive::new();
         let first = FLAG.try_hold();
         assert!(first.is_some());
-        assert!(FLAG.try_hold().is_none(), "oapp and rapp in one message start twice");
+        assert!(
+            FLAG.try_hold().is_none(),
+            "oapp and rapp in one message start twice"
+        );
         assert!(
             FLAG.try_hold().is_none(),
             "a refused attempt released the hold, so a third event starts again"
         );
         drop(first);
-        assert!(FLAG.try_hold().is_some(), "a finished start must not block the next open");
+        assert!(
+            FLAG.try_hold().is_some(),
+            "a finished start must not block the next open"
+        );
     }
 }
