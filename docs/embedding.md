@@ -253,13 +253,37 @@ The nested menu is a TCC subject of its own that asks for nothing, so it holds n
 Code signing plays no part in this; the designated requirements are stable across releases.
 
 The main executable decides what to do from how it was started. Under launchd its job sets
-`AXON_DAEMON_MANAGED_BY_LAUNCHD=1`, and it serves. Opened by a person — Finder, Spotlight, `open` —
-it carries no verb and no managed key, so it runs the bundled `axon start` and exits with its
-status rather than serving; a hand-launched second daemon would only lose the socket lock to the one
-launchd owns. A bundle with any identifier other than `com.bleugreen.axon` refuses that launcher
-path and logs why to `~/Library/Logs/Axon/open.log`, so a bench or development bundle cannot reach
-the production registration by being opened. `serve` remains an explicit verb for development and
-benches.
+`AXON_DAEMON_MANAGED_BY_LAUNCHD=1`, and it serves. A person opening the app (Finder, Spotlight,
+`open`) wants the daemon and its menu running, which is `axon start`'s job; a hand-launched second
+daemon would only lose the socket lock to the one launchd owns. Such an open reaches the main
+executable by one of two routes:
+
+- **A daemon is running.** The launchd daemon checks in with LaunchServices as soon as it owns the
+  socket, so it is the app's running instance, a `UIElement` application with no Dock icon. An open
+  starts no new process: LaunchServices sends the daemon an open-application or reopen-application
+  Apple event, and the daemon answers by running the bundled `axon start` without waiting for it.
+  A quit menu comes back, a running menu is left alone, and no second daemon starts. Events that
+  arrive while that `start` still runs are already answered by it.
+- **No daemon is running.** The open starts the main executable with no verb and no managed key,
+  and it runs the bundled `axon start` and exits with its status.
+
+Both routes apply the same identity gate (`launcher::opened`). A bundle with any identifier other
+than `com.bleugreen.axon` runs nothing and logs why to `~/Library/Logs/Axon/open.log`, so a bench
+or development bundle cannot reach the production registration by being opened. Either route logs
+a failed `start` there too. `serve` remains an explicit verb for development and benches.
+
+The daemon's check-in has one ordering constraint, which `rust/axon-mac/src/reopen.rs` owns. The
+first Apple Event Manager call in a process (a browser verb's send, or the menu's consent poll)
+creates its Apple event port, and LaunchServices records that port only at check-in. A daemon that
+checked in afterwards, as one that checks in lazily at its first screen capture does, is registered
+with no reachable port, and every open fails with -600. So the daemon checks in before anything
+else touches Apple events. It receives events with the audit trailer the Apple Event Manager
+authorizes senders from, and its own waiting sends name a private reply port, so their replies
+never pass through the receiver.
+
+When it matters which copy is opened, name the path. `open -b com.bleugreen.axon` picks whichever
+registered copy LaunchServices prefers, and a stale `/Applications/Axon.app` sharing the identifier
+can win.
 
 `daemon install` refuses rather than degrades when it cannot register a complete bundle. From a CLI
 outside `Axon.app` it exits 1 explaining that the macOS daemon ships only inside `Axon.app`, and
