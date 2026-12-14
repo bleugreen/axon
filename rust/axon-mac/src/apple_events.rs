@@ -350,20 +350,27 @@ pub(crate) mod system {
         unsafe { AEGetRegisteredMachPort() }
     }
 
-    /// Receives Apple events on `port` and dispatches each to the installed handlers, forever.
+    /// Receives Apple events on `port` and dispatches each to the installed handlers, until the
+    /// port can no longer be received from.
     ///
     /// The one receiver of the registered port: `AEProcessMessage` is not thread safe, so nothing
     /// else may dispatch. The audit trailer is required. The Apple Event Manager authorizes the
     /// sender from it, and without it every reopen fails with errAEPrivilegeError (-10004) before
     /// any handler runs, while the first open's `oapp` still gets through (measured on bgsrv-mac,
     /// axn/285).
-    pub(crate) fn receive_events(port: u32) -> ! {
+    pub(crate) fn receive_events(port: u32) {
         const MACH_RCV_MSG: i32 = 0x2;
         const MACH_RCV_LARGE: i32 = 0x4;
         // MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
         // MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT)
         const MACH_RCV_AUDIT_TRAILER: i32 = 3 << 24;
         const MACH_RCV_TOO_LARGE: i32 = 0x1000_4004;
+        // Statuses no retry recovers from: the name is not a receive right, or it died, moved
+        // into a port set, or changed under the receive.
+        const MACH_RCV_INVALID_NAME: i32 = 0x1000_4002;
+        const MACH_RCV_PORT_CHANGED: i32 = 0x1000_4006;
+        const MACH_RCV_PORT_DIED: i32 = 0x1000_4009;
+        const MACH_RCV_IN_SET: i32 = 0x1000_400A;
         // The largest trailer the kernel appends.
         const MAX_TRAILER: usize = 68;
         let option = MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_AUDIT_TRAILER;
@@ -383,6 +390,14 @@ pub(crate) mod system {
                 MACH_RCV_TOO_LARGE => {
                     let size = unsafe { *(buffer.as_ptr() as *const u32).add(1) } as usize;
                     buffer = vec![0u64; (size + MAX_TRAILER).div_ceil(8)];
+                }
+                MACH_RCV_INVALID_NAME | MACH_RCV_PORT_CHANGED | MACH_RCV_PORT_DIED
+                | MACH_RCV_IN_SET => {
+                    eprintln!(
+                        "axon-mac: apple event receive on port {port} failed for good: \
+                         {status:#x}; open and reopen events are no longer answered"
+                    );
+                    return;
                 }
                 _ => {
                     eprintln!("axon-mac: apple event receive failed: {status:#x}");
