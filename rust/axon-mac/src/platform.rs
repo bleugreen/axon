@@ -937,7 +937,7 @@ impl MacBackend {
     fn resolve_process(&self, app: &AppQuery) -> Result<Option<RunningApplication>, BackendError> {
         match self.resolve(app) {
             Ok(application) => Ok(Some(application)),
-            Err(BackendError::Operation { .. }) => Ok(None),
+            Err(BackendError::ApplicationNotFound | BackendError::Operation { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }

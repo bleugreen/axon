@@ -5213,6 +5213,23 @@ mod tests {
         }
 
         #[test]
+        fn semantic_relaunch_rejects_an_ambiguous_element_in_the_replacement() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            relaunch(&mut router.backend);
+            let children = &mut router.backend.snapshot.app.windows[0].root.children;
+            children.push(children[1].clone());
+            let outcome = ToolDispatcher::dispatch(
+                &mut router,
+                "invoke",
+                json!({"target":target,"name":"AXPress"}).as_object().unwrap(),
+            );
+            assert!(!outcome.success);
+            assert_eq!(outcome.resolution.unwrap().status, axon_core::ResolutionStatus::Ambiguous);
+            assert!(router.backend.invokes.is_empty());
+        }
+
+        #[test]
         fn semantic_relaunch_keeps_a_live_sibling_pinned() {
             let mut router = router(NativeFake::new());
             let target = observed_save(&mut router);
