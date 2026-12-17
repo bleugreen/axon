@@ -5264,10 +5264,15 @@ mod tests {
             let outcome = ToolDispatcher::dispatch(
                 &mut router,
                 "invoke",
-                json!({"target":target,"name":"AXPress"}).as_object().unwrap(),
+                json!({"target":target,"name":"AXPress"})
+                    .as_object()
+                    .unwrap(),
             );
             assert!(!outcome.success);
-            assert_eq!(outcome.resolution.unwrap().status, axon_core::ResolutionStatus::Ambiguous);
+            assert_eq!(
+                outcome.resolution.unwrap().status,
+                axon_core::ResolutionStatus::Ambiguous
+            );
             assert!(router.backend.invokes.is_empty());
         }
 
