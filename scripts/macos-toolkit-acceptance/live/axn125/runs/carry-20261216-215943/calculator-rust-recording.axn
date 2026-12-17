@@ -1,0 +1,39 @@
+version: 2
+args: []
+actions:
+- id: a001
+  tool: click
+  target:
+    app: com.apple.calculator
+    point:
+      x: 652.0
+      y: 813.0
+  warnings:
+  - could not derive a canonical semantic target; recorded point fallback
+- id: a002
+  tool: click
+  target:
+    app: com.apple.calculator
+    point:
+      x: 706.0
+      y: 813.0
+  warnings:
+  - could not derive a canonical semantic target; recorded point fallback
+- id: a003
+  tool: click
+  target:
+    app: com.apple.calculator
+    point:
+      x: 544.0
+      y: 759.0
+  warnings:
+  - could not derive a canonical semantic target; recorded point fallback
+- id: a004
+  tool: click
+  target:
+    app: com.apple.calculator
+    point:
+      x: 706.0
+      y: 867.0
+  warnings:
+  - could not derive a canonical semantic target; recorded point fallback

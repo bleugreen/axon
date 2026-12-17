@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AXON_DAEMON_MANAGED_BY_LAUNCHD</key>
+		<string>1</string>
+		<key>AXON_SOCKET_PATH</key>
+		<string>/tmp/axon-qual125.sock</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>dev.axon.qual125.daemon</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/dev/AxonBench/axn125/rollback/Axon.app/Contents/MacOS/Axon</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-215943/logs/dev.axon.qual125.daemon.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-215943/logs/dev.axon.qual125.daemon.out.log</string>
+</dict>
+</plist>

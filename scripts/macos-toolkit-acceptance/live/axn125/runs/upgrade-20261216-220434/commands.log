@@ -1,0 +1,106 @@
+22:04:34 ok rpc /tmp/axon.sock health
+22:04:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:04:34 exit=0 /usr/bin/codesign -d -r- /Users/dev/AxonBench/axn125/rollback/Axon.app/Contents/MacOS/Axon
+22:04:34 exit=0 /usr/bin/codesign -d -r- /Applications/Axon.app/Contents/MacOS/Axon
+22:04:34 exit=0 /usr/bin/codesign --verify --deep --strict /Users/dev/AxonBench/axn125/rollback/Axon.app
+22:04:34 exit=0 /usr/sbin/spctl -a -t exec -vv /Users/dev/AxonBench/axn125/rollback/Axon.app
+22:04:34 exit=0 /usr/bin/codesign -d -r- /Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+22:04:50 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:04:50 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:04:50 exit=0 /usr/bin/csreq -r /var/folders/k1/44ywprj14nzfvvy_v3xy43g80000gn/T/tmpq0a0jojf.csreq -t
+22:04:50 exit=0 /bin/rm -rf /Users/dev/.local/lib/axon/0.4.0.installing
+22:04:50 exit=0 /bin/mkdir -p /Users/dev/.local/lib/axon/0.4.0.installing
+22:04:50 exit=0 /usr/bin/ditto /Users/dev/AxonBench/axn125/Axon.app /Users/dev/.local/lib/axon/0.4.0.installing/Axon.app
+22:04:50 exit=0 /bin/mv /Users/dev/.local/lib/axon/0.4.0.installing /Users/dev/.local/lib/axon/0.4.0
+22:04:50 ok write /Users/dev/.local/lib/axon/0.4.0/.axon-install-complete
+22:04:50 exit=0 /usr/bin/codesign --verify --deep --strict /Users/dev/.local/lib/axon/0.4.0/Axon.app
+22:04:51 exit=0 /Users/dev/.local/lib/axon/0.4.0/Axon.app/Contents/Resources/bin/axon daemon install
+22:04:51 ok rpc /tmp/axon.sock health
+22:04:51 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:04:51 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:04:51 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:04:51 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:04:51 exit=0 /usr/bin/csreq -r /var/folders/k1/44ywprj14nzfvvy_v3xy43g80000gn/T/tmpqg76k8u2.csreq -t
+22:04:51 exit=77 /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 22:04:50' --end '2026-12-16 22:04:51' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+22:04:51 exit=0 /usr/bin/sudo -n /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 22:04:50' --end '2026-12-16 22:04:51' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+22:06:39 exit=1 /usr/bin/pgrep -x Calculator
+22:06:39 exit=0 /usr/bin/open -b com.apple.calculator
+22:06:39 exit=0 /usr/bin/pgrep -x Calculator
+22:06:55 ok rpc /tmp/axon.sock recording.status
+22:07:02 ok rpc /tmp/axon.sock recording.status
+22:07:05 exit=0 /bin/ps -axo pid=,command=
+22:08:21 exit=0 /usr/bin/pgrep -x Calculator
+22:08:21 ok rpc /tmp/axon.sock look
+22:08:21 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:08:33 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:03 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:03 exit=0 /usr/bin/lsappinfo list
+22:09:03 exit=0 /usr/bin/open /Users/dev/.local/lib/axon/0.4.0/Axon.app
+22:09:03 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:04 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:09 exit=0 /bin/ps -axo pid=,command=
+22:09:09 ok rpc /tmp/axon.sock health
+22:09:19 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:19 exit=0 /usr/bin/lsappinfo list
+22:09:19 exit=0 /usr/bin/open /Users/dev/.local/lib/axon/0.4.0/Axon.app
+22:09:24 exit=0 /bin/ps -axo pid=,command=
+22:09:24 exit=0 /bin/ps -axo pid=,command=
+22:09:24 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:24 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:09:51 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:10:04 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:10:09 exit=0 /bin/ps -axo pid=,command=
+22:10:09 exit=0 /bin/ps -axo pid=,command=
+22:10:09 exit=0 /usr/bin/lsappinfo list
+22:10:33 exit=0 /Users/dev/.local/lib/axon/0.4.0/Axon.app/Contents/Resources/bin/axon shutdown
+22:10:33 exit=113 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:33 exit=113 /bin/launchctl print gui/501/dev.axon.menu
+22:10:33 exit=0 /Users/dev/.local/lib/axon/0.4.0/Axon.app/Contents/Resources/bin/axon start
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:10:33 ok rpc /tmp/axon.sock health
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:10:33 exit=0 /bin/kill -9 66004
+22:10:33 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:35 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:35 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:36 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:36 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:37 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:37 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:38 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:38 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:39 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:39 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:40 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:40 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:41 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:41 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:42 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:42 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:43 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:44 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:10:44 ok rpc /tmp/axon.sock health
+22:11:23 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:11:23 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:11:31 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:11:31 exit=0 /usr/bin/lsappinfo list
+22:11:31 exit=0 /usr/bin/open /Users/dev/.local/lib/axon/0.4.0/Axon.app
+22:11:31 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:11:32 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:11:37 exit=0 /bin/ps -axo pid=,command=
+22:11:37 ok rpc /tmp/axon.sock health
+22:12:06 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:12:06 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+22:12:34 ok rpc /tmp/axon.sock health
+22:12:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:12:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:12:34 exit=0 /bin/launchctl print gui/501/dev.axon.menu
+22:12:34 exit=0 /usr/bin/pkill -x Calculator
+22:12:34 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+22:12:34 exit=0 /bin/launchctl print gui/501/dev.axon.menu

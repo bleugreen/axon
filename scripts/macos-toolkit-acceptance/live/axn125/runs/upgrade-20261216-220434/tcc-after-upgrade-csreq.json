@@ -1,0 +1,14 @@
+[
+  {
+    "row": "user\tkTCCServiceAppleEvents\tcom.bleugreen.axon\t0\t2\tcom.apple.Safari",
+    "csreq": "identifier \"com.bleugreen.axon\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P"
+  },
+  {
+    "row": "system\tkTCCServiceAccessibility\tcom.bleugreen.axon\t0\t2\tUNUSED",
+    "csreq": "identifier \"com.bleugreen.axon\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P"
+  },
+  {
+    "row": "system\tkTCCServiceScreenCapture\tcom.bleugreen.axon\t0\t2\tUNUSED",
+    "csreq": "identifier \"com.bleugreen.axon\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P"
+  }
+]
