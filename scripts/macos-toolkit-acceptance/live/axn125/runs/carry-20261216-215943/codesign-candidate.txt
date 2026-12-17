@@ -1,0 +1,63 @@
+## codesign -dvvv
+$ /usr/bin/codesign -dvvv /Users/dev/AxonBench/axn125/Axon.app
+exit 0
+Executable=/Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+Identifier=com.bleugreen.axon
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=44638 flags=0x10000(runtime) hashes=1384+7 location=embedded
+Hash type=sha256 size=32
+CandidateCDHash sha256=823d0088e1683b75a9ad80699f9245945c28bc08
+CandidateCDHashFull sha256=823d0088e1683b75a9ad80699f9245945c28bc083df10aeaf584bb615ad656be
+Hash choices=sha256
+CMSDigest=823d0088e1683b75a9ad80699f9245945c28bc083df10aeaf584bb615ad656be
+CMSDigestType=2
+CDHash=823d0088e1683b75a9ad80699f9245945c28bc08
+Signature size=8990
+Authority=Developer ID Application: Mitchell Bryan Lewis (JBS95V8M7P)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 16, 2026 at 9:57:12 PM
+Notarization Ticket=stapled
+Info.plist entries=12
+TeamIdentifier=JBS95V8M7P
+Runtime Version=15.5.0
+Sealed Resources version=2 rules=13 files=11
+Internal requirements count=1 size=180
+
+## designated requirement
+$ /usr/bin/codesign -d -r- /Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+exit 0
+designated => identifier "com.bleugreen.axon" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P
+Executable=/Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+
+## entitlements
+$ /usr/bin/codesign -d --entitlements - /Users/dev/AxonBench/axn125/Axon.app
+exit 0
+[Dict]
+	[Key] com.apple.security.automation.apple-events
+	[Value]
+		[Bool] true
+Executable=/Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+
+## menu entitlements
+$ /usr/bin/codesign -d --entitlements - '/Users/dev/AxonBench/axn125/Axon.app/Contents/Library/Applications/Axon Menu.app'
+exit 0
+Executable=/Users/dev/AxonBench/axn125/Axon.app/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu
+
+## verify
+$ /usr/bin/codesign --verify --deep --strict /Users/dev/AxonBench/axn125/Axon.app
+exit 0
+
+## spctl
+$ /usr/sbin/spctl -a -t exec -vv /Users/dev/AxonBench/axn125/Axon.app
+exit 0
+/Users/dev/AxonBench/axn125/Axon.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Mitchell Bryan Lewis (JBS95V8M7P)
+
+## stapler
+$ /usr/bin/xcrun stapler validate /Users/dev/AxonBench/axn125/Axon.app
+exit 0
+Processing: /Users/dev/AxonBench/axn125/Axon.app
+The validate action worked!
+

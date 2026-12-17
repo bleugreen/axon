@@ -1,0 +1,1024 @@
+{
+  "app": {
+    "identifier": "com.apple.calculator",
+    "menuBars": [
+      {
+        "actions": [],
+        "childCount": 6,
+        "children": [
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 34.0,
+              "x": 10.0,
+              "y": 0.0
+            },
+            "name": "menu/apple",
+            "role": "AXMenuBarItem",
+            "title": "Apple"
+          },
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 87.0,
+              "x": 44.0,
+              "y": 0.0
+            },
+            "name": "menu/calculator",
+            "role": "AXMenuBarItem",
+            "title": "Calculator"
+          },
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 44.0,
+              "x": 131.0,
+              "y": 0.0
+            },
+            "name": "menu/edit",
+            "role": "AXMenuBarItem",
+            "title": "Edit"
+          },
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 50.0,
+              "x": 175.0,
+              "y": 0.0
+            },
+            "name": "menu/view",
+            "role": "AXMenuBarItem",
+            "title": "View"
+          },
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 69.0,
+              "x": 225.0,
+              "y": 0.0
+            },
+            "name": "menu/window",
+            "role": "AXMenuBarItem",
+            "title": "Window"
+          },
+          {
+            "actions": [
+              "AXPress"
+            ],
+            "childCount": 1,
+            "editable": false,
+            "enabled": true,
+            "focused": false,
+            "frame": {
+              "height": 30.0,
+              "width": 48.0,
+              "x": 294.0,
+              "y": 0.0
+            },
+            "name": "menu/help",
+            "role": "AXMenuBarItem",
+            "title": "Help"
+          }
+        ],
+        "editable": false,
+        "enabled": true,
+        "focused": false,
+        "frame": {
+          "height": 30.0,
+          "width": 1920.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "role": "AXMenuBar"
+      }
+    ],
+    "name": "Calculator",
+    "windows": [
+      {
+        "root": {
+          "actions": [],
+          "childCount": 5,
+          "children": [
+            {
+              "actions": [],
+              "childCount": 1,
+              "children": [
+                {
+                  "actions": [],
+                  "childCount": 1,
+                  "children": [
+                    {
+                      "actions": [],
+                      "childCount": 1,
+                      "children": [
+                        {
+                          "actions": [],
+                          "childCount": 22,
+                          "children": [
+                            {
+                              "actions": [],
+                              "childCount": 1,
+                              "children": [
+                                {
+                                  "actions": [],
+                                  "childCount": 0,
+                                  "children": [],
+                                  "editable": false,
+                                  "enabled": true,
+                                  "frame": {
+                                    "height": 26.0,
+                                    "width": 35.0,
+                                    "x": 695.0,
+                                    "y": 553.5
+                                  },
+                                  "name": "calculatorkeypadview/last-expression/1-2",
+                                  "role": "AXStaticText",
+                                  "value": "\u200e1\u200e+\u200e2"
+                                }
+                              ],
+                              "editable": false,
+                              "focused": false,
+                              "frame": {
+                                "height": 29.0,
+                                "width": 210.0,
+                                "x": 520.0,
+                                "y": 552.0
+                              },
+                              "identifier": "StandardResultView",
+                              "label": "Last Expression",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/last-expression",
+                              "role": "AXScrollArea"
+                            },
+                            {
+                              "actions": [],
+                              "childCount": 1,
+                              "children": [
+                                {
+                                  "actions": [],
+                                  "childCount": 0,
+                                  "children": [],
+                                  "editable": false,
+                                  "enabled": true,
+                                  "frame": {
+                                    "height": 36.0,
+                                    "width": 19.0,
+                                    "x": 711.0,
+                                    "y": 583.0
+                                  },
+                                  "name": "calculatorkeypadview/edit-field/3",
+                                  "role": "AXStaticText",
+                                  "value": "\u200e3"
+                                }
+                              ],
+                              "editable": false,
+                              "focused": false,
+                              "frame": {
+                                "height": 42.0,
+                                "width": 210.0,
+                                "x": 520.0,
+                                "y": 580.0
+                              },
+                              "identifier": "StandardInputView",
+                              "label": "Edit field",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/edit-field",
+                              "role": "AXScrollArea"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "Delete the last digit or operation entered (long press to delete all)",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 520.0,
+                                "y": 627.0
+                              },
+                              "identifier": "Delete",
+                              "label": "Delete",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/delete",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 574.0,
+                                "y": 627.0
+                              },
+                              "identifier": "AllClear",
+                              "label": "All Clear",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/all-clear",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 628.0,
+                                "y": 627.0
+                              },
+                              "identifier": "Percent",
+                              "label": "Percent",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/percent",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 682.0,
+                                "y": 627.0
+                              },
+                              "identifier": "Divide",
+                              "label": "Divide",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/divide",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 520.0,
+                                "y": 681.0
+                              },
+                              "identifier": "Seven",
+                              "label": "7",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/7",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 574.0,
+                                "y": 681.0
+                              },
+                              "identifier": "Eight",
+                              "label": "8",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/8",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 628.0,
+                                "y": 681.0
+                              },
+                              "identifier": "Nine",
+                              "label": "9",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/9",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 682.0,
+                                "y": 681.0
+                              },
+                              "identifier": "Multiply",
+                              "label": "Multiply",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/multiply",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 520.0,
+                                "y": 735.0
+                              },
+                              "identifier": "Four",
+                              "label": "4",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/4",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 574.0,
+                                "y": 735.0
+                              },
+                              "identifier": "Five",
+                              "label": "5",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/5",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 628.0,
+                                "y": 735.0
+                              },
+                              "identifier": "Six",
+                              "label": "6",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/6",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 682.0,
+                                "y": 735.0
+                              },
+                              "identifier": "Subtract",
+                              "label": "Subtract",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/subtract",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 520.0,
+                                "y": 789.0
+                              },
+                              "identifier": "One",
+                              "label": "1",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/1",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 574.0,
+                                "y": 789.0
+                              },
+                              "identifier": "Two",
+                              "label": "2",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/2",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 628.0,
+                                "y": 789.0
+                              },
+                              "identifier": "Three",
+                              "label": "3",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/3",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 682.0,
+                                "y": 789.0
+                              },
+                              "identifier": "Add",
+                              "label": "Add",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/add",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "Change sign of a value",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 520.0,
+                                "y": 843.0
+                              },
+                              "identifier": "Negate",
+                              "label": "Change Sign",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/change-sign",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 574.0,
+                                "y": 843.0
+                              },
+                              "identifier": "Zero",
+                              "label": "0",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/0",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 628.0,
+                                "y": 843.0
+                              },
+                              "identifier": "Decimal",
+                              "label": "Point",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/point",
+                              "role": "AXButton"
+                            },
+                            {
+                              "actions": [
+                                "AXPress"
+                              ],
+                              "childCount": 0,
+                              "children": [],
+                              "description": "",
+                              "editable": false,
+                              "enabled": true,
+                              "focused": false,
+                              "frame": {
+                                "height": 48.0,
+                                "width": 48.0,
+                                "x": 682.0,
+                                "y": 843.0
+                              },
+                              "identifier": "Equals",
+                              "label": "Equals",
+                              "name": "main-sidebarnavigationsplitview/calculatorkeypadview/equals",
+                              "role": "AXButton"
+                            }
+                          ],
+                          "editable": false,
+                          "enabled": true,
+                          "focused": true,
+                          "frame": {
+                            "height": 354.0,
+                            "width": 230.0,
+                            "x": 510.0,
+                            "y": 547.0
+                          },
+                          "identifier": "CalculatorKeypadView",
+                          "name": "calculator/main-sidebarnavigationsplitview/calculatorkeypadview",
+                          "role": "AXGroup"
+                        }
+                      ],
+                      "editable": false,
+                      "focused": false,
+                      "frame": {
+                        "height": 408.0,
+                        "width": 230.0,
+                        "x": 510.0,
+                        "y": 494.0
+                      },
+                      "role": "AXGroup",
+                      "subrole": "AXHostingView"
+                    }
+                  ],
+                  "editable": false,
+                  "focused": false,
+                  "frame": {
+                    "height": 408.0,
+                    "width": 230.0,
+                    "x": 510.0,
+                    "y": 494.0
+                  },
+                  "identifier": "main, SidebarNavigationSplitView",
+                  "name": "calculator/main-sidebarnavigationsplitview",
+                  "role": "AXSplitGroup"
+                }
+              ],
+              "editable": false,
+              "focused": false,
+              "frame": {
+                "height": 408.0,
+                "width": 230.0,
+                "x": 510.0,
+                "y": 494.0
+              },
+              "role": "AXGroup",
+              "subrole": "AXHostingView"
+            },
+            {
+              "actions": [],
+              "childCount": 2,
+              "children": [
+                {
+                  "actions": [
+                    "AXPress"
+                  ],
+                  "childCount": 0,
+                  "children": [],
+                  "editable": false,
+                  "enabled": true,
+                  "focused": false,
+                  "frame": {
+                    "height": 52.0,
+                    "width": 48.0,
+                    "x": 610.0,
+                    "y": 494.0
+                  },
+                  "identifier": "",
+                  "label": "Show Sidebar",
+                  "name": "calculator/show-sidebar",
+                  "role": "AXButton"
+                },
+                {
+                  "actions": [
+                    "AXPress"
+                  ],
+                  "childCount": 0,
+                  "children": [],
+                  "editable": false,
+                  "enabled": true,
+                  "focused": false,
+                  "frame": {
+                    "height": 52.0,
+                    "width": 44.0,
+                    "x": 692.0,
+                    "y": 494.0
+                  },
+                  "identifier": "Mode: basic; unitConversion: false",
+                  "label": "Mode",
+                  "name": "calculator/mode",
+                  "role": "AXButton"
+                }
+              ],
+              "editable": false,
+              "focused": false,
+              "frame": {
+                "height": 52.0,
+                "width": 230.0,
+                "x": 510.0,
+                "y": 494.0
+              },
+              "role": "AXToolbar"
+            },
+            {
+              "actions": [
+                "AXPress"
+              ],
+              "childCount": 0,
+              "children": [],
+              "editable": false,
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 16.0,
+                "width": 16.0,
+                "x": 528.0,
+                "y": 512.0
+              },
+              "role": "AXButton",
+              "subrole": "AXCloseButton"
+            },
+            {
+              "actions": [
+                "AXPress"
+              ],
+              "childCount": 1,
+              "children": [
+                {
+                  "actions": [],
+                  "childCount": 1,
+                  "children": [
+                    {
+                      "actions": [],
+                      "childCount": 0,
+                      "children": [],
+                      "editable": false,
+                      "focused": false,
+                      "frame": {
+                        "height": 14.0,
+                        "width": 14.0,
+                        "x": 575.0,
+                        "y": 513.0
+                      },
+                      "role": "AXGroup"
+                    }
+                  ],
+                  "editable": false,
+                  "focused": false,
+                  "frame": {
+                    "height": 14.0,
+                    "width": 14.0,
+                    "x": 575.0,
+                    "y": 513.0
+                  },
+                  "role": "AXGroup"
+                }
+              ],
+              "editable": false,
+              "enabled": false,
+              "focused": false,
+              "frame": {
+                "height": 16.0,
+                "width": 16.0,
+                "x": 574.0,
+                "y": 512.0
+              },
+              "role": "AXButton",
+              "subrole": "AXZoomButton"
+            },
+            {
+              "actions": [
+                "AXPress"
+              ],
+              "childCount": 0,
+              "children": [],
+              "editable": false,
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 16.0,
+                "width": 16.0,
+                "x": 551.0,
+                "y": 512.0
+              },
+              "role": "AXButton",
+              "subrole": "AXMinimizeButton"
+            }
+          ],
+          "editable": false,
+          "focused": false,
+          "frame": {
+            "height": 408.0,
+            "width": 230.0,
+            "x": 510.0,
+            "y": 494.0
+          },
+          "identifier": "main",
+          "name": "calculator",
+          "role": "AXWindow",
+          "subrole": "AXStandardWindow",
+          "title": "Calculator"
+        },
+        "title": "Calculator"
+      }
+    ]
+  },
+  "id": "s1",
+  "screenText": [
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 22.000007629394542,
+        "width": 42.00000381469727,
+        "x": 523.9999977926514,
+        "y": 509.99999596530273
+      },
+      "text": "\u2022 \u2022"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 38.00000000000001,
+        "x": 691.9999999055556,
+        "y": 559.9999999500001
+      },
+      "text": "1+2"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 24.000000000000007,
+        "width": 19.999999999999986,
+        "x": 709.9999999,
+        "y": 591.9999998
+      },
+      "text": "3"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 26.0,
+        "width": 23.99999999999999,
+        "x": 639.9999999,
+        "y": 639.9999998375
+      },
+      "text": "%"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 22.000000000000014,
+        "width": 31.999999999999993,
+        "x": 582.0,
+        "y": 639.9999998428572
+      },
+      "text": "AC"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 15.999999999999996,
+        "x": 587.9999999,
+        "y": 695.999999775
+      },
+      "text": "8"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 20.00000000000002,
+        "width": 13.999999999999996,
+        "x": 643.9999999,
+        "y": 695.9999998
+      },
+      "text": "9"
+    },
+    {
+      "confidence": 0.5,
+      "frame": {
+        "height": 20.00000000000002,
+        "width": 15.999999999999996,
+        "x": 535.9999999,
+        "y": 695.9999998333333
+      },
+      "text": "7"
+    },
+    {
+      "confidence": 0.30000001192092896,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 18.0,
+        "x": 695.9999998833333,
+        "y": 697.99999985
+      },
+      "text": "X"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 19.999999999999975,
+        "width": 16.00000000000001,
+        "x": 589.9999999,
+        "y": 749.9999998333334
+      },
+      "text": "5"
+    },
+    {
+      "confidence": 0.5,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 16.000000000000004,
+        "x": 535.9999998857143,
+        "y": 751.9999998714286
+      },
+      "text": "4"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 13.999999999999996,
+        "x": 643.9999999,
+        "y": 751.9999998714286
+      },
+      "text": "6"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 19.999999999999975,
+        "width": 16.00000000000001,
+        "x": 589.9999999,
+        "y": 803.9999998333333
+      },
+      "text": "2"
+    },
+    {
+      "confidence": 0.5,
+      "frame": {
+        "height": 19.999999999999975,
+        "width": 15.999999999999984,
+        "x": 643.9999998999999,
+        "y": 803.9999998333333
+      },
+      "text": "3"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 17.999999999999982,
+        "width": 13.999999999999998,
+        "x": 535.9999999166666,
+        "y": 805.99999985
+      },
+      "text": "1"
+    },
+    {
+      "confidence": 0.5,
+      "frame": {
+        "height": 20.00000000000002,
+        "width": 15.999999999999996,
+        "x": 587.9999999,
+        "y": 857.99999975
+      },
+      "text": "0"
+    },
+    {
+      "confidence": 1.0,
+      "frame": {
+        "height": 18.000003814697244,
+        "width": 20.00000381469726,
+        "x": 695.9999979783656,
+        "y": 859.99999796408
+      },
+      "text": "="
+    }
+  ],
+  "since": "obs-636f6d2e6170706c652e63616c63756c61746f72.7331.1178327110760760352"
+}
