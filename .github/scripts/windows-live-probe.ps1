@@ -1065,6 +1065,90 @@ function Start-DesktopDaemonTask {
     Start-ScheduledTask -TaskName $DesktopTaskName
 }
 
+function Get-ProbeInteractiveSession {
+    # Query the Terminal Services session table, not the SSH logon or a particular desktop shell.
+    if (-not ('AxonLiveProbe.Sessions' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace AxonLiveProbe {
+    public static class Sessions {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Session {
+            public int Id;
+            public IntPtr StationName;
+            public int State;
+        }
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", SetLastError = true)]
+        private static extern bool Enumerate(IntPtr server, int reserved, int version, out IntPtr buffer, out int count);
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
+        private static extern bool Query(IntPtr server, int session, int field, out IntPtr buffer, out int bytes);
+
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr buffer);
+
+        private static string ReadString(int session, int field) {
+            IntPtr buffer;
+            int bytes;
+            if (!Query(IntPtr.Zero, session, field, out buffer, out bytes))
+                throw new Win32Exception();
+            try { return Marshal.PtrToStringUni(buffer) ?? ""; }
+            finally { WTSFreeMemory(buffer); }
+        }
+
+        public static int? FindActive(string account) {
+            IntPtr buffer;
+            int count;
+            if (!Enumerate(IntPtr.Zero, 0, 1, out buffer, out count))
+                throw new Win32Exception();
+            try {
+                Win32Exception queryError = null;
+                int size = Marshal.SizeOf(typeof(Session));
+                for (int i = 0; i < count; i++) {
+                    var session = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
+                    if (session.Id == 0 || session.State != 0) continue; // WTSActive
+                    try {
+                        string user = ReadString(session.Id, 5); // WTSUserName
+                        if (user.Length == 0) continue;
+                        string domain = ReadString(session.Id, 7); // WTSDomainName
+                        if (String.Equals(domain + "\\" + user, account, StringComparison.OrdinalIgnoreCase))
+                            return session.Id;
+                    } catch (Win32Exception e) {
+                        queryError = e;
+                    }
+                }
+                if (queryError != null) throw queryError;
+                return null;
+            } finally { WTSFreeMemory(buffer); }
+        }
+    }
+}
+'@
+    }
+    [AxonLiveProbe.Sessions]::FindActive([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
+}
+
+function Write-ProbeTaskDiscoveryEvidence {
+    try {
+        $task = Get-ScheduledTask -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
+        Write-Note "$ProbeTaskName state=$($task.State) principal=$($task.Principal.UserId) logonType=$($task.Principal.LogonType) action=$($task.Actions.Execute) arguments=$($task.Actions.Arguments)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName state/action unavailable: $($_.Exception.Message)"
+    }
+    try {
+        $info = Get-ScheduledTaskInfo -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
+        Write-Note "$ProbeTaskName lastRunTime=$($info.LastRunTime.ToString('o')) lastTaskResult=$($info.LastTaskResult)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName last-run metadata unavailable: $($_.Exception.Message)"
+    }
+}
+
 function Register-ProbeTask {
     $action = New-ScheduledTaskAction -Execute $ProbeDaemonExecutable
     # `Interactive` is what puts the daemon on the logged-in desktop. This script runs in session 0
@@ -1624,6 +1708,21 @@ function Invoke-ProbeStage {
     $browser = $null
 
     try {
+        $sessionKnown = $false
+        try {
+            $sessionId = Get-ProbeInteractiveSession
+            $sessionKnown = $true
+        }
+        catch {
+            Write-Note "interactive session query inconclusive for $env:USERNAME on $env:COMPUTERNAME; attempting the probe: $($_.Exception.Message)"
+        }
+        if ($sessionKnown) {
+            if ($null -eq $sessionId) {
+                throw "no active interactive desktop session for $env:USERNAME on $env:COMPUTERNAME; ask the bench operator to sign in as $env:USERNAME on the Windows desktop and leave the session active"
+            }
+            Write-Note "active interactive desktop session $sessionId for $env:USERNAME on $env:COMPUTERNAME"
+        }
+
         # The probe's own registration, at its own name. `daemon install` is deliberately not used:
         # it writes the machine's name, which is what repointed this desktop's start-at-login
         # registration at a quarantined build and left it with nothing to start.
@@ -1642,7 +1741,8 @@ function Invoke-ProbeStage {
             Wait-Tick
         }
         if ($processes.Count -eq 0) {
-            throw "nothing is running $ProbeDaemonExecutable; $ProbeTaskName never launched the daemon under test"
+            Write-ProbeTaskDiscoveryEvidence
+            throw "expected image $ProbeDaemonExecutable was not observed before the discovery timeout for $ProbeTaskName"
         }
         if ($processes.Count -ne 1) {
             throw "$ProbeDaemonExecutable is running as pids $(($processes.ProcessId) -join ', '); an earlier run left one behind, and which of them answers the pipe is a guess"
