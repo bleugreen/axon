@@ -1,0 +1,59 @@
+## codesign -dvvv
+$ /usr/bin/codesign -dvvv /Applications/Axon.app
+exit 0
+Executable=/Applications/Axon.app/Contents/MacOS/Axon
+Identifier=com.bleugreen.axon
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=44734 flags=0x10000(runtime) hashes=1391+3 location=embedded
+Hash type=sha256 size=32
+CandidateCDHash sha256=06e7fe5b5cb5de1f06c72fc0f0d71547959498d3
+CandidateCDHashFull sha256=06e7fe5b5cb5de1f06c72fc0f0d71547959498d321ff3c6427423fbb5612327f
+Hash choices=sha256
+CMSDigest=06e7fe5b5cb5de1f06c72fc0f0d71547959498d321ff3c6427423fbb5612327f
+CMSDigestType=2
+CDHash=06e7fe5b5cb5de1f06c72fc0f0d71547959498d3
+Signature size=8989
+Authority=Developer ID Application: Mitchell Bryan Lewis (JBS95V8M7P)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Aug 16, 2026 at 12:08:01 PM
+Notarization Ticket=stapled
+Info.plist entries=12
+TeamIdentifier=JBS95V8M7P
+Runtime Version=14.0.0
+Sealed Resources version=2 rules=13 files=8
+Internal requirements count=1 size=180
+
+## designated requirement
+$ /usr/bin/codesign -d -r- /Applications/Axon.app/Contents/MacOS/Axon
+exit 0
+designated => identifier "com.bleugreen.axon" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P
+Executable=/Applications/Axon.app/Contents/MacOS/Axon
+
+## entitlements
+$ /usr/bin/codesign -d --entitlements - /Applications/Axon.app
+exit 0
+Executable=/Applications/Axon.app/Contents/MacOS/Axon
+
+## menu entitlements
+$ /usr/bin/codesign -d --entitlements - '/Applications/Axon.app/Contents/Library/Applications/Axon Menu.app'
+exit 1
+/Applications/Axon.app/Contents/Library/Applications/Axon Menu.app: No such file or directory
+
+## verify
+$ /usr/bin/codesign --verify --deep --strict /Applications/Axon.app
+exit 0
+
+## spctl
+$ /usr/sbin/spctl -a -t exec -vv /Applications/Axon.app
+exit 0
+/Applications/Axon.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Mitchell Bryan Lewis (JBS95V8M7P)
+
+## stapler
+$ /usr/bin/xcrun stapler validate /Applications/Axon.app
+exit 0
+Processing: /Applications/Axon.app
+The validate action worked!
+

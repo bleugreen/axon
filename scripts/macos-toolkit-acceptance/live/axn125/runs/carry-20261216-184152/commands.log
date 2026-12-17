@@ -1,0 +1,93 @@
+18:41:52 ok rpc /tmp/axon.sock health
+18:41:52 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+18:41:52 exit=0 /usr/bin/codesign -dvvv /Users/dev/AxonBench/axn125/Axon.app
+18:41:52 exit=0 /usr/bin/codesign -d -r- /Users/dev/AxonBench/axn125/Axon.app/Contents/MacOS/Axon
+18:41:52 exit=0 /usr/bin/codesign -d --entitlements - /Users/dev/AxonBench/axn125/Axon.app
+18:41:52 exit=0 /usr/bin/codesign -d --entitlements - '/Users/dev/AxonBench/axn125/Axon.app/Contents/Library/Applications/Axon Menu.app'
+18:41:52 exit=0 /usr/bin/codesign --verify --deep --strict /Users/dev/AxonBench/axn125/Axon.app
+18:41:52 exit=0 /usr/sbin/spctl -a -t exec -vv /Users/dev/AxonBench/axn125/Axon.app
+18:41:52 exit=0 /usr/bin/xcrun stapler validate /Users/dev/AxonBench/axn125/Axon.app
+18:41:52 exit=0 /usr/bin/codesign -dvvv /Applications/Axon.app
+18:41:52 exit=0 /usr/bin/codesign -d -r- /Applications/Axon.app/Contents/MacOS/Axon
+18:41:52 exit=0 /usr/bin/codesign -d --entitlements - /Applications/Axon.app
+18:41:52 exit=1 /usr/bin/codesign -d --entitlements - '/Applications/Axon.app/Contents/Library/Applications/Axon Menu.app'
+18:41:52 exit=0 /usr/bin/codesign --verify --deep --strict /Applications/Axon.app
+18:41:52 exit=0 /usr/sbin/spctl -a -t exec -vv /Applications/Axon.app
+18:41:52 exit=0 /usr/bin/xcrun stapler validate /Applications/Axon.app
+18:41:52 exit=0 /usr/bin/codesign -d -r- /Applications/Axon.app/Contents/MacOS/Axon
+18:41:52 exit=1 /usr/bin/pgrep -x Calculator
+18:41:52 exit=0 /usr/bin/open -b com.apple.calculator
+18:41:52 exit=0 /usr/bin/pgrep -x Calculator
+18:41:55 ok rpc /tmp/axon.sock look
+18:41:56 ok rpc /tmp/axon.sock invoke
+18:41:57 ok rpc /tmp/axon.sock invoke
+18:41:59 ok rpc /tmp/axon.sock invoke
+18:42:01 ok rpc /tmp/axon.sock invoke
+18:42:01 ok rpc /tmp/axon.sock save
+18:46:28 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:46:28 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:46:28 exit=0 /usr/bin/csreq -r /var/folders/k1/44ywprj14nzfvvy_v3xy43g80000gn/T/tmpyp6o96oo.csreq -t
+18:46:28 exit=0 /bin/mkdir -p /Users/dev/AxonBench/axn125/98c554d3dbbe7f2252709bbbd630cd6dc5ce7620-20261216-184152
+18:46:28 exit=0 /usr/bin/ditto /Users/dev/AxonBench/axn125/Axon.app /Users/dev/AxonBench/axn125/98c554d3dbbe7f2252709bbbd630cd6dc5ce7620-20261216-184152/Axon.app
+18:46:28 exit=0 /usr/bin/codesign --verify --deep --strict /Users/dev/AxonBench/axn125/98c554d3dbbe7f2252709bbbd630cd6dc5ce7620-20261216-184152/Axon.app
+18:46:28 exit=0 /usr/bin/plutil -lint /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.daemon.plist /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.menu.plist
+18:46:28 exit=3 /bin/launchctl bootout gui/501/dev.axon.qual125.daemon
+18:46:28 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:46:28 exit=0 /bin/launchctl bootstrap gui/501 /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.daemon.plist
+18:46:28 exit=3 /bin/launchctl bootout gui/501/dev.axon.qual125.menu
+18:46:29 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:46:29 exit=0 /bin/launchctl bootstrap gui/501 /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.menu.plist
+18:46:29 error=[Errno 61] Connection refused rpc /tmp/axon-qual125.sock health
+18:46:29 ok rpc /tmp/axon-qual125.sock health
+18:46:29 exit=0 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:46:29 exit=77 /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 18:46:29' --end '2026-12-16 18:46:29' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+18:46:30 exit=0 /usr/bin/sudo -n /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 18:46:29' --end '2026-12-16 18:46:29' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+18:48:40 exit=0 /usr/bin/pgrep -x Calculator
+18:48:41 ok rpc /tmp/axon-qual125.sock look
+18:48:41 ok rpc /tmp/axon-qual125.sock invoke
+18:48:41 ok rpc /tmp/axon-qual125.sock look
+18:48:41 ok rpc /tmp/axon-qual125.sock invoke
+18:48:42 ok rpc /tmp/axon-qual125.sock look
+18:48:42 ok rpc /tmp/axon-qual125.sock wait_for_value
+18:48:42 ok rpc /tmp/axon-qual125.sock wait_for_stability
+18:48:43 ok rpc /tmp/axon-qual125.sock run
+18:48:43 exit=0 /usr/bin/mdfind 'kMDItemDisplayName == '"'"'Example.app'"'"''
+18:48:43 ok rpc /tmp/axon-qual125.sock recording.start
+18:50:32 ok rpc /tmp/axon-qual125.sock recording.stop
+18:50:32 error=-32004 rpc /tmp/axon-qual125.sock debug.create
+18:50:32 error=-32004 rpc /tmp/axon-qual125.sock drag
+18:50:32 exit=0 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:50:32 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:50:32 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:50:32 exit=0 /usr/bin/codesign -d -r- /Users/dev/AxonBench/axn125/rollback/Axon.app/Contents/MacOS/Axon
+18:50:32 exit=0 /usr/bin/codesign -d -r- /Applications/Axon.app/Contents/MacOS/Axon
+18:50:32 exit=0 /usr/bin/codesign --verify --deep --strict /Users/dev/AxonBench/axn125/rollback/Axon.app
+18:50:33 exit=0 /usr/sbin/spctl -a -t exec -vv /Users/dev/AxonBench/axn125/rollback/Axon.app
+18:50:33 exit=0 /bin/launchctl bootout gui/501/dev.axon.qual125.menu
+18:50:33 exit=0 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:50:33 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:50:33 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:50:33 exit=0 /bin/launchctl bootout gui/501/dev.axon.qual125.daemon
+18:50:33 exit=0 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:50:34 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:50:34 exit=0 /usr/bin/plutil -lint /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.daemon.plist
+18:50:34 exit=3 /bin/launchctl bootout gui/501/dev.axon.qual125.daemon
+18:50:34 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:50:34 exit=0 /bin/launchctl bootstrap gui/501 /Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/launchd/dev.axon.qual125.daemon.plist
+18:50:34 error=[Errno 61] Connection refused rpc /tmp/axon-qual125.sock health
+18:50:34 ok rpc /tmp/axon-qual125.sock health
+18:50:34 exit=0 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:50:34 exit=0 /bin/launchctl bootout gui/501/dev.axon.qual125.daemon
+18:50:34 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.daemon
+18:50:34 exit=0 /usr/bin/sqlite3 -separator '	' '/Users/dev/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:50:34 exit=0 /usr/bin/sqlite3 -separator '	' '/Library/Application Support/com.apple.TCC/TCC.db' 'select service, client, client_type, auth_value, coalesce(indirect_object_identifier,'"'"''"'"'), last_modified, hex(csreq) from access order by service, client, indirect_object_identifier;'
+18:50:34 exit=0 /usr/bin/csreq -r /var/folders/k1/44ywprj14nzfvvy_v3xy43g80000gn/T/tmpo8ftpb_i.csreq -t
+18:50:34 exit=77 /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 18:46:28' --end '2026-12-16 18:50:34' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+18:50:35 exit=0 /usr/bin/sudo -n /usr/bin/log show --style ndjson --info --debug --start '2026-12-16 18:46:28' --end '2026-12-16 18:50:34' --predicate 'subsystem == "com.apple.TCC" OR subsystem == "com.apple.replayd"'
+18:52:20 ok rpc /tmp/axon.sock health
+18:52:20 exit=0 /bin/launchctl print gui/501/dev.axon.daemon
+18:52:20 exit=3 /bin/launchctl bootout gui/501/dev.axon.qual125.menu
+18:52:20 exit=3 /bin/launchctl bootout gui/501/dev.axon.qual125.daemon
+18:52:20 exit=0 /usr/bin/pkill -x Calculator
+18:52:20 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.menu
+18:52:20 exit=113 /bin/launchctl print gui/501/dev.axon.qual125.daemon
