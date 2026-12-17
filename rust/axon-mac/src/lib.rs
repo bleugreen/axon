@@ -5267,6 +5267,7 @@ mod tests {
             .unwrap_err();
             assert!(err.message.contains("undeclared arg reference"));
             assert!(router.semantic_names.replay_locator(&wire).is_none());
+            router.backend.snapshot.app.windows[0].root.children[1].value = None;
 
             let look = ok(
                 &mut router,
@@ -5333,7 +5334,11 @@ mod tests {
                 router.snapshot.as_ref().unwrap().app.process_id,
                 Some(REPLACEMENT_PID as u32)
             );
-            let wire = serde_json::from_value(target).unwrap();
+            let names = axon_core::SemanticNameDeriver::derive(router.snapshot.as_ref().unwrap());
+            let wire = axon_core::WireElementTarget {
+                app: "TextEdit".into(),
+                name: names[0].name.clone(),
+            };
             let SemanticSelection::Selected(context) = router.semantic_names.select(&wire) else {
                 panic!("replacement page must register its parent");
             };
