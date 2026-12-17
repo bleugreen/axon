@@ -954,6 +954,10 @@ impl ScreenshotUnavailable {
                 reason,
             },
             BackendError::CapabilityReason { code, reason, .. } => Self { code, reason },
+            BackendError::ApplicationNotFound => Self {
+                code: "capture-failed",
+                reason: "application not found".into(),
+            },
             BackendError::Operation { message, .. }
             | BackendError::StaleHandle { message, .. }
             | BackendError::ActionFailed { message, .. } => Self {
