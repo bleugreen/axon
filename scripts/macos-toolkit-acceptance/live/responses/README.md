@@ -17,4 +17,7 @@ Run `python3 scripts/test-macos-live-filters.py` with jq installed. It imports
 the same `probe.jq` used by the macOS live workflow and exercises diagnostics,
 extractions, positive and negative predicates, and a mutation restoring the
 old Swift tree path. Workflow simulations assemble these responses to test
-request ordering and diagnostics; they do not prove desktop behavior.
+request ordering and diagnostics; they do not prove desktop behavior. The
+replay check uses the recorded `flow1-replay` response in `../axn230/transcript.jsonl`
+to verify failed trace diagnostics, and flips the batch outcome to exercise the
+same workflow's success path.

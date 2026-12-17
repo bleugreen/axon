@@ -198,6 +198,34 @@ print(json.dumps(json.loads((pathlib.Path(os.environ["FIXTURES"]) / (name + ".js
             requests = [json.loads(line) for line in log.read_text().splitlines()]
             return result, requests
 
+    def test_replay_checks_the_recorded_batch_envelope(self):
+        helper = runpy.run_path(str(REPO / "scripts/test-macos-live-recovery"))
+        body = helper["run_block"](helper["job_lines"](
+            (REPO / ".github/workflows/live.yml").read_text(), "macos"),
+            "Capture, resolve, act, and verify")
+        start = body.index("replay=\"$PWD/")
+        end = body.index("# A shortcut, delivered and acted on.", start)
+        script = "set -euo pipefail\nreplay_cli() { printf '%s' \"$RESPONSE\"; }\n" + body[start:end]
+
+        transcript = (LIVE / "axn230/transcript.jsonl").read_text().splitlines()
+        recorded = next(row["response"] for row in map(json.loads, transcript)
+                        if (row.get("response") or {}).get("id") == "flow1-replay")
+        successful = copy.deepcopy(recorded)
+        successful["result"]["batch"].update(success=True, trace=[])
+        for document, expected in [(recorded, 1), (successful, 0)]:
+            with self.subTest(expected_exit=expected):
+                result = subprocess.run([helper["BASH"], "-c", script], cwd=REPO, text=True,
+                    capture_output=True, timeout=10,
+                    env={**os.environ, "cli": "replay_cli", "RESPONSE": json.dumps(document)})
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    diagnostic = json.loads(result.stdout.split("\n", 1)[1])
+                    self.assertIs(diagnostic["success"], False)
+                    self.assertEqual(diagnostic["failed"][0]["index"], 0)
+                    self.assertEqual(diagnostic["failed"][0]["error"], "action failed")
+                else:
+                    self.assertRegex(result.stdout, r"replayed .*calculator-swift-0\.3\.6\.axn successfully")
+
     def test_recorded_retention_failure_reaches_precise_diagnostic(self):
         for captures in [
             ["look-full", "look-shallow", "child-page-after-full", "invoke-clear-after-full"],

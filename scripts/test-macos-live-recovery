@@ -615,9 +615,37 @@ def main() -> int:
           expect=["dev.axon.menubar", "does not name"],
           forbid=["axon shutdown", f"launchctl bootout {menu}"],
           loaded=both, STUB_STATUS=status_doc(jobs=(daemon, "dev.axon.menubar")))
-    check("park", park, "refuses to stop the daemon under a menu that will not unload", 1,
-          expect=["is still loaded after bootout"], forbid=["axon shutdown"],
-          want_loaded=[daemon, menu], loaded=both, STUB_BOOTOUT_STICKY=menu)
+    menu_delay_var = "STUB_BOOTOUT_DELAY_" + menu.replace(".", "_")
+
+    def menu_wait_counts(prints, sleeps):
+        def inspect():
+            calls = (harness.root / "calls.log").read_text().splitlines()
+            bootout = f"launchctl bootout {menu}"
+            if calls.count(bootout) != 1:
+                return [f"expected one {bootout!r}, got {calls.count(bootout)}"]
+            after_bootout = calls[calls.index(bootout) + 1:]
+            return [f"{entry!r} happened {after_bootout.count(entry)} times, wanted {wanted}"
+                    for entry, wanted in ((f"launchctl print {menu}", prints),
+                                          ("sleep 0.25", sleeps))
+                    if after_bootout.count(entry) != wanted]
+        return inspect
+
+    for delay in (3, 40):
+        check("park", park, f"waits for menu absence before shutdown ({delay} retries)", 0,
+              expect=[f"bootout exit status 0; {delay + 1} polls"],
+              order=[f"launchctl bootout {menu}", f"launchctl unloaded {menu}", "axon shutdown"],
+              want_unloaded=[daemon, menu], loaded=both,
+              inspect=menu_wait_counts(delay + 1, delay), **{menu_delay_var: delay})
+
+    check("park", park, "refuses to stop the daemon when menu bootout fails", 1,
+          expect=["is still loaded after bootout", "bootout exit status 5; 41 polls"],
+          forbid=["axon shutdown"], want_loaded=[daemon, menu], loaded=both,
+          inspect=menu_wait_counts(41, 40), STUB_BOOTOUT_STICKY=menu)
+    check("park", park, "bounds a successful menu bootout that never unloads", 1,
+          expect=["is still loaded after bootout", "10 s", "bootout exit status 0; 41 polls",
+                  "AXON_DAEMON_WAS_LOADED=true", "AXON_MENU_WAS_LOADED=true"],
+          forbid=["axon shutdown"], want_loaded=[daemon, menu], loaded=both,
+          inspect=menu_wait_counts(41, 40), STUB_BOOTOUT_NEVER_UNLOAD=menu)
     check("park", park, "confirms the desktop's daemon process is gone after shutdown", 0,
           expect=["the desktop's daemon (pid 4242) has exited"],
           order=["axon shutdown", "ps -p 4242"], want_unloaded=[daemon, menu], loaded=both)

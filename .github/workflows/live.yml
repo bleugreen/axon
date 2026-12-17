@@ -126,11 +126,22 @@ jobs:
           # vanished is what such a crash looks like. A label that is not loaded is the expected
           # answer on a desktop without a menu, so the bootout is tolerated and its outcome is
           # checked instead.
-          launchctl bootout "gui/$uid/$AXON_MENU_AGENT_LABEL" >/dev/null 2>&1 || true
-          if launchctl print "gui/$uid/$AXON_MENU_AGENT_LABEL" >/dev/null 2>&1; then
-            echo "::error::$AXON_MENU_AGENT_LABEL is still loaded after bootout; refusing to stop the daemon underneath a menu this job could not park"
-            exit 1
-          fi
+          menu_target="gui/$uid/$AXON_MENU_AGENT_LABEL"
+          menu_bootout_status=0
+          launchctl bootout "$menu_target" >/dev/null 2>&1 || menu_bootout_status=$?
+
+          # A successful bootout can return before launchd removes the label.
+          menu_polls=1
+          while launchctl print "$menu_target" >/dev/null 2>&1; do
+            if [ "$menu_polls" -eq 41 ]; then
+              echo "$menu_target bootout exit status $menu_bootout_status; $menu_polls polls"
+              echo "::error::$AXON_MENU_AGENT_LABEL is still loaded after bootout and a 10 s wait; refusing to stop the daemon underneath a menu this job could not park"
+              exit 1
+            fi
+            sleep 0.25
+            menu_polls=$((menu_polls + 1))
+          done
+          echo "$menu_target bootout exit status $menu_bootout_status; $menu_polls polls"
 
           # The build under test does the stopping, and deliberately not the installed
           # `/opt/homebrew/bin/axon`: a runner's installed CLI is whichever release it last
@@ -553,9 +564,9 @@ jobs:
           fi
           replay_status=0
           replay_output="$("$cli" run "$replay" 2>&1)" || replay_status=$?
-          if [[ "$replay_status" != 0 ]] || ! printf '%s' "$replay_output" | jq -e '.error == null and .result.success == true' >/dev/null 2>&1; then
+          if [[ "$replay_status" != 0 ]] || ! printf '%s' "$replay_output" | jq -e '.error == null and .result.batch.success == true' >/dev/null 2>&1; then
             echo "::error::replaying $replay failed (exit $replay_status)"
-            printf '%s\n' "$replay_output" | jq '{error, success: .result.success, failed: [.result.trace[]? | select(.success != true) | {index, tool, error}]}' 2>/dev/null \
+            printf '%s\n' "$replay_output" | jq '{error, success: .result.batch.success, failed: [.result.batch.trace[]? | select(.success != true) | {index, tool, error}]}' 2>/dev/null \
               || printf '%.2000s\n' "$replay_output"
             exit 1
           fi
