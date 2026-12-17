@@ -1834,7 +1834,11 @@ impl<
                 // Another capture may invalidate the handle even after the ownership query.
                 // Retry once against fresh process-pinned evidence; never retry operational errors.
                 let (handle, _) = self.resolve(params)?;
-                let app = &self.snapshot.as_ref().expect("resolution stores its snapshot").app;
+                let app = &self
+                    .snapshot
+                    .as_ref()
+                    .expect("resolution stores its snapshot")
+                    .app;
                 app_identity = (app.name.clone(), app.process_id, app.identifier.clone());
                 self.backend
                     .capture_child_page(&handle, page_request())
@@ -3989,7 +3993,10 @@ mod tests {
                 snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
-                if let Some(save) = snapshot.app.windows.first_mut()
+                if let Some(save) = snapshot
+                    .app
+                    .windows
+                    .first_mut()
                     .and_then(|window| window.root.children.get_mut(1))
                     && save.value.as_deref() == Some("mark-capture")
                 {
@@ -5251,8 +5258,12 @@ mod tests {
             router.backend.capture_denied = false;
 
             let invalid = json!({"tool":"type","value":"{{undeclared}}"});
-            let err = call(&mut router, "run", json!({"dryRun":true,"actions":[action,invalid]}))
-                .unwrap_err();
+            let err = call(
+                &mut router,
+                "run",
+                json!({"dryRun":true,"actions":[action,invalid]}),
+            )
+            .unwrap_err();
             assert!(err.message.contains("undeclared arg reference"));
             assert!(router.semantic_names.replay_locator(&wire).is_none());
 
@@ -5284,10 +5295,14 @@ mod tests {
             let mut router = router(NativeFake::new());
             relaunch(&mut router.backend);
             for app in [TEXTEDIT.to_string(), format!("pid:{TEXTEDIT}")] {
-                let result = ok(&mut router, "run", json!({"actions":[{
-                    "tool":"invoke","name":"AXPress",
-                    "target":{"app":app,"name":"save","locator":{"role":"AXButton"}}
-                }]}));
+                let result = ok(
+                    &mut router,
+                    "run",
+                    json!({"actions":[{
+                        "tool":"invoke","name":"AXPress",
+                        "target":{"app":app,"name":"save","locator":{"role":"AXButton"}}
+                    }]}),
+                );
                 assert_eq!(result["batch"]["success"], false, "{result}");
                 assert_eq!(
                     result["batch"]["trace"][0]["error"],
@@ -5295,7 +5310,13 @@ mod tests {
                 );
             }
             assert_eq!(router.backend.capture_queries.len(), 2);
-            assert!(router.backend.capture_queries.iter().all(|query| query.process_id == Some(TEXTEDIT as u32)));
+            assert!(
+                router
+                    .backend
+                    .capture_queries
+                    .iter()
+                    .all(|query| query.process_id == Some(TEXTEDIT as u32))
+            );
             assert!(router.backend.invokes.is_empty());
         }
 
