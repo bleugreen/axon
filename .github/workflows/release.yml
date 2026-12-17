@@ -360,7 +360,21 @@ jobs:
         run: ./scripts/check-sdk-python-package dist/sdk-python
 
       - name: Build and inspect the npm package
-        run: ./scripts/check-sdk-ts-package dist/sdk-ts
+        run: ./scripts/check-sdk-ts-package dist
+
+      # Match the publisher's runtime after the Node 20 consumer check. This job has no
+      # registry credentials or OIDC permission, and offline dry-run cannot upload.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Dry-run npm publish from the local tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          echo "node $(node --version), npm $(npm --version)"
+          # Without ./ npm can interpret dist/<tarball> as GitHub shorthand.
+          npm publish --dry-run --offline "./dist/axon-cmd-$VERSION.tgz"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -371,7 +385,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-ts
-          path: dist/sdk-ts
+          path: dist/axon-cmd-${{ needs.version.outputs.version }}.tgz
           if-no-files-found: error
 
   # PyPI trusted publishing: the job proves who it is with a GitHub OIDC token and PyPI mints a
@@ -516,7 +530,7 @@ jobs:
         if: steps.state.outputs.upload == 'true'
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: npm publish "dist/axon-cmd-$VERSION.tgz"
+        run: npm publish "./dist/axon-cmd-$VERSION.tgz"
 
       - name: Verify npm serves what was built
         env:
