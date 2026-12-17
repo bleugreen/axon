@@ -881,7 +881,8 @@ impl SemanticNameRegistry {
             .and_then(|record| record.app.clone())
             .or_else(|| {
                 let pid = process_id?;
-                self.processes.values()
+                self.processes
+                    .values()
                     .find(|entry| entry.app.process_id == Some(pid))
                     .map(|entry| entry.app.clone())
             });

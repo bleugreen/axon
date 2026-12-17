@@ -2238,7 +2238,11 @@ impl<
         let pinned_pid = address.process_id.or(context.process_id());
         let initial_query = pinned_pid.map_or_else(
             || address.clone(),
-            |pid| AppQuery { process_id: Some(pid), name: None, identifier: None },
+            |pid| AppQuery {
+                process_id: Some(pid),
+                name: None,
+                identifier: None,
+            },
         );
         let (live, replacement) = match self.backend.capture(&initial_query) {
             Ok(live) => (live, None),
@@ -2267,7 +2271,8 @@ impl<
         if let Some(replacement) = &replacement
             && lookup.is_ok()
         {
-            self.semantic_names.replace_replay_binding(&context, replacement);
+            self.semantic_names
+                .replace_replay_binding(&context, replacement);
         }
         self.snapshot = Some(live);
         lookup
@@ -2279,8 +2284,7 @@ impl<
         if let Some(healed_path) = prepared.healed_path {
             runner = runner.with_healed_output(prepared.source_path.clone(), healed_path);
         }
-        let result = runner
-            .run(&prepared.document, &prepared.arg_values, prepared.options);
+        let result = runner.run(&prepared.document, &prepared.arg_values, prepared.options);
         self.semantic_names.clear_replay_locators();
         let result = result.map_err(|e| rpc_error(-32602, e.to_string()))?;
         serde_json::to_value(RunEnvelope { batch: result }).map_err(internal_error)
@@ -2315,12 +2319,13 @@ impl<
             app: app.into(),
             name: name.into(),
         };
-        let process_id = query_for_app(app).process_id.or_else(|| {
-            match self.semantic_names.select(&target) {
-                SemanticSelection::Selected(context) => context.process_id(),
-                _ => None,
-            }
-        });
+        let process_id =
+            query_for_app(app)
+                .process_id
+                .or_else(|| match self.semantic_names.select(&target) {
+                    SemanticSelection::Selected(context) => context.process_id(),
+                    _ => None,
+                });
         self.semantic_names.register_replay_locator_for_process(
             target,
             locator.clone(),
@@ -3960,11 +3965,13 @@ mod tests {
                     match (matches.next(), matches.next()) {
                         (Some(entry), None) => *entry,
                         (None, _) => return Err(axon_core::BackendError::ApplicationNotFound),
-                        _ => return Err(axon_core::BackendError::Operation {
-                            operation: "capture".into(),
-                            message: "application query is ambiguous".into(),
-                            diagnostic: None,
-                        }),
+                        _ => {
+                            return Err(axon_core::BackendError::Operation {
+                                operation: "capture".into(),
+                                message: "application query is ambiguous".into(),
+                                diagnostic: None,
+                            });
+                        }
                     }
                 };
                 self.capture_sequence += 1;
@@ -4093,7 +4100,8 @@ mod tests {
                     .expect("invoke needs active capture")
                     .index_for_handle(target)
                     .expect("invoke must reject stale cache handles");
-                self.invoked_pids.push(self.last_capture.as_ref().unwrap().app.process_id);
+                self.invoked_pids
+                    .push(self.last_capture.as_ref().unwrap().app.process_id);
                 self.invoked_handles.push(target.clone());
                 self.invokes.push(action.into());
                 self.invoke_outcome.clone()
@@ -5076,7 +5084,11 @@ mod tests {
         const REPLACEMENT_PID: i32 = 9001;
 
         fn relaunch(fake: &mut NativeFake) {
-            fake.apps.iter_mut().find(|app| app.0 == TEXTEDIT).unwrap().0 = REPLACEMENT_PID;
+            fake.apps
+                .iter_mut()
+                .find(|app| app.0 == TEXTEDIT)
+                .unwrap()
+                .0 = REPLACEMENT_PID;
         }
 
         #[test]
@@ -5089,10 +5101,16 @@ mod tests {
             assert_eq!(router.backend.invoked_pids, [Some(REPLACEMENT_PID as u32)]);
             let live = router.snapshot.as_ref().unwrap();
             assert_ne!(old_id, live.id);
-            assert!(live.index_for_handle(&router.backend.invoked_handles[0]).is_ok());
+            assert!(
+                live.index_for_handle(&router.backend.invoked_handles[0])
+                    .is_ok()
+            );
             let queries = &router.backend.capture_queries;
             assert_eq!(queries[queries.len() - 2].process_id, Some(TEXTEDIT as u32));
-            assert_eq!(queries.last().unwrap().identifier.as_deref(), Some("com.apple.TextEdit"));
+            assert_eq!(
+                queries.last().unwrap().identifier.as_deref(),
+                Some("com.apple.TextEdit")
+            );
         }
 
         #[test]
@@ -5105,19 +5123,36 @@ mod tests {
                     "bare" => target["app"] = json!(TEXTEDIT.to_string()),
                     "prefixed" => target["app"] = json!(format!("pid:{TEXTEDIT}")),
                     "missing" => router.backend.apps.retain(|app| app.0 != REPLACEMENT_PID),
-                    "ambiguous" => router.backend.apps.push((9002, "TextEdit", "com.apple.TextEdit")),
+                    "ambiguous" => {
+                        router
+                            .backend
+                            .apps
+                            .push((9002, "TextEdit", "com.apple.TextEdit"))
+                    }
                     "denied" => router.backend.capture_denied = true,
                     _ => unreachable!(),
                 }
                 let before = router.backend.capture_queries.len();
                 let outcome = ToolDispatcher::dispatch(
-                    &mut router, "invoke", json!({"target":target,"name":"AXPress"}).as_object().unwrap(),
+                    &mut router,
+                    "invoke",
+                    json!({"target":target,"name":"AXPress"})
+                        .as_object()
+                        .unwrap(),
                 );
                 assert!(!outcome.success, "{case}");
                 assert!(outcome.resolution.is_none(), "{case}");
                 assert!(router.backend.invokes.is_empty(), "{case}");
                 let attempts = &router.backend.capture_queries[before..];
-                assert_eq!(attempts.len(), if matches!(case, "missing" | "ambiguous") { 2 } else { 1 }, "{case}");
+                assert_eq!(
+                    attempts.len(),
+                    if matches!(case, "missing" | "ambiguous") {
+                        2
+                    } else {
+                        1
+                    },
+                    "{case}"
+                );
                 assert_eq!(attempts[0].process_id, Some(TEXTEDIT as u32));
             }
         }
@@ -5126,10 +5161,16 @@ mod tests {
         fn semantic_relaunch_keeps_a_live_sibling_pinned() {
             let mut router = router(NativeFake::new());
             let target = observed_save(&mut router);
-            router.backend.apps.push((REPLACEMENT_PID, "TextEdit", "com.apple.TextEdit"));
+            router
+                .backend
+                .apps
+                .push((REPLACEMENT_PID, "TextEdit", "com.apple.TextEdit"));
             invoke_observed_save(&mut router, target);
             assert_eq!(router.backend.invoked_pids, [Some(TEXTEDIT as u32)]);
-            assert_eq!(router.backend.capture_queries.last().unwrap().process_id, Some(TEXTEDIT as u32));
+            assert_eq!(
+                router.backend.capture_queries.last().unwrap().process_id,
+                Some(TEXTEDIT as u32)
+            );
         }
 
         #[test]
