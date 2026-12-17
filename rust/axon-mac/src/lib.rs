@@ -5201,7 +5201,7 @@ mod tests {
                     assert_eq!(step["success"], true);
                     assert_eq!(step["targetResolution"]["status"], "unique");
                     assert_eq!(
-                        step["targetResolution"]["observedLocator"]["value"]["value"],
+                        step["targetResolution"]["observedLocator"]["value"]["exact"],
                         capture
                     );
                     assert_eq!(
