@@ -3982,8 +3982,10 @@ mod tests {
                 snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
-                let save = &mut snapshot.app.windows[0].root.children[1];
-                if save.value.as_deref() == Some("mark-capture") {
+                if let Some(save) = snapshot.app.windows.first_mut()
+                    .and_then(|window| window.root.children.get_mut(1))
+                    && save.value.as_deref() == Some("mark-capture")
+                {
                     save.value = Some(snapshot.id.0.clone());
                 }
                 if self.deep_paging {
