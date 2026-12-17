@@ -94,6 +94,8 @@ pub struct CapabilityInfo {
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum BackendError {
+    #[error("operation capture failed: application not found")]
+    ApplicationNotFound,
     #[error("capability {capability:?} is unavailable: {reason}")]
     Capability {
         capability: Capability,

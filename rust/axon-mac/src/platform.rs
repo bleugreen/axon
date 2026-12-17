@@ -798,7 +798,7 @@ fn resolve_running(
         (None, _) if enumerated_nothing && access == AxAccess::Denied => {
             Err(accessibility_revoked(Capability::Capture))
         }
-        (None, _) => Err(op("capture", "application not found")),
+        (None, _) => Err(BackendError::ApplicationNotFound),
         (Some(_), Some(_)) => Err(op("capture", "application query is ambiguous")),
     }
 }
@@ -937,7 +937,7 @@ impl MacBackend {
     fn resolve_process(&self, app: &AppQuery) -> Result<Option<RunningApplication>, BackendError> {
         match self.resolve(app) {
             Ok(application) => Ok(Some(application)),
-            Err(BackendError::Operation { .. }) => Ok(None),
+            Err(BackendError::ApplicationNotFound | BackendError::Operation { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }

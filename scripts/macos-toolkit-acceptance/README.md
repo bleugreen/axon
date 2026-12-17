@@ -359,3 +359,23 @@ that works is always the one taken.
 scroll, or a different delivery variant — including a different event source or a different down/up
 construction, which is why every row records the exact variant it measured. A variant nobody
 measured is a variant nobody measured.
+
+## Signed Calculator relaunch probe
+
+On the native bench, use a notarized release candidate under private daemon
+labels. With Calculator closed, start a fresh private daemon for each trial and
+pass its Unix socket path to the probe. From the repository root:
+
+```sh
+python3 scripts/macos-toolkit-acceptance/live/calculator-relaunch.py \
+  "$AXON_SOCKET" scripts/macos-toolkit-acceptance/live/axn125/calculator-swift-0.3.6.axn \
+  --mode replay
+```
+
+Run five trials each in `replay` and `invoke` mode. The replay must dispatch all
+four recorded presses, show 3, and accept a plain invoke of the first name after
+a fresh look. The isolated invoke must show 1. Run `never-looked` on a fresh
+daemon as a control after a prior trial has returned Calculator to All Clear.
+Do not send setup looks to the control daemon. The probe prints one JSON row
+per trial and verifies All Clear before quitting Calculator. Save the rows
+alongside the candidate revision and release build identity.

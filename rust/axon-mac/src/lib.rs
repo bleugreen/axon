@@ -108,6 +108,8 @@ const NO_FOREGROUND_TRANSACTION: &str = "this backend cannot capture the foregro
 pub struct Router<B> {
     backend: B,
     snapshot: Option<Snapshot>,
+    replay_resolution: Option<axon_core::TargetResolution>,
+    tracing_dispatch: bool,
     semantic_names: SemanticNameRegistry,
     /// Every app observation this daemon returned, by the `since` token it returned with it.
     observations: HashMap<String, RetainedObservation>,
@@ -538,6 +540,8 @@ impl<
         Self {
             backend,
             snapshot: None,
+            replay_resolution: None,
+            tracing_dispatch: false,
             semantic_names: SemanticNameRegistry::default(),
             observations: HashMap::new(),
             observation_sequence: axon_core::observation_sequence_origin(),
@@ -1819,12 +1823,23 @@ impl<
             } else {
                 None
             };
+            let mut app_identity = (
+                context.app_name().to_owned(),
+                context.process_id(),
+                context.app_identifier().map(str::to_owned),
+            );
             let page = if let Some(page) = retained_page {
                 page
             } else {
                 // Another capture may invalidate the handle even after the ownership query.
                 // Retry once against fresh process-pinned evidence; never retry operational errors.
                 let (handle, _) = self.resolve(params)?;
+                let app = &self
+                    .snapshot
+                    .as_ref()
+                    .expect("resolution stores its snapshot")
+                    .app;
+                app_identity = (app.name.clone(), app.process_id, app.identifier.clone());
                 self.backend
                     .capture_child_page(&handle, page_request())
                     .map_err(|error| {
@@ -1847,9 +1862,9 @@ impl<
             let snapshot = Snapshot {
                 id: page.snapshot.clone(),
                 app: axon_core::Application {
-                    name: context.app_name().to_owned(),
-                    process_id: context.process_id(),
-                    identifier: context.app_identifier().map(str::to_owned),
+                    name: app_identity.0,
+                    process_id: app_identity.1,
+                    identifier: app_identity.2,
                     menu_bars: Vec::new(),
                     windows: vec![axon_core::Window {
                         title: None,
@@ -2202,6 +2217,7 @@ impl<
         &mut self,
         params: &Map<String, Value>,
     ) -> Result<(SnapshotHandle, axon_core::Resolution), JsonRpcError> {
+        self.replay_resolution = None;
         let target: axon_core::WireElementTarget =
             serde_json::from_value(params.get("target").cloned().unwrap_or(Value::Null))
                 .map_err(|_| rpc_error(-32602, axon_core::SEMANTIC_TARGET_GUIDANCE))?;
@@ -2230,17 +2246,48 @@ impl<
                 });
             }
         };
-        let live = self
-            .backend
-            .capture(&AppQuery {
-                process_id: context.process_id(),
-                name: context.process_id().is_none().then(|| target.app.clone()),
+        let address = query_for_app(&target.app);
+        let pinned_pid = address.process_id.or(context.process_id());
+        let initial_query = pinned_pid.map_or_else(
+            || address.clone(),
+            |pid| AppQuery {
+                process_id: Some(pid),
+                name: None,
                 identifier: None,
-            })
-            .map_err(backend_error)?;
-        let lookup = context.resolve(&live);
+            },
+        );
+        let (live, replacement) = match self.backend.capture(&initial_query) {
+            Ok(live) => (live, None),
+            Err(axon_core::BackendError::ApplicationNotFound)
+                if pinned_pid.is_some() && address.process_id.is_none() =>
+            {
+                let query = context.app_identifier().map_or(address, |id| AppQuery {
+                    name: None,
+                    identifier: Some(id.to_owned()),
+                    process_id: None,
+                });
+                let live = self.backend.capture(&query).map_err(backend_error)?;
+                let replacement = context.for_replacement_capture(&live).ok_or_else(|| {
+                    rpc_error(-32000, "replacement application capture has no process ID")
+                })?;
+                (live, Some(replacement))
+            }
+            Err(error) => return Err(backend_error(error)),
+        };
+        let resolved_context = replacement.as_ref().unwrap_or(&context);
+        if self.tracing_dispatch {
+            self.replay_resolution =
+                axon_core::replay_target_resolution_for_context(resolved_context, &live);
+        }
+        let lookup = resolved_context.resolve(&live).into_rpc_result();
+        if let Some(replacement) = &replacement
+            && lookup.is_ok()
+        {
+            self.semantic_names
+                .replace_replay_binding(&context, replacement);
+        }
         self.snapshot = Some(live);
-        lookup.into_rpc_result()
+        lookup
     }
 
     fn run_axn(&mut self, params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
@@ -2249,9 +2296,10 @@ impl<
         if let Some(healed_path) = prepared.healed_path {
             runner = runner.with_healed_output(prepared.source_path.clone(), healed_path);
         }
-        let result = runner
-            .run(&prepared.document, &prepared.arg_values, prepared.options)
-            .map_err(|e| rpc_error(-32602, e.to_string()))?;
+        let result = runner.run(&prepared.document, &prepared.arg_values, prepared.options);
+        drop(runner);
+        self.semantic_names.clear_replay_locators();
+        let result = result.map_err(|e| rpc_error(-32602, e.to_string()))?;
         serde_json::to_value(RunEnvelope { batch: result }).map_err(internal_error)
     }
 }
@@ -2284,10 +2332,13 @@ impl<
             app: app.into(),
             name: name.into(),
         };
-        let process_id = match self.semantic_names.select(&target) {
-            SemanticSelection::Selected(context) => context.process_id(),
-            _ => None,
-        };
+        let process_id =
+            query_for_app(app)
+                .process_id
+                .or_else(|| match self.semantic_names.select(&target) {
+                    SemanticSelection::Selected(context) => context.process_id(),
+                    _ => None,
+                });
         self.semantic_names.register_replay_locator_for_process(
             target,
             locator.clone(),
@@ -2298,16 +2349,15 @@ impl<
 
     fn dispatch(&mut self, tool: &str, params: &Map<String, Value>) -> DispatchOutcome {
         let primitive_params = primitive_dispatch_params(params);
-        match self.dispatch_tool(tool, &primitive_params) {
+        self.tracing_dispatch = true;
+        let result = self.dispatch_tool(tool, &primitive_params);
+        self.tracing_dispatch = false;
+        let resolution = self.replay_resolution.take();
+        match result {
             Ok(mut result) => {
                 let dispatched_without_semantic_verification =
                     result.get("dispatchSuccess").and_then(Value::as_bool) == Some(true)
                         && result.get("success").and_then(Value::as_bool) == Some(false);
-                let resolution = axon_core::replay_target_resolution(
-                    params,
-                    &self.semantic_names,
-                    self.snapshot.as_ref(),
-                );
                 if let Some(resolution) = &resolution {
                     attach_target_resolution(&mut result, resolution);
                 }
@@ -2325,11 +2375,7 @@ impl<
             Err(error) => DispatchOutcome {
                 success: false,
                 dispatched_without_semantic_verification: false,
-                resolution: axon_core::replay_target_resolution(
-                    params,
-                    &self.semantic_names,
-                    self.snapshot.as_ref(),
-                ),
+                resolution,
                 result: Value::Null,
                 error: Some(error.message),
             },
@@ -3667,6 +3713,8 @@ mod tests {
             invoked_handles: Vec<SnapshotHandle>,
             capture_sequence: usize,
             capture_queries: Vec<AppQuery>,
+            capture_denied: bool,
+            invoked_pids: Vec<Option<u32>>,
             last_capture: Option<Snapshot>,
             page_handles: Vec<SnapshotHandle>,
             deep_paging: bool,
@@ -3834,6 +3882,8 @@ mod tests {
                     invoked_handles: Vec::new(),
                     capture_sequence: 0,
                     capture_queries: Vec::new(),
+                    capture_denied: false,
+                    invoked_pids: Vec::new(),
                     last_capture: None,
                     page_handles: Vec::new(),
                     deep_paging: false,
@@ -3860,8 +3910,11 @@ mod tests {
                 }
             }
 
-            fn find(&self, app: &AppQuery) -> Option<(i32, &'static str)> {
-                let mut matches = self.apps.iter().filter(|(pid, name, bundle)| {
+            fn matching_apps<'a>(
+                &'a self,
+                app: &'a AppQuery,
+            ) -> impl Iterator<Item = &'a (i32, &'static str, &'static str)> {
+                self.apps.iter().filter(|(pid, name, bundle)| {
                     app.process_id.is_none_or(|wanted| wanted == *pid as u32)
                         && app
                             .identifier
@@ -3870,7 +3923,11 @@ mod tests {
                         && app.name.as_deref().is_none_or(|wanted| {
                             wanted.eq_ignore_ascii_case(name) || wanted == *bundle
                         })
-                });
+                })
+            }
+
+            fn find(&self, app: &AppQuery) -> Option<(i32, &'static str)> {
+                let mut matches = self.matching_apps(app);
                 match (matches.next(), matches.next()) {
                     (Some((pid, _, bundle)), None) => Some((*pid, *bundle)),
                     _ => None,
@@ -3907,15 +3964,45 @@ mod tests {
                     .collect())
             }
             fn capture(&mut self, app: &AppQuery) -> Result<Snapshot, axon_core::BackendError> {
-                assert!(
-                    self.find(app).is_some(),
-                    "capture must select the intended process"
-                );
                 self.capture_queries.push(app.clone());
+                if self.capture_denied {
+                    return Err(axon_core::BackendError::CapabilityReason {
+                        capability: Capability::Capture,
+                        code: "accessibility-denied",
+                        reason: "Accessibility permission was withdrawn".into(),
+                        diagnostic: None,
+                    });
+                }
+                let (pid, name, bundle) = {
+                    let mut matches = self.matching_apps(app);
+                    match (matches.next(), matches.next()) {
+                        (Some(entry), None) => *entry,
+                        (None, _) => return Err(axon_core::BackendError::ApplicationNotFound),
+                        _ => {
+                            return Err(axon_core::BackendError::Operation {
+                                operation: "capture".into(),
+                                message: "application query is ambiguous".into(),
+                                diagnostic: None,
+                            });
+                        }
+                    }
+                };
                 self.capture_sequence += 1;
                 let mut snapshot = self.snapshot.clone();
+                snapshot.app.process_id = Some(pid as u32);
+                snapshot.app.name = name.into();
+                snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
+                if let Some(save) = snapshot
+                    .app
+                    .windows
+                    .first_mut()
+                    .and_then(|window| window.root.children.get_mut(1))
+                    && save.value.as_deref() == Some("mark-capture")
+                {
+                    save.value = Some(snapshot.id.0.clone());
+                }
                 if self.deep_paging {
                     let boundary = &mut snapshot.app.windows[0].root.children[1];
                     boundary.children.clear();
@@ -4035,6 +4122,8 @@ mod tests {
                     .expect("invoke needs active capture")
                     .index_for_handle(target)
                     .expect("invoke must reject stale cache handles");
+                self.invoked_pids
+                    .push(self.last_capture.as_ref().unwrap().app.process_id);
                 self.invoked_handles.push(target.clone());
                 self.invokes.push(action.into());
                 self.invoke_outcome.clone()
@@ -5011,6 +5100,286 @@ mod tests {
             assert_eq!(
                 router.backend.capture_sequence,
                 before + 1 + usize::from(!retained)
+            );
+        }
+
+        const REPLACEMENT_PID: i32 = 9001;
+
+        fn relaunch(fake: &mut NativeFake) {
+            fake.apps
+                .iter_mut()
+                .find(|app| app.0 == TEXTEDIT)
+                .unwrap()
+                .0 = REPLACEMENT_PID;
+        }
+
+        #[test]
+        fn semantic_relaunch_plain_invoke_uses_the_fresh_handle_without_a_look() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            let old_id = router.snapshot.as_ref().unwrap().id.clone();
+            relaunch(&mut router.backend);
+            let result = ok(
+                &mut router,
+                "invoke",
+                json!({"target":target,"name":"AXPress"}),
+            );
+            assert_eq!(result["dispatchSuccess"], true);
+            assert_eq!(router.backend.invoked_pids, [Some(REPLACEMENT_PID as u32)]);
+            let live = router.snapshot.as_ref().unwrap();
+            assert_ne!(old_id, live.id);
+            assert!(
+                live.index_for_handle(&router.backend.invoked_handles[0])
+                    .is_ok()
+            );
+            let queries = &router.backend.capture_queries;
+            assert_eq!(queries[queries.len() - 2].process_id, Some(TEXTEDIT as u32));
+            assert_eq!(
+                queries.last().unwrap().identifier.as_deref(),
+                Some("com.apple.TextEdit")
+            );
+        }
+
+        #[test]
+        fn semantic_relaunch_refusals_do_not_dispatch_or_trace_a_retained_snapshot() {
+            for case in ["bare", "prefixed", "missing", "ambiguous", "denied"] {
+                let mut router = router(NativeFake::new());
+                let mut target = observed_save(&mut router);
+                relaunch(&mut router.backend);
+                match case {
+                    "bare" => target["app"] = json!(TEXTEDIT.to_string()),
+                    "prefixed" => target["app"] = json!(format!("pid:{TEXTEDIT}")),
+                    "missing" => router.backend.apps.retain(|app| app.0 != REPLACEMENT_PID),
+                    "ambiguous" => {
+                        router
+                            .backend
+                            .apps
+                            .push((9002, "TextEdit", "com.apple.TextEdit"))
+                    }
+                    "denied" => router.backend.capture_denied = true,
+                    _ => unreachable!(),
+                }
+                let before = router.backend.capture_queries.len();
+                let outcome = ToolDispatcher::dispatch(
+                    &mut router,
+                    "invoke",
+                    json!({"target":target,"name":"AXPress"})
+                        .as_object()
+                        .unwrap(),
+                );
+                assert!(!outcome.success, "{case}");
+                assert!(outcome.resolution.is_none(), "{case}");
+                assert!(router.backend.invokes.is_empty(), "{case}");
+                let attempts = &router.backend.capture_queries[before..];
+                assert_eq!(
+                    attempts.len(),
+                    if matches!(case, "missing" | "ambiguous") {
+                        2
+                    } else {
+                        1
+                    },
+                    "{case}"
+                );
+                assert_eq!(attempts[0].process_id, Some(TEXTEDIT as u32));
+            }
+        }
+
+        #[test]
+        fn semantic_relaunch_replay_rebinds_repeated_targets_and_removes_the_overlay() {
+            let mut router = router(NativeFake::new());
+            router.backend.snapshot.app.windows[0].root.children[2].actions =
+                vec!["AXPress".into()];
+            let target = observed_save(&mut router);
+            let wire: axon_core::WireElementTarget =
+                serde_json::from_value(target.clone()).unwrap();
+            let locator = router
+                .semantic_names
+                .durable_locator(&wire.app, &wire.name)
+                .unwrap();
+            let mut recorded_target = target.clone();
+            recorded_target["locator"] = json!(locator);
+            let action = json!({"tool":"invoke","target":recorded_target,"name":"AXPress"});
+            relaunch(&mut router.backend);
+            router.backend.snapshot.app.windows[0].root.children[1].value =
+                Some("mark-capture".into());
+
+            for _ in 0..2 {
+                let before = router.backend.capture_queries.len();
+                let invoked_before = router.backend.invokes.len();
+                let capture_before = router.backend.capture_sequence;
+                let result = ok(&mut router, "run", json!({"actions":[action,action]}));
+                assert_eq!(result["batch"]["success"], true, "{result}");
+                let trace = result["batch"]["trace"].as_array().unwrap();
+                assert_eq!(trace.len(), 2);
+                for (index, step) in trace.iter().enumerate() {
+                    let capture = format!("mac-capture-{}", capture_before + index + 1);
+                    assert_eq!(step["success"], true);
+                    assert_eq!(step["targetResolution"]["status"], "unique");
+                    assert_eq!(
+                        step["targetResolution"]["observedLocator"]["value"]["exact"],
+                        capture
+                    );
+                    assert_eq!(
+                        router.backend.invoked_handles[invoked_before + index],
+                        SnapshotHandle(format!("{capture}:{BUTTON}"))
+                    );
+                }
+                assert_eq!(
+                    &router.backend.invoked_pids[invoked_before..],
+                    [Some(REPLACEMENT_PID as u32); 2]
+                );
+                let handles = &router.backend.invoked_handles[invoked_before..];
+                assert_ne!(handles[0], handles[1]);
+                assert!(
+                    router
+                        .snapshot
+                        .as_ref()
+                        .unwrap()
+                        .index_for_handle(&handles[1])
+                        .is_ok()
+                );
+                let queries = &router.backend.capture_queries[before..];
+                assert_eq!(queries.len(), 3);
+                assert_eq!(queries[0].process_id, Some(TEXTEDIT as u32));
+                assert_eq!(queries[1].identifier.as_deref(), Some("com.apple.TextEdit"));
+                assert_eq!(queries[2].process_id, Some(REPLACEMENT_PID as u32));
+                assert!(router.semantic_names.replay_locator(&wire).is_none());
+            }
+
+            router.backend.capture_denied = true;
+            let failed = ok(&mut router, "run", json!({"actions":[action]}));
+            assert_eq!(failed["batch"]["success"], false, "{failed}");
+            assert!(
+                failed["batch"]["trace"][0]
+                    .get("targetResolution")
+                    .is_none()
+            );
+            assert!(router.semantic_names.replay_locator(&wire).is_none());
+            assert_eq!(router.backend.invokes.len(), 4);
+            router.backend.capture_denied = false;
+
+            let invalid = json!({"tool":"type","value":"{{undeclared}}"});
+            let err = call(
+                &mut router,
+                "run",
+                json!({"dryRun":true,"actions":[action,invalid]}),
+            )
+            .unwrap_err();
+            assert!(err.message.contains("undeclared arg reference"));
+            assert!(router.semantic_names.replay_locator(&wire).is_none());
+            router.backend.snapshot.app.windows[0].root.children[1].value = None;
+
+            let look = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false}),
+            );
+            let second_name = look
+                .pointer("/app/windows/0/root/children/2/name")
+                .and_then(Value::as_str)
+                .unwrap();
+            for target in [target, json!({"app":"TextEdit","name":second_name})] {
+                let result = ok(
+                    &mut router,
+                    "invoke",
+                    json!({"target":target,"name":"AXPress"}),
+                );
+                assert_eq!(result["dispatchSuccess"], true);
+            }
+            assert_eq!(
+                router.backend.invoked_pids,
+                [Some(REPLACEMENT_PID as u32); 6]
+            );
+        }
+
+        #[test]
+        fn semantic_relaunch_replay_keeps_a_pid_address_strict_without_retained_names() {
+            let mut router = router(NativeFake::new());
+            relaunch(&mut router.backend);
+            for app in [TEXTEDIT.to_string(), format!("pid:{TEXTEDIT}")] {
+                let result = ok(
+                    &mut router,
+                    "run",
+                    json!({"actions":[{
+                        "tool":"invoke","name":"AXPress",
+                        "target":{"app":app,"name":"save","locator":{"role":"AXButton"}}
+                    }]}),
+                );
+                assert_eq!(result["batch"]["success"], false, "{result}");
+                assert_eq!(
+                    result["batch"]["trace"][0]["error"],
+                    "operation capture failed: application not found"
+                );
+            }
+            assert_eq!(router.backend.capture_queries.len(), 2);
+            assert!(
+                router
+                    .backend
+                    .capture_queries
+                    .iter()
+                    .all(|query| query.process_id == Some(TEXTEDIT as u32))
+            );
+            assert!(router.backend.invokes.is_empty());
+        }
+
+        #[test]
+        fn semantic_relaunch_registers_recaptured_child_pages_for_the_replacement() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            relaunch(&mut router.backend);
+            router.backend.last_capture = None;
+            let page = ok(&mut router, "look", json!({"target":target,"direct":true}));
+            assert_eq!(page["children"]["total"], 0);
+            assert_eq!(
+                router.snapshot.as_ref().unwrap().app.process_id,
+                Some(REPLACEMENT_PID as u32)
+            );
+            let names = axon_core::SemanticNameDeriver::derive(router.snapshot.as_ref().unwrap());
+            let wire = axon_core::WireElementTarget {
+                app: "TextEdit".into(),
+                name: names[0].name.clone(),
+            };
+            let SemanticSelection::Selected(context) = router.semantic_names.select(&wire) else {
+                panic!("replacement page must register its parent");
+            };
+            assert_eq!(context.process_id(), Some(REPLACEMENT_PID as u32));
+        }
+
+        #[test]
+        fn semantic_relaunch_rejects_an_ambiguous_element_in_the_replacement() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            relaunch(&mut router.backend);
+            let children = &mut router.backend.snapshot.app.windows[0].root.children;
+            children.push(children[1].clone());
+            let outcome = ToolDispatcher::dispatch(
+                &mut router,
+                "invoke",
+                json!({"target":target,"name":"AXPress"})
+                    .as_object()
+                    .unwrap(),
+            );
+            assert!(!outcome.success);
+            assert_eq!(
+                outcome.resolution.unwrap().status,
+                axon_core::ResolutionStatus::Ambiguous
+            );
+            assert!(router.backend.invokes.is_empty());
+        }
+
+        #[test]
+        fn semantic_relaunch_keeps_a_live_sibling_pinned() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            router
+                .backend
+                .apps
+                .push((REPLACEMENT_PID, "TextEdit", "com.apple.TextEdit"));
+            invoke_observed_save(&mut router, target);
+            assert_eq!(router.backend.invoked_pids, [Some(TEXTEDIT as u32)]);
+            assert_eq!(
+                router.backend.capture_queries.last().unwrap().process_id,
+                Some(TEXTEDIT as u32)
             );
         }
 

@@ -479,6 +479,21 @@ impl SemanticResolutionContext {
         self.recorded_handle.as_ref()
     }
 
+    /// Bind the same locator to a replacement already verified by the native capture path.
+    /// The previous capture's handles and snapshot evidence are not transferable.
+    pub fn for_replacement_capture(&self, live: &Snapshot) -> Option<Self> {
+        let process_id = live.app.process_id?;
+        Some(Self {
+            target: self.target.clone(),
+            locator: self.locator.clone(),
+            process_id: Some(process_id),
+            recorded_snapshot_id: None,
+            recorded_handle: None,
+            captured: None,
+            app: Some(RecordedApp::from(&live.app)),
+        })
+    }
+
     pub fn resolve(&self, live: &Snapshot) -> SemanticLookup {
         if self
             .process_id
@@ -612,6 +627,7 @@ impl SemanticLookup {
 #[derive(Clone)]
 struct ReplayRecord {
     locator: Locator,
+    app: Option<RecordedApp>,
     process_id: Option<crate::ProcessId>,
 }
 
@@ -859,11 +875,41 @@ impl SemanticNameRegistry {
         process_id: Option<crate::ProcessId>,
     ) {
         let records = self.replay_locators.entry(target).or_default();
+        let app = records
+            .iter()
+            .find(|record| record.process_id == process_id)
+            .and_then(|record| record.app.clone())
+            .or_else(|| {
+                let pid = process_id?;
+                self.processes
+                    .values()
+                    .find(|entry| entry.app.process_id == Some(pid))
+                    .map(|entry| entry.app.clone())
+            });
         records.retain(|record| record.process_id != process_id);
         records.push(ReplayRecord {
             locator,
             process_id,
+            app,
         });
+    }
+
+    pub fn clear_replay_locators(&mut self) {
+        self.replay_locators.clear();
+    }
+
+    pub fn replace_replay_binding(
+        &mut self,
+        previous: &SemanticResolutionContext,
+        replacement: &SemanticResolutionContext,
+    ) {
+        if let Some(records) = self.replay_locators.get_mut(previous.target())
+            && let [record] = records.as_mut_slice()
+            && record.process_id == previous.process_id
+        {
+            record.process_id = replacement.process_id;
+            record.app = replacement.app.clone();
+        }
     }
 
     pub fn replay_locator(&self, target: &WireElementTarget) -> Option<&Locator> {
@@ -905,7 +951,7 @@ impl SemanticNameRegistry {
                 recorded_snapshot_id: None,
                 recorded_handle: None,
                 captured: None,
-                app: None,
+                app: record.app.clone(),
             },
         )))
     }

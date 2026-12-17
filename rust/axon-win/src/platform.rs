@@ -3166,6 +3166,14 @@ struct CloneError {
 impl From<&BackendError> for CloneError {
     fn from(e: &BackendError) -> Self {
         match e {
+            BackendError::ApplicationNotFound => Self {
+                stale_handle: false,
+                capability: None,
+                capability_reason_code: None,
+                action_failure: None,
+                operation: "capture".into(),
+                message: "application not found".into(),
+            },
             BackendError::ActionFailed { kind, message } => Self {
                 stale_handle: false,
                 capability: None,
