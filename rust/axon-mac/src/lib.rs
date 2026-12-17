@@ -3695,6 +3695,8 @@ mod tests {
             invoked_handles: Vec<SnapshotHandle>,
             capture_sequence: usize,
             capture_queries: Vec<AppQuery>,
+            capture_denied: bool,
+            invoked_pids: Vec<Option<u32>>,
             last_capture: Option<Snapshot>,
             page_handles: Vec<SnapshotHandle>,
             deep_paging: bool,
@@ -3862,6 +3864,8 @@ mod tests {
                     invoked_handles: Vec::new(),
                     capture_sequence: 0,
                     capture_queries: Vec::new(),
+                    capture_denied: false,
+                    invoked_pids: Vec::new(),
                     last_capture: None,
                     page_handles: Vec::new(),
                     deep_paging: false,
@@ -3888,8 +3892,11 @@ mod tests {
                 }
             }
 
-            fn find(&self, app: &AppQuery) -> Option<(i32, &'static str)> {
-                let mut matches = self.apps.iter().filter(|(pid, name, bundle)| {
+            fn matching_apps<'a>(
+                &'a self,
+                app: &'a AppQuery,
+            ) -> impl Iterator<Item = &'a (i32, &'static str, &'static str)> {
+                self.apps.iter().filter(|(pid, name, bundle)| {
                     app.process_id.is_none_or(|wanted| wanted == *pid as u32)
                         && app
                             .identifier
@@ -3898,7 +3905,11 @@ mod tests {
                         && app.name.as_deref().is_none_or(|wanted| {
                             wanted.eq_ignore_ascii_case(name) || wanted == *bundle
                         })
-                });
+                })
+            }
+
+            fn find(&self, app: &AppQuery) -> Option<(i32, &'static str)> {
+                let mut matches = self.matching_apps(app);
                 match (matches.next(), matches.next()) {
                     (Some((pid, _, bundle)), None) => Some((*pid, *bundle)),
                     _ => None,
@@ -3935,13 +3946,32 @@ mod tests {
                     .collect())
             }
             fn capture(&mut self, app: &AppQuery) -> Result<Snapshot, axon_core::BackendError> {
-                assert!(
-                    self.find(app).is_some(),
-                    "capture must select the intended process"
-                );
                 self.capture_queries.push(app.clone());
+                if self.capture_denied {
+                    return Err(axon_core::BackendError::CapabilityReason {
+                        capability: Capability::Capture,
+                        code: "accessibility-denied",
+                        reason: "Accessibility permission was withdrawn".into(),
+                        diagnostic: None,
+                    });
+                }
+                let (pid, name, bundle) = {
+                    let mut matches = self.matching_apps(app);
+                    match (matches.next(), matches.next()) {
+                        (Some(entry), None) => *entry,
+                        (None, _) => return Err(axon_core::BackendError::ApplicationNotFound),
+                        _ => return Err(axon_core::BackendError::Operation {
+                            operation: "capture".into(),
+                            message: "application query is ambiguous".into(),
+                            diagnostic: None,
+                        }),
+                    }
+                };
                 self.capture_sequence += 1;
                 let mut snapshot = self.snapshot.clone();
+                snapshot.app.process_id = Some(pid as u32);
+                snapshot.app.name = name.into();
+                snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
                 if self.deep_paging {
@@ -4063,6 +4093,7 @@ mod tests {
                     .expect("invoke needs active capture")
                     .index_for_handle(target)
                     .expect("invoke must reject stale cache handles");
+                self.invoked_pids.push(self.last_capture.as_ref().unwrap().app.process_id);
                 self.invoked_handles.push(target.clone());
                 self.invokes.push(action.into());
                 self.invoke_outcome.clone()
@@ -5040,6 +5071,65 @@ mod tests {
                 router.backend.capture_sequence,
                 before + 1 + usize::from(!retained)
             );
+        }
+
+        const REPLACEMENT_PID: i32 = 9001;
+
+        fn relaunch(fake: &mut NativeFake) {
+            fake.apps.iter_mut().find(|app| app.0 == TEXTEDIT).unwrap().0 = REPLACEMENT_PID;
+        }
+
+        #[test]
+        fn semantic_relaunch_plain_invoke_uses_the_fresh_handle_without_a_look() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            let old_id = router.snapshot.as_ref().unwrap().id.clone();
+            relaunch(&mut router.backend);
+            invoke_observed_save(&mut router, target);
+            assert_eq!(router.backend.invoked_pids, [Some(REPLACEMENT_PID as u32)]);
+            let live = router.snapshot.as_ref().unwrap();
+            assert_ne!(old_id, live.id);
+            assert!(live.index_for_handle(&router.backend.invoked_handles[0]).is_ok());
+            let queries = &router.backend.capture_queries;
+            assert_eq!(queries[queries.len() - 2].process_id, Some(TEXTEDIT as u32));
+            assert_eq!(queries.last().unwrap().identifier.as_deref(), Some("com.apple.TextEdit"));
+        }
+
+        #[test]
+        fn semantic_relaunch_refusals_do_not_dispatch_or_trace_a_retained_snapshot() {
+            for case in ["bare", "prefixed", "missing", "ambiguous", "denied"] {
+                let mut router = router(NativeFake::new());
+                let mut target = observed_save(&mut router);
+                relaunch(&mut router.backend);
+                match case {
+                    "bare" => target["app"] = json!(TEXTEDIT.to_string()),
+                    "prefixed" => target["app"] = json!(format!("pid:{TEXTEDIT}")),
+                    "missing" => router.backend.apps.retain(|app| app.0 != REPLACEMENT_PID),
+                    "ambiguous" => router.backend.apps.push((9002, "TextEdit", "com.apple.TextEdit")),
+                    "denied" => router.backend.capture_denied = true,
+                    _ => unreachable!(),
+                }
+                let before = router.backend.capture_queries.len();
+                let outcome = ToolDispatcher::dispatch(
+                    &mut router, "invoke", json!({"target":target,"name":"AXPress"}).as_object().unwrap(),
+                );
+                assert!(!outcome.success, "{case}");
+                assert!(outcome.resolution.is_none(), "{case}");
+                assert!(router.backend.invokes.is_empty(), "{case}");
+                let attempts = &router.backend.capture_queries[before..];
+                assert_eq!(attempts.len(), if matches!(case, "missing" | "ambiguous") { 2 } else { 1 }, "{case}");
+                assert_eq!(attempts[0].process_id, Some(TEXTEDIT as u32));
+            }
+        }
+
+        #[test]
+        fn semantic_relaunch_keeps_a_live_sibling_pinned() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            router.backend.apps.push((REPLACEMENT_PID, "TextEdit", "com.apple.TextEdit"));
+            invoke_observed_save(&mut router, target);
+            assert_eq!(router.backend.invoked_pids, [Some(TEXTEDIT as u32)]);
+            assert_eq!(router.backend.capture_queries.last().unwrap().process_id, Some(TEXTEDIT as u32));
         }
 
         #[test]
