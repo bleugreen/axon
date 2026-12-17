@@ -92,7 +92,7 @@ log).
 The qualified candidate is main `2e16c961603db8bceb723414cc5b9bec9eaa5540`, built by Release
 workflow dry run 49987220177. Its main executable has SHA-256
 `879eb4af954d6b747c9a73c0d8ddc70c7fc620ae90bba100f6d2a0f029d7a03e`, the `candidateMainSha256`
-both `runs.jsonl` lines record. Step `0-candidate` found it signed with Developer ID `JBS95V8M7P`
+the two 2e16c961 `runs.jsonl` lines record. Step `0-candidate` found it signed with Developer ID `JBS95V8M7P`
 (`verifies: true`), accepted by Gatekeeper as notarized, and stapled. The driver's SHA-256,
 `9e18f15445c6319558f55b1f1f719d5f6424d6633ef487d4dcecedff38ffec1d` in both transcripts' `start`
 records, is that of `scripts/macos-cutover-qualification` at the same commit. The driver has not
@@ -126,13 +126,28 @@ granted after that run (see the section on `98c554d3` below). The tccd log was r
 `sudo -n` in both phases. Steps `5-zero-interaction`, `9-zero-first-grant-prompts`, and
 `B4-zero-first-grant-prompts` found no first-grant request and 0 reauthorization reminders.
 
+All three tccd logs (`tcc-log-5.ndjson`, `tcc-log-9.ndjson`, `tcc-log-B4.ndjson`) attribute
+some of Axon's requests to `processImagePath`
+`/Users/dev/AxonBench/axn291/cand/Axon.app/Contents/MacOS/Axon`, which is the signed build of
+the axn/291 fix branch (head `9e119324`, Release run 49982287284). That build was not running.
+The requests came from the processes `5-carry` and `B4-carry` check against launchd, the
+candidate (pid 40146) and the installed bundle (pid 56042). The thread measured why on the
+bench with `dwarfdump --uuid` and `codesign -dvvv`. The branch build, the candidate, and the
+installed bundle share the Mach-O UUID `E5895055-EB1A-3DE5-A0D3-CA7DF29F00DE`, because the squash
+merge left the Rust sources identical. They are not the same file, though. They were signed
+separately, so the branch build's main executable has SHA-256 `8aa7dc3f9d45a341…` and CDHash
+`8351cbea297c55c56f005b2dc84a7400d2ee126f`, while the candidate and the installed bundle have
+`879eb4af954d6b74…` and CDHash `823d0088e1683b75a9ad80699f9245945c28bc08`. The branch build
+was unpacked on the bench about 40 minutes before this qualification. The unified log names an
+image by its UUID and reports the first path it saw for that UUID.
+
 The one system alert of the run is attributed to step 6. The bench showed no alert windows
 at the Phase A baseline, because a logout earlier that day had cleared the old ones. There were
 still none after step 5. One "Axon is requesting to bypass the system private window picker"
 alert was present by the time step 6's hand-click prompt appeared, before any hand click and
-before step 8. Nothing was added after it. So the candidate's own step 6 probes (the
-screenshot `look`, `screenText`, and the recording) raise one such alert per run, and step 8's
-rollback rehearsal does not. The operator's answers are the record: `9-after-notification-windows`
+before step 8. Nothing was added after it. So in this qualification the one alert
+appeared during the candidate's own step 6 probes (the screenshot `look`, `screenText`, and the
+recording), and none appeared during step 8's rollback rehearsal. The operator's answers are the record: `9-after-notification-windows`
 in the carry transcript, and `2-before-notification-windows`,
 `B4-after-upgrade-notification-windows`, and `B5-finder-open` in the upgrade transcript, all
 reading that same single alert.
