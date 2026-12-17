@@ -1,0 +1,14 @@
+{
+  "path": "/Users/dev/AxonBench/axn125/rollback/Axon.app",
+  "version": "0.3.6",
+  "productionVersion": "0.3.6",
+  "requirement": "identifier \"com.bleugreen.axon\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P",
+  "productionRequirement": "identifier \"com.bleugreen.axon\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = JBS95V8M7P",
+  "mainSha256": "5188cf9411c87154dc73abfccacc0d02f6aa3c695f88015ce3cad4e93d48a60e",
+  "productionMainSha256": "5188cf9411c87154dc73abfccacc0d02f6aa3c695f88015ce3cad4e93d48a60e",
+  "verify": "",
+  "spctl": "/Users/dev/AxonBench/axn125/rollback/Axon.app: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Mitchell Bryan Lewis (JBS95V8M7P)",
+  "problems": [],
+  "runId": "20261216-184152",
+  "sha": "98c554d3dbbe7f2252709bbbd630cd6dc5ce7620"
+}

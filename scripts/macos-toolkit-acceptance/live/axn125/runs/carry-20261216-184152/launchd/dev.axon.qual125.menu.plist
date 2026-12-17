@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AXON_SOCKET_PATH</key>
+		<string>/tmp/axon-qual125.sock</string>
+	</dict>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>Label</key>
+	<string>dev.axon.qual125.menu</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/dev/AxonBench/axn125/98c554d3dbbe7f2252709bbbd630cd6dc5ce7620-20261216-184152/Axon.app/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/logs/dev.axon.qual125.menu.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/dev/AxonBench/axn125/evidence/runs/carry-20261216-184152/logs/dev.axon.qual125.menu.out.log</string>
+</dict>
+</plist>
