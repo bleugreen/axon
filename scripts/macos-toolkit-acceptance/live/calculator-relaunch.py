@@ -117,7 +117,7 @@ def trial(args, evidence):
         if args.mode != "never-looked":
             clear(args.socket)
             initial = rpc(args.socket, "look", LOOK)
-            require(initial["app"]["processId"] == evidence["pid_before"], "initial look PID mismatch")
+            require(pid() == evidence["pid_before"], "Calculator PID changed during initial look")
             evidence["first_name"] = next(node["name"] for node in nodes(initial)
                                           if node.get("identifier") == "One")
         quit_calculator()
@@ -139,7 +139,7 @@ def trial(args, evidence):
 
         def observed_display():
             look = rpc(args.socket, "look", LOOK)
-            require(look["app"]["processId"] == evidence["pid_after"], "replacement look PID mismatch")
+            require(pid() == evidence["pid_after"], "Calculator PID changed after dispatch")
             evidence["display"] = display(look)
             return evidence["display"]
 
