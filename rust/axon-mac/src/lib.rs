@@ -2206,6 +2206,7 @@ impl<
         &mut self,
         params: &Map<String, Value>,
     ) -> Result<(SnapshotHandle, axon_core::Resolution), JsonRpcError> {
+        self.replay_resolution = None;
         let target: axon_core::WireElementTarget =
             serde_json::from_value(params.get("target").cloned().unwrap_or(Value::Null))
                 .map_err(|_| rpc_error(-32602, axon_core::SEMANTIC_TARGET_GUIDANCE))?;
@@ -3981,6 +3982,10 @@ mod tests {
                 snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
+                let save = &mut snapshot.app.windows[0].root.children[1];
+                if save.value.as_deref() == Some("mark-capture") {
+                    save.value = Some(snapshot.id.0.clone());
+                }
                 if self.deep_paging {
                     let boundary = &mut snapshot.app.windows[0].root.children[1];
                     boundary.children.clear();
@@ -5179,22 +5184,27 @@ mod tests {
             let action = json!({"tool":"invoke","target":recorded_target,"name":"AXPress"});
             relaunch(&mut router.backend);
             router.backend.snapshot.app.windows[0].root.children[1].value =
-                Some("replacement".into());
+                Some("mark-capture".into());
 
             for _ in 0..2 {
                 let before = router.backend.capture_queries.len();
                 let invoked_before = router.backend.invokes.len();
+                let capture_before = router.backend.capture_sequence;
                 let result = ok(&mut router, "run", json!({"actions":[action,action]}));
                 assert_eq!(result["batch"]["success"], true, "{result}");
                 let trace = result["batch"]["trace"].as_array().unwrap();
                 assert_eq!(trace.len(), 2);
-                for step in trace {
+                for (index, step) in trace.iter().enumerate() {
+                    let capture = format!("mac-capture-{}", capture_before + index + 1);
                     assert_eq!(step["success"], true);
                     assert_eq!(step["targetResolution"]["status"], "unique");
-                    assert!(
-                        step["targetResolution"]["observedLocator"]["value"]
-                            .to_string()
-                            .contains("replacement")
+                    assert_eq!(
+                        step["targetResolution"]["observedLocator"]["value"]["value"],
+                        capture
+                    );
+                    assert_eq!(
+                        router.backend.invoked_handles[invoked_before + index],
+                        SnapshotHandle(format!("{capture}:{BUTTON}"))
                     );
                 }
                 assert_eq!(
@@ -5231,6 +5241,12 @@ mod tests {
             assert_eq!(router.backend.invokes.len(), 4);
             router.backend.capture_denied = false;
 
+            let invalid = json!({"tool":"type","value":"{{undeclared}}"});
+            let err = call(&mut router, "run", json!({"dryRun":true,"actions":[action,invalid]}))
+                .unwrap_err();
+            assert!(err.message.contains("undeclared arg reference"));
+            assert!(router.semantic_names.replay_locator(&wire).is_none());
+
             let look = ok(
                 &mut router,
                 "look",
@@ -5252,6 +5268,26 @@ mod tests {
                 router.backend.invoked_pids,
                 [Some(REPLACEMENT_PID as u32); 6]
             );
+        }
+
+        #[test]
+        fn semantic_relaunch_replay_keeps_a_pid_address_strict_without_retained_names() {
+            let mut router = router(NativeFake::new());
+            relaunch(&mut router.backend);
+            for app in [TEXTEDIT.to_string(), format!("pid:{TEXTEDIT}")] {
+                let result = ok(&mut router, "run", json!({"actions":[{
+                    "tool":"invoke","name":"AXPress",
+                    "target":{"app":app,"name":"save","locator":{"role":"AXButton"}}
+                }]}));
+                assert_eq!(result["batch"]["success"], false, "{result}");
+                assert_eq!(
+                    result["batch"]["trace"][0]["error"],
+                    "operation capture failed: application not found"
+                );
+            }
+            assert_eq!(router.backend.capture_queries.len(), 2);
+            assert!(router.backend.capture_queries.iter().all(|query| query.process_id == Some(TEXTEDIT as u32)));
+            assert!(router.backend.invokes.is_empty());
         }
 
         #[test]
