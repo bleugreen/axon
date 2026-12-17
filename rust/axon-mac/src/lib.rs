@@ -1823,12 +1823,19 @@ impl<
             } else {
                 None
             };
+            let mut app_identity = (
+                context.app_name().to_owned(),
+                context.process_id(),
+                context.app_identifier().map(str::to_owned),
+            );
             let page = if let Some(page) = retained_page {
                 page
             } else {
                 // Another capture may invalidate the handle even after the ownership query.
                 // Retry once against fresh process-pinned evidence; never retry operational errors.
                 let (handle, _) = self.resolve(params)?;
+                let app = &self.snapshot.as_ref().expect("resolution stores its snapshot").app;
+                app_identity = (app.name.clone(), app.process_id, app.identifier.clone());
                 self.backend
                     .capture_child_page(&handle, page_request())
                     .map_err(|error| {
@@ -1851,9 +1858,9 @@ impl<
             let snapshot = Snapshot {
                 id: page.snapshot.clone(),
                 app: axon_core::Application {
-                    name: context.app_name().to_owned(),
-                    process_id: context.process_id(),
-                    identifier: context.app_identifier().map(str::to_owned),
+                    name: app_identity.0,
+                    process_id: app_identity.1,
+                    identifier: app_identity.2,
                     menu_bars: Vec::new(),
                     windows: vec![axon_core::Window {
                         title: None,
@@ -5290,6 +5297,25 @@ mod tests {
             assert_eq!(router.backend.capture_queries.len(), 2);
             assert!(router.backend.capture_queries.iter().all(|query| query.process_id == Some(TEXTEDIT as u32)));
             assert!(router.backend.invokes.is_empty());
+        }
+
+        #[test]
+        fn semantic_relaunch_registers_recaptured_child_pages_for_the_replacement() {
+            let mut router = router(NativeFake::new());
+            let target = observed_save(&mut router);
+            relaunch(&mut router.backend);
+            router.backend.last_capture = None;
+            let page = ok(&mut router, "look", json!({"target":target,"direct":true}));
+            assert_eq!(page["children"]["total"], 0);
+            assert_eq!(
+                router.snapshot.as_ref().unwrap().app.process_id,
+                Some(REPLACEMENT_PID as u32)
+            );
+            let wire = serde_json::from_value(target).unwrap();
+            let SemanticSelection::Selected(context) = router.semantic_names.select(&wire) else {
+                panic!("replacement page must register its parent");
+            };
+            assert_eq!(context.process_id(), Some(REPLACEMENT_PID as u32));
         }
 
         #[test]
