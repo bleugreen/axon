@@ -564,9 +564,9 @@ jobs:
           fi
           replay_status=0
           replay_output="$("$cli" run "$replay" 2>&1)" || replay_status=$?
-          if [[ "$replay_status" != 0 ]] || ! printf '%s' "$replay_output" | jq -e '.error == null and .result.success == true' >/dev/null 2>&1; then
+          if [[ "$replay_status" != 0 ]] || ! printf '%s' "$replay_output" | jq -e '.error == null and .result.batch.success == true' >/dev/null 2>&1; then
             echo "::error::replaying $replay failed (exit $replay_status)"
-            printf '%s\n' "$replay_output" | jq '{error, success: .result.success, failed: [.result.trace[]? | select(.success != true) | {index, tool, error}]}' 2>/dev/null \
+            printf '%s\n' "$replay_output" | jq '{error, success: .result.batch.success, failed: [.result.batch.trace[]? | select(.success != true) | {index, tool, error}]}' 2>/dev/null \
               || printf '%.2000s\n' "$replay_output"
             exit 1
           fi
