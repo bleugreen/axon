@@ -1564,7 +1564,13 @@ decision keeps a recorded artifact calling an application what `look` calls it.
 
 `look` derives semantic names through axon-core and actions resolve the strict
 `{app,name}` target through the shared registry; ambiguous names return
-candidates without dispatch. At the semantic rung element clicks use `AXPress`,
+candidates without dispatch. macOS captures the selected process first, so a
+live sibling cannot redirect an action. If that process is missing, a name or
+bundle ID address can capture a replacement by application identity and resolve
+the same locator against its fresh snapshot. A PID address never rebinds, and
+capture refusals other than a missing application never trigger a retry. Native
+replay locators take precedence within their batch and are discarded when the
+runner returns; observations from `look` outlive the batch. At the semantic rung element clicks use `AXPress`,
 typing uses `AXValue`, invoke uses the requested AX action (defaulting to
 `AXPress`), and a zero-delta scroll uses `AXScrollToVisible`; the application
 and foreground rungs are described in the [platform spec](platform-spec.md) and

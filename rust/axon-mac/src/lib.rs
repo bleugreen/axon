@@ -5097,7 +5097,8 @@ mod tests {
             let target = observed_save(&mut router);
             let old_id = router.snapshot.as_ref().unwrap().id.clone();
             relaunch(&mut router.backend);
-            invoke_observed_save(&mut router, target);
+            let result = ok(&mut router, "invoke", json!({"target":target,"name":"AXPress"}));
+            assert_eq!(result["dispatchSuccess"], true);
             assert_eq!(router.backend.invoked_pids, [Some(REPLACEMENT_PID as u32)]);
             let live = router.snapshot.as_ref().unwrap();
             assert_ne!(old_id, live.id);
@@ -5155,6 +5156,60 @@ mod tests {
                 );
                 assert_eq!(attempts[0].process_id, Some(TEXTEDIT as u32));
             }
+        }
+
+        #[test]
+        fn semantic_relaunch_replay_rebinds_repeated_targets_and_removes_the_overlay() {
+            let mut router = router(NativeFake::new());
+            router.backend.snapshot.app.windows[0].root.children[2].actions = vec!["AXPress".into()];
+            let target = observed_save(&mut router);
+            let wire: axon_core::WireElementTarget = serde_json::from_value(target.clone()).unwrap();
+            let locator = router.semantic_names.durable_locator(&wire.app, &wire.name).unwrap();
+            let mut recorded_target = target.clone();
+            recorded_target["locator"] = json!(locator);
+            let action = json!({"tool":"invoke","target":recorded_target,"name":"AXPress"});
+            relaunch(&mut router.backend);
+            router.backend.snapshot.app.windows[0].root.children[1].value = Some("replacement".into());
+
+            for _ in 0..2 {
+                let before = router.backend.capture_queries.len();
+                let invoked_before = router.backend.invokes.len();
+                let result = ok(&mut router, "run", json!({"actions":[action,action]}));
+                assert_eq!(result["batch"]["success"], true, "{result}");
+                let trace = result["batch"]["trace"].as_array().unwrap();
+                assert_eq!(trace.len(), 2);
+                for step in trace {
+                    assert_eq!(step["success"], true);
+                    assert_eq!(step["targetResolution"]["status"], "unique");
+                    assert!(step["targetResolution"]["observedLocator"]["value"].to_string().contains("replacement"));
+                }
+                assert_eq!(&router.backend.invoked_pids[invoked_before..], [Some(REPLACEMENT_PID as u32); 2]);
+                let handles = &router.backend.invoked_handles[invoked_before..];
+                assert_ne!(handles[0], handles[1]);
+                assert!(router.snapshot.as_ref().unwrap().index_for_handle(&handles[1]).is_ok());
+                let queries = &router.backend.capture_queries[before..];
+                assert_eq!(queries.len(), 3);
+                assert_eq!(queries[0].process_id, Some(TEXTEDIT as u32));
+                assert_eq!(queries[1].identifier.as_deref(), Some("com.apple.TextEdit"));
+                assert_eq!(queries[2].process_id, Some(REPLACEMENT_PID as u32));
+                assert!(router.semantic_names.replay_locator(&wire).is_none());
+            }
+
+            router.backend.capture_denied = true;
+            let failed = ok(&mut router, "run", json!({"actions":[action]}));
+            assert_eq!(failed["batch"]["success"], false, "{failed}");
+            assert!(failed["batch"]["trace"][0].get("targetResolution").is_none());
+            assert!(router.semantic_names.replay_locator(&wire).is_none());
+            assert_eq!(router.backend.invokes.len(), 4);
+            router.backend.capture_denied = false;
+
+            let look = ok(&mut router, "look", json!({"app":"TextEdit","screenshot":false}));
+            let second_name = look.pointer("/app/windows/0/root/children/2/name").and_then(Value::as_str).unwrap();
+            for target in [target, json!({"app":"TextEdit","name":second_name})] {
+                let result = ok(&mut router, "invoke", json!({"target":target,"name":"AXPress"}));
+                assert_eq!(result["dispatchSuccess"], true);
+            }
+            assert_eq!(router.backend.invoked_pids, [Some(REPLACEMENT_PID as u32); 6]);
         }
 
         #[test]
