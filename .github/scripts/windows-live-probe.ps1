@@ -1132,21 +1132,12 @@ namespace AxonLiveProbe {
     [AxonLiveProbe.Sessions]::FindActive([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
 }
 
-function Write-ProbeTaskDiscoveryEvidence {
-    try {
-        $task = Get-ScheduledTask -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
-        Write-Note "$ProbeTaskName state=$($task.State) principal=$($task.Principal.UserId) logonType=$($task.Principal.LogonType) action=$($task.Actions.Execute) arguments=$($task.Actions.Arguments)"
-    }
-    catch {
-        Write-Note "$ProbeTaskName state/action unavailable: $($_.Exception.Message)"
-    }
-    try {
-        $info = Get-ScheduledTaskInfo -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
-        Write-Note "$ProbeTaskName lastRunTime=$($info.LastRunTime.ToString('o')) lastTaskResult=$($info.LastTaskResult)"
-    }
-    catch {
-        Write-Note "$ProbeTaskName last-run metadata unavailable: $($_.Exception.Message)"
-    }
+function Get-ProbeTask {
+    Get-ScheduledTask -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
+}
+
+function Get-ProbeTaskLastRun {
+    Get-ScheduledTaskInfo -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
 }
 
 function Register-ProbeTask {
@@ -1695,6 +1686,23 @@ function Invoke-ParkStage {
         throw "nothing on this machine could report whether the Axon pipe is free after this desktop's daemon was stopped"
     }
     throw "$($status.daemon.endpoint) is still served by pid $($status.daemon.processId) after this desktop's daemon was stopped; nothing below could be evidence about this build while it holds the pipe"
+}
+
+function Write-ProbeTaskDiscoveryEvidence {
+    try {
+        $task = Get-ProbeTask
+        Write-Note "$ProbeTaskName state=$($task.State) principal=$($task.Principal.UserId) logonType=$($task.Principal.LogonType) action=$($task.Actions.Execute) arguments=$($task.Actions.Arguments)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName state/action unavailable: $($_.Exception.Message)"
+    }
+    try {
+        $info = Get-ProbeTaskLastRun
+        Write-Note "$ProbeTaskName lastRunTime=$($info.LastRunTime.ToString('o')) lastTaskResult=$($info.LastTaskResult)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName last-run metadata unavailable: $($_.Exception.Message)"
+    }
 }
 
 function Invoke-ProbeStage {
