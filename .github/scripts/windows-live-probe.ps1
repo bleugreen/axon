@@ -1100,17 +1100,24 @@ namespace AxonLiveProbe {
             finally { WTSFreeMemory(buffer); }
         }
 
+        [DllImport("kernel32.dll")]
+        private static extern uint WTSGetActiveConsoleSessionId();
+
         public static int? FindActive(string account) {
             IntPtr buffer;
             int count;
             if (!Enumerate(IntPtr.Zero, 0, 1, out buffer, out count))
                 throw new Win32Exception();
             try {
+                uint consoleId = WTSGetActiveConsoleSessionId();
+                bool sawConsole = false;
                 Win32Exception queryError = null;
                 int size = Marshal.SizeOf(typeof(Session));
                 for (int i = 0; i < count; i++) {
                     var session = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
-                    if (session.Id == 0 || session.State != 0) continue; // WTSActive
+                    if (session.Id == 0) continue;
+                    if ((uint)session.Id == consoleId) sawConsole = true;
+                    if (session.State != 0) continue; // WTSActive
                     try {
                         string user = ReadString(session.Id, 5); // WTSUserName
                         if (user.Length == 0) continue;
@@ -1122,6 +1129,9 @@ namespace AxonLiveProbe {
                     }
                 }
                 if (queryError != null) throw queryError;
+                // Enumeration is permission-scoped. Do not infer absence from a hidden console.
+                if (!sawConsole)
+                    throw new InvalidOperationException("The physical console was not visible in the Windows session table.");
                 return null;
             } finally { WTSFreeMemory(buffer); }
         }
