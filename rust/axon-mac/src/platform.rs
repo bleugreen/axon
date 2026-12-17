@@ -798,7 +798,7 @@ fn resolve_running(
         (None, _) if enumerated_nothing && access == AxAccess::Denied => {
             Err(accessibility_revoked(Capability::Capture))
         }
-        (None, _) => Err(op("capture", "application not found")),
+        (None, _) => Err(BackendError::ApplicationNotFound),
         (Some(_), Some(_)) => Err(op("capture", "application query is ambiguous")),
     }
 }

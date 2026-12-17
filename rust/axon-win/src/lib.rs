@@ -1514,8 +1514,9 @@ impl<
             runner = runner.with_healed_output(prepared.source_path.clone(), healed_path);
         }
         let result = runner
-            .run(&prepared.document, &prepared.arg_values, prepared.options)
-            .map_err(|e| rpc_error(-32602, e.to_string()))?;
+            .run(&prepared.document, &prepared.arg_values, prepared.options);
+        self.semantic_names.clear_replay_locators();
+        let result = result.map_err(|e| rpc_error(-32602, e.to_string()))?;
         serde_json::to_value(RunEnvelope { batch: result }).map_err(internal_error)
     }
 }

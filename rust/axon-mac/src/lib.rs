@@ -108,6 +108,8 @@ const NO_FOREGROUND_TRANSACTION: &str = "this backend cannot capture the foregro
 pub struct Router<B> {
     backend: B,
     snapshot: Option<Snapshot>,
+    replay_resolution: Option<axon_core::TargetResolution>,
+    tracing_dispatch: bool,
     semantic_names: SemanticNameRegistry,
     /// Every app observation this daemon returned, by the `since` token it returned with it.
     observations: HashMap<String, RetainedObservation>,
@@ -538,6 +540,8 @@ impl<
         Self {
             backend,
             snapshot: None,
+            replay_resolution: None,
+            tracing_dispatch: false,
             semantic_names: SemanticNameRegistry::default(),
             observations: HashMap::new(),
             observation_sequence: axon_core::observation_sequence_origin(),
@@ -2230,17 +2234,43 @@ impl<
                 });
             }
         };
-        let live = self
-            .backend
-            .capture(&AppQuery {
-                process_id: context.process_id(),
-                name: context.process_id().is_none().then(|| target.app.clone()),
-                identifier: None,
-            })
-            .map_err(backend_error)?;
-        let lookup = context.resolve(&live);
+        let address = query_for_app(&target.app);
+        let pinned_pid = address.process_id.or(context.process_id());
+        let initial_query = pinned_pid.map_or_else(
+            || address.clone(),
+            |pid| AppQuery { process_id: Some(pid), name: None, identifier: None },
+        );
+        let (live, replacement) = match self.backend.capture(&initial_query) {
+            Ok(live) => (live, None),
+            Err(axon_core::BackendError::ApplicationNotFound)
+                if pinned_pid.is_some() && address.process_id.is_none() =>
+            {
+                let query = context.app_identifier().map_or(address, |id| AppQuery {
+                    name: None,
+                    identifier: Some(id.to_owned()),
+                    process_id: None,
+                });
+                let live = self.backend.capture(&query).map_err(backend_error)?;
+                let replacement = context.for_replacement_capture(&live).ok_or_else(|| {
+                    rpc_error(-32000, "replacement application capture has no process ID")
+                })?;
+                (live, Some(replacement))
+            }
+            Err(error) => return Err(backend_error(error)),
+        };
+        let resolved_context = replacement.as_ref().unwrap_or(&context);
+        if self.tracing_dispatch {
+            self.replay_resolution =
+                axon_core::replay_target_resolution_for_context(resolved_context, &live);
+        }
+        let lookup = resolved_context.resolve(&live).into_rpc_result();
+        if let Some(replacement) = &replacement
+            && lookup.is_ok()
+        {
+            self.semantic_names.replace_replay_binding(&context, replacement);
+        }
         self.snapshot = Some(live);
-        lookup.into_rpc_result()
+        lookup
     }
 
     fn run_axn(&mut self, params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
@@ -2250,8 +2280,9 @@ impl<
             runner = runner.with_healed_output(prepared.source_path.clone(), healed_path);
         }
         let result = runner
-            .run(&prepared.document, &prepared.arg_values, prepared.options)
-            .map_err(|e| rpc_error(-32602, e.to_string()))?;
+            .run(&prepared.document, &prepared.arg_values, prepared.options);
+        self.semantic_names.clear_replay_locators();
+        let result = result.map_err(|e| rpc_error(-32602, e.to_string()))?;
         serde_json::to_value(RunEnvelope { batch: result }).map_err(internal_error)
     }
 }
@@ -2284,10 +2315,12 @@ impl<
             app: app.into(),
             name: name.into(),
         };
-        let process_id = match self.semantic_names.select(&target) {
-            SemanticSelection::Selected(context) => context.process_id(),
-            _ => None,
-        };
+        let process_id = query_for_app(app).process_id.or_else(|| {
+            match self.semantic_names.select(&target) {
+                SemanticSelection::Selected(context) => context.process_id(),
+                _ => None,
+            }
+        });
         self.semantic_names.register_replay_locator_for_process(
             target,
             locator.clone(),
@@ -2298,16 +2331,15 @@ impl<
 
     fn dispatch(&mut self, tool: &str, params: &Map<String, Value>) -> DispatchOutcome {
         let primitive_params = primitive_dispatch_params(params);
-        match self.dispatch_tool(tool, &primitive_params) {
+        self.tracing_dispatch = true;
+        let result = self.dispatch_tool(tool, &primitive_params);
+        self.tracing_dispatch = false;
+        let resolution = self.replay_resolution.take();
+        match result {
             Ok(mut result) => {
                 let dispatched_without_semantic_verification =
                     result.get("dispatchSuccess").and_then(Value::as_bool) == Some(true)
                         && result.get("success").and_then(Value::as_bool) == Some(false);
-                let resolution = axon_core::replay_target_resolution(
-                    params,
-                    &self.semantic_names,
-                    self.snapshot.as_ref(),
-                );
                 if let Some(resolution) = &resolution {
                     attach_target_resolution(&mut result, resolution);
                 }
@@ -2325,11 +2357,7 @@ impl<
             Err(error) => DispatchOutcome {
                 success: false,
                 dispatched_without_semantic_verification: false,
-                resolution: axon_core::replay_target_resolution(
-                    params,
-                    &self.semantic_names,
-                    self.snapshot.as_ref(),
-                ),
+                resolution,
                 result: Value::Null,
                 error: Some(error.message),
             },
