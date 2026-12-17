@@ -501,7 +501,7 @@ function Start-DesktopDaemonTask {
     Start-FakeDesktopDaemon
 }
 
-function Get-ProbeInteractiveSession { 1 }
+function Get-ProbeInteractiveSession { [pscustomobject]@{ Id = 1; State = 'Active' } }
 
 function Get-ProbeTask {
     $script:Machine.Log.Add('read-probe-task')
@@ -1447,7 +1447,17 @@ Test-Scenario 'probe: confirmed absence fails before registration' {
     function Get-ProbeInteractiveSession { $null }
     $result = Invoke-StageUnderTest -Name 'probe'
     Check 'the stage fails' $result.Failed
-    Check 'it asks for a desktop sign-in' ($result.Error -match 'no active interactive desktop session.*bench operator to sign in') $result.Error
+    Check 'it asks for a desktop sign-in' ($result.Error -match 'no interactive desktop session.*bench operator to sign in') $result.Error
+    Check 'the probe task was not registered' (-not (Test-Did '^register-probe-task$'))
+    Check-ProbeFailureHandBack
+}
+
+Test-Scenario 'probe: a disconnected desktop needs reconnection, not another sign-in' {
+    Set-ParkedMachine
+    function Get-ProbeInteractiveSession { [pscustomobject]@{ Id = 3; State = 'Disconnected' } }
+    $result = Invoke-StageUnderTest -Name 'probe'
+    Check 'the stage fails' $result.Failed
+    Check 'it names the session and asks for reconnection' ($result.Error -match 'desktop session 3 .* is Disconnected;.*reconnect it to the Windows console') $result.Error
     Check 'the probe task was not registered' (-not (Test-Did '^register-probe-task$'))
     Check-ProbeFailureHandBack
 }

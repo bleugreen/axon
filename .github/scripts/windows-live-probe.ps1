@@ -1103,7 +1103,21 @@ namespace AxonLiveProbe {
         [DllImport("kernel32.dll")]
         private static extern uint WTSGetActiveConsoleSessionId();
 
-        public static int? FindActive(string account) {
+        public enum SessionState {
+            Active, Connected, ConnectQuery, Shadow, Disconnected, Idle, Listen, Reset, Down, Init
+        }
+
+        public sealed class DesktopSession {
+            public int Id { get; }
+            public SessionState State { get; }
+
+            public DesktopSession(int id, SessionState state) {
+                Id = id;
+                State = state;
+            }
+        }
+
+        public static DesktopSession FindDesktop(string account) {
             IntPtr buffer;
             int count;
             if (!Enumerate(IntPtr.Zero, 0, 1, out buffer, out count))
@@ -1112,23 +1126,29 @@ namespace AxonLiveProbe {
                 uint consoleId = WTSGetActiveConsoleSessionId();
                 bool sawConsole = false;
                 Win32Exception queryError = null;
+                DesktopSession inactive = null;
                 int size = Marshal.SizeOf(typeof(Session));
                 for (int i = 0; i < count; i++) {
                     var session = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
                     if (session.Id == 0) continue;
                     if ((uint)session.Id == consoleId) sawConsole = true;
-                    if (session.State != 0) continue; // WTSActive
+                    var state = (SessionState)session.State;
+                    if (state == SessionState.Listen) continue; // A listener has no desktop user.
                     try {
                         string user = ReadString(session.Id, 5); // WTSUserName
                         if (user.Length == 0) continue;
                         string domain = ReadString(session.Id, 7); // WTSDomainName
-                        if (String.Equals(domain + "\\" + user, account, StringComparison.OrdinalIgnoreCase))
-                            return session.Id;
+                        if (String.Equals(domain + "\\" + user, account, StringComparison.OrdinalIgnoreCase)) {
+                            var match = new DesktopSession(session.Id, state);
+                            if (state == SessionState.Active) return match;
+                            if (inactive == null || (uint)session.Id == consoleId) inactive = match;
+                        }
                     } catch (Win32Exception e) {
                         queryError = e;
                     }
                 }
                 if (queryError != null) throw queryError;
+                if (inactive != null) return inactive;
                 // Enumeration is permission-scoped. Do not infer absence from a hidden console.
                 if (!sawConsole)
                     throw new InvalidOperationException("The physical console was not visible in the Windows session table.");
@@ -1139,7 +1159,7 @@ namespace AxonLiveProbe {
 }
 '@
     }
-    [AxonLiveProbe.Sessions]::FindActive([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
+    [AxonLiveProbe.Sessions]::FindDesktop([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
 }
 
 function Get-ProbeTask {
@@ -1728,17 +1748,20 @@ function Invoke-ProbeStage {
     try {
         $sessionKnown = $false
         try {
-            $sessionId = Get-ProbeInteractiveSession
+            $session = Get-ProbeInteractiveSession
             $sessionKnown = $true
         }
         catch {
             Write-Note "interactive session query inconclusive for $env:USERNAME on $env:COMPUTERNAME; attempting the probe: $($_.Exception.Message)"
         }
         if ($sessionKnown) {
-            if ($null -eq $sessionId) {
-                throw "no active interactive desktop session for $env:USERNAME on $env:COMPUTERNAME; ask the bench operator to sign in as $env:USERNAME on the Windows desktop and leave the session active"
+            if ($null -eq $session) {
+                throw "no interactive desktop session for $env:USERNAME on $env:COMPUTERNAME; ask the bench operator to sign in as $env:USERNAME on the Windows desktop and leave the session active"
             }
-            Write-Note "active interactive desktop session $sessionId for $env:USERNAME on $env:COMPUTERNAME"
+            if ($session.State -ne 'Active') {
+                throw "interactive desktop session $($session.Id) for $env:USERNAME on $env:COMPUTERNAME is $($session.State); ask the bench operator to reconnect it to the Windows console and leave it active"
+            }
+            Write-Note "active interactive desktop session $($session.Id) for $env:USERNAME on $env:COMPUTERNAME"
         }
 
         # The probe's own registration, at its own name. `daemon install` is deliberately not used:
