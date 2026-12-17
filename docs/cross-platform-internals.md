@@ -1204,7 +1204,11 @@ ordering and diagnostics, not live desktop success.
 
 The `Test` workflow's Windows job does the same for the Windows lane, whose
 stages live in `.github/scripts/windows-live-probe.ps1` rather than in the
-workflow file. `scripts/test-windows-live-recovery.ps1` dot-sources those stages
+workflow file. The probe stage checks the relay account against active Windows
+Terminal Services sessions before creating its Interactive task. An inconclusive
+query does not rule out a launch. If discovery times out, the stage records
+scheduler state and last-run metadata before cleanup; neither is a substitute
+for identifying the staged daemon as the pipe server. `scripts/test-windows-live-recovery.ps1` dot-sources those stages
 and replaces every function that touches the machine with one that drives a fake
 it can inspect afterwards, so a scenario can assert which branch ran, what it
 said, and what order it did things in. The probe script keeps those functions

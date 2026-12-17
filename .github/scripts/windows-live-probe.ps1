@@ -1065,6 +1065,111 @@ function Start-DesktopDaemonTask {
     Start-ScheduledTask -TaskName $DesktopTaskName
 }
 
+function Get-ProbeInteractiveSession {
+    # Query the Terminal Services session table, not the SSH logon or a particular desktop shell.
+    if (-not ('AxonLiveProbe.Sessions' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace AxonLiveProbe {
+    public static class Sessions {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Session {
+            public int Id;
+            public IntPtr StationName;
+            public int State;
+        }
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", SetLastError = true)]
+        private static extern bool Enumerate(IntPtr server, int reserved, int version, out IntPtr buffer, out int count);
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
+        private static extern bool Query(IntPtr server, int session, int field, out IntPtr buffer, out int bytes);
+
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr buffer);
+
+        private static string ReadString(int session, int field) {
+            IntPtr buffer;
+            int bytes;
+            if (!Query(IntPtr.Zero, session, field, out buffer, out bytes))
+                throw new Win32Exception();
+            try { return Marshal.PtrToStringUni(buffer) ?? ""; }
+            finally { WTSFreeMemory(buffer); }
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern uint WTSGetActiveConsoleSessionId();
+
+        public enum SessionState {
+            Active, Connected, ConnectQuery, Shadow, Disconnected, Idle, Listen, Reset, Down, Init
+        }
+
+        public sealed class DesktopSession {
+            public int Id { get; }
+            public SessionState State { get; }
+
+            public DesktopSession(int id, SessionState state) {
+                Id = id;
+                State = state;
+            }
+        }
+
+        public static DesktopSession FindDesktop(string account) {
+            IntPtr buffer;
+            int count;
+            if (!Enumerate(IntPtr.Zero, 0, 1, out buffer, out count))
+                throw new Win32Exception();
+            try {
+                uint consoleId = WTSGetActiveConsoleSessionId();
+                bool sawConsole = false;
+                Win32Exception queryError = null;
+                DesktopSession inactive = null;
+                int size = Marshal.SizeOf(typeof(Session));
+                for (int i = 0; i < count; i++) {
+                    var session = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
+                    if (session.Id == 0) continue;
+                    if ((uint)session.Id == consoleId) sawConsole = true;
+                    var state = (SessionState)session.State;
+                    if (state == SessionState.Listen) continue; // A listener has no desktop user.
+                    try {
+                        string user = ReadString(session.Id, 5); // WTSUserName
+                        if (user.Length == 0) continue;
+                        string domain = ReadString(session.Id, 7); // WTSDomainName
+                        if (String.Equals(domain + "\\" + user, account, StringComparison.OrdinalIgnoreCase)) {
+                            var match = new DesktopSession(session.Id, state);
+                            if (state == SessionState.Active) return match;
+                            if (inactive == null || (uint)session.Id == consoleId) inactive = match;
+                        }
+                    } catch (Win32Exception e) {
+                        queryError = e;
+                    }
+                }
+                if (queryError != null) throw queryError;
+                if (inactive != null) return inactive;
+                // Enumeration is permission-scoped. Do not infer absence from a hidden console.
+                if (!sawConsole)
+                    throw new InvalidOperationException("The physical console was not visible in the Windows session table.");
+                return null;
+            } finally { WTSFreeMemory(buffer); }
+        }
+    }
+}
+'@
+    }
+    [AxonLiveProbe.Sessions]::FindDesktop([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)
+}
+
+function Get-ProbeTask {
+    Get-ScheduledTask -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
+}
+
+function Get-ProbeTaskLastRun {
+    Get-ScheduledTaskInfo -TaskPath '\' -TaskName $ProbeTaskName -ErrorAction Stop
+}
+
 function Register-ProbeTask {
     $action = New-ScheduledTaskAction -Execute $ProbeDaemonExecutable
     # `Interactive` is what puts the daemon on the logged-in desktop. This script runs in session 0
@@ -1613,6 +1718,23 @@ function Invoke-ParkStage {
     throw "$($status.daemon.endpoint) is still served by pid $($status.daemon.processId) after this desktop's daemon was stopped; nothing below could be evidence about this build while it holds the pipe"
 }
 
+function Write-ProbeTaskDiscoveryEvidence {
+    try {
+        $task = Get-ProbeTask
+        Write-Note "$ProbeTaskName state=$($task.State) principal=$($task.Principal.UserId) logonType=$($task.Principal.LogonType) action=$($task.Actions.Execute) arguments=$($task.Actions.Arguments)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName state/action unavailable: $($_.Exception.Message)"
+    }
+    try {
+        $info = Get-ProbeTaskLastRun
+        Write-Note "$ProbeTaskName lastRunTime=$($info.LastRunTime.ToString('o')) lastTaskResult=$($info.LastTaskResult)"
+    }
+    catch {
+        Write-Note "$ProbeTaskName last-run metadata unavailable: $($_.Exception.Message)"
+    }
+}
+
 function Invoke-ProbeStage {
     $state = Read-ParkState
     if ($null -eq $state) {
@@ -1624,6 +1746,24 @@ function Invoke-ProbeStage {
     $browser = $null
 
     try {
+        $sessionKnown = $false
+        try {
+            $session = Get-ProbeInteractiveSession
+            $sessionKnown = $true
+        }
+        catch {
+            Write-Note "interactive session query inconclusive for $env:USERNAME on $env:COMPUTERNAME; attempting the probe: $($_.Exception.Message)"
+        }
+        if ($sessionKnown) {
+            if ($null -eq $session) {
+                throw "no interactive desktop session for $env:USERNAME on $env:COMPUTERNAME; ask the bench operator to sign in as $env:USERNAME on the Windows desktop and leave the session active"
+            }
+            if ($session.State -ne 'Active') {
+                throw "interactive desktop session $($session.Id) for $env:USERNAME on $env:COMPUTERNAME is $($session.State); ask the bench operator to reconnect it to the Windows console and leave it active"
+            }
+            Write-Note "active interactive desktop session $($session.Id) for $env:USERNAME on $env:COMPUTERNAME"
+        }
+
         # The probe's own registration, at its own name. `daemon install` is deliberately not used:
         # it writes the machine's name, which is what repointed this desktop's start-at-login
         # registration at a quarantined build and left it with nothing to start.
@@ -1642,7 +1782,8 @@ function Invoke-ProbeStage {
             Wait-Tick
         }
         if ($processes.Count -eq 0) {
-            throw "nothing is running $ProbeDaemonExecutable; $ProbeTaskName never launched the daemon under test"
+            Write-ProbeTaskDiscoveryEvidence
+            throw "expected image $ProbeDaemonExecutable was not observed before the discovery timeout for $ProbeTaskName"
         }
         if ($processes.Count -ne 1) {
             throw "$ProbeDaemonExecutable is running as pids $(($processes.ProcessId) -join ', '); an earlier run left one behind, and which of them answers the pipe is a guess"

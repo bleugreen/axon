@@ -58,6 +58,7 @@ $ProbeScript = (Resolve-Path $ProbeScript).Path
 $StubbedSeams = @(
     'Write-Note', 'Wait-Tick', 'Wait-BrowserTransition', 'Test-ProcessIsRunning', 'Get-AxonProcess', 'Test-EdgeIsRunning', 'Stop-ProcessById',
     'Get-DesktopRegistrationPath', 'Get-DesktopTaskState', 'Start-DesktopDaemonTask', 'Register-ProbeTask',
+    'Get-ProbeInteractiveSession', 'Get-ProbeTask', 'Get-ProbeTaskLastRun',
     'Unregister-ProbeTask', 'Start-ProbeTask', 'Register-ProbeBrowserTask', 'Unregister-ProbeBrowserTask',
     'Start-ProbeBrowserTask', 'Register-ProbeActivationTask', 'Start-ProbeActivationTask',
     'Wait-ForProbeActivationTask', 'Unregister-ProbeActivationTask', 'Remove-ProbeActivationResult', 'Invoke-Axon', 'Invoke-AxonMcp', 'Start-ProbeBrowser',
@@ -72,7 +73,7 @@ $StubbedSeams = @(
 # Commands that reach this machine. A stage may only get to them through a seam, so finding one in
 # any other function is the census failing rather than a style note.
 $MachineCommands = @(
-    'Get-ScheduledTask', 'Register-ScheduledTask', 'Unregister-ScheduledTask', 'Start-ScheduledTask',
+    'Get-ScheduledTask', 'Get-ScheduledTaskInfo', 'Add-Type', 'Register-ScheduledTask', 'Unregister-ScheduledTask', 'Start-ScheduledTask',
     'Stop-Process', 'Get-Process', 'Get-CimInstance', 'Start-Process', 'Start-Sleep', 'Copy-Item', 'Remove-Item',
     'New-Item', 'Set-Content', 'Get-Content', 'Test-Path', 'Push-Location', 'Pop-Location', 'Write-Host',
     'Write-Warning', 'Write-Output',
@@ -498,6 +499,22 @@ function Start-DesktopDaemonTask {
         return
     }
     Start-FakeDesktopDaemon
+}
+
+function Get-ProbeInteractiveSession { [pscustomobject]@{ Id = 1; State = 'Active' } }
+
+function Get-ProbeTask {
+    $script:Machine.Log.Add('read-probe-task')
+    [pscustomobject]@{
+        State = 'Ready'
+        Principal = [pscustomobject]@{ UserId = 'dev'; LogonType = 'Interactive' }
+        Actions = [pscustomobject]@{ Execute = $ProbeDaemonExecutable; Arguments = '' }
+    }
+}
+
+function Get-ProbeTaskLastRun {
+    $script:Machine.Log.Add('read-probe-last-run')
+    [pscustomobject]@{ LastRunTime = [datetime]'2026-01-01'; LastTaskResult = 2147942405 }
 }
 
 function Register-ProbeTask {
@@ -1417,12 +1434,65 @@ Test-Scenario 'probe: a clean probe that leaves a daemon behind is not a pass' {
     Check 'it names the cost' ($result.Error -match 'against the next checkout') $result.Error
 }
 
-Test-Scenario 'probe: a task that starts nothing fails by name' {
+function Check-ProbeFailureHandBack {
+    Check 'probe already cleaned up' (Test-Did '^unregister-probe-task$')
+    $restore = Invoke-StageUnderTest -Name 'restore'
+    Check 'restore independently succeeds' (-not $restore.Failed) $restore.Error
+    Check 'the installed daemon serves again' ($script:Machine.Health.daemon.running -eq $true)
+    Check 'the installed registration is unchanged' ($script:Machine.DesktopRegistration -eq $DesktopInstallPath)
+}
+
+Test-Scenario 'probe: confirmed absence fails before registration' {
+    Set-ParkedMachine
+    function Get-ProbeInteractiveSession { $null }
+    $result = Invoke-StageUnderTest -Name 'probe'
+    Check 'the stage fails' $result.Failed
+    Check 'it asks for a desktop sign-in' ($result.Error -match 'no interactive desktop session.*bench operator to sign in') $result.Error
+    Check 'the probe task was not registered' (-not (Test-Did '^register-probe-task$'))
+    Check-ProbeFailureHandBack
+}
+
+Test-Scenario 'probe: a disconnected desktop needs reconnection, not another sign-in' {
+    Set-ParkedMachine
+    function Get-ProbeInteractiveSession { [pscustomobject]@{ Id = 3; State = 'Disconnected' } }
+    $result = Invoke-StageUnderTest -Name 'probe'
+    Check 'the stage fails' $result.Failed
+    Check 'it names the session and asks for reconnection' ($result.Error -match 'desktop session 3 .* is Disconnected;.*reconnect it to the Windows console') $result.Error
+    Check 'the probe task was not registered' (-not (Test-Did '^register-probe-task$'))
+    Check-ProbeFailureHandBack
+}
+
+Test-Scenario 'probe: an unavailable session query does not preempt real acceptance' {
+    Set-ParkedMachine
+    function Get-ProbeInteractiveSession { throw 'session query denied' }
+    $result = Invoke-StageUnderTest -Name 'probe'
+    Check 'the preflight is inconclusive' (Test-Said 'interactive session query inconclusive.*session query denied')
+    Check 'the probe succeeds' (-not $result.Failed) $result.Error
+    Check-ProbeFailureHandBack
+}
+
+Test-Scenario 'probe: discovery timeout records scheduler evidence before cleanup' {
     Set-ParkedMachine
     $script:Machine.ProbeTaskStartsNothing = $true
     $result = Invoke-StageUnderTest -Name 'probe'
     Check 'the stage fails' $result.Failed
-    Check 'it names the task' ($result.Error -match 'never launched the daemon under test') $result.Error
+    Check 'it reports non-observation rather than non-launch' ($result.Error -match 'expected image .* was not observed') $result.Error
+    Check 'it records registration and scheduler state' (Test-Said 'state=Ready principal=dev logonType=Interactive action=')
+    Check 'it records the timestamp and raw result' (Test-Said 'lastRunTime=2026-01-01.*lastTaskResult=2147942405')
+    Test-Order -First 'read-probe-last-run' -Then 'unregister-probe-task'
+    Check-ProbeFailureHandBack
+}
+
+Test-Scenario 'probe: unavailable task metadata preserves discovery failure and hand-back' {
+    Set-ParkedMachine
+    $script:Machine.ProbeTaskStartsNothing = $true
+    function Get-ProbeTask { throw 'state query denied' }
+    function Get-ProbeTaskLastRun { throw 'metadata query denied' }
+    $result = Invoke-StageUnderTest -Name 'probe'
+    Check 'the stage still fails with non-observation' ($result.Failed -and $result.Error -match 'expected image .* was not observed') $result.Error
+    Check 'state query failure is reported' (Test-Said 'state/action unavailable: state query denied')
+    Check 'metadata query failure is reported independently' (Test-Said 'last-run metadata unavailable: metadata query denied')
+    Check-ProbeFailureHandBack
 }
 
 Test-Scenario 'probe: two daemons at the probe path are refused rather than chosen between' {
