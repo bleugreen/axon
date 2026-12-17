@@ -4,8 +4,8 @@ This directory holds the evidence from `scripts/macos-cutover-qualification` on 
 run answers one question: whether the notarized 0.4.0 `Axon.app` can carry the 0.3.6
 install's Accessibility and Screen Recording grants. In 0.4.0 the main executable is the Rust
 daemon, and both versions share the identity `com.bleugreen.axon` under team `JBS95V8M7P`.
-The carry must happen with no prompt and no click. A Results section is added here once
-the cross-platform thread has run the driver.
+The carry must happen with no prompt and no click. The qualified run, at main `98c554d3`, is
+under [Results](#results).
 
 ## Phases
 
@@ -37,6 +37,11 @@ cd ~/AxonBench/axn125
 ./macos-cutover-qualification --phase upgrade --candidate ./Axon.app --sha <sha>
 ```
 
+For the qualified run, the thread staged the driver and the notarized candidate from Release
+workflow dry run 49268432911, then ran `--phase carry` and `--phase upgrade` over ssh as `dev`
+inside a GNU `screen -L` terminal. Neither `--self-test` nor `--dry-run` was run at `98c554d3`,
+so `runs.jsonl` holds only the two real runs.
+
 `--dry-run` prints every command and socket call and runs none. It walks both of Phase B's
 branches, so the rollback commands are printed beside the pass path. Its transcript is kept, but
 Phase B never counts it.
@@ -46,10 +51,13 @@ fixture targets an app called `Example`, which is not on the bench, so the step 
 skipped.
 
 The driver needs only ssh and the HID hand tool (`~/AxonBench/hand`). Whenever a step needs
-hands or eyes, it stops and asks. For eyes, the thread reads UserNotificationCenter and
-CoreServicesUIAgent with a `look` over the production socket before and after each phase, so any
-prompt that appears is attributed to a window of time. The desktop-automation bridge is no longer
-installed on bgsrv-mac. The driver dismisses nothing on production's behalf. It sends
+hands or eyes, it stops and asks. Its prompts say "Through your bridge", but the
+desktop-automation bridge is no longer installed on bgsrv-mac, so every eyes or hands step is
+done over ssh: a `look` or `invoke` against the daemon socket, or a click with the hand tool.
+Each operator answer in a transcript says which one was used. For eyes, the thread reads
+UserNotificationCenter and CoreServicesUIAgent with a `look` without a screenshot before and
+after each phase, so any prompt that appears is attributed to a window of time. The driver
+dismisses nothing on production's behalf. It sends
 production only `health`, `look`, `invoke`, and `save`. It never sends `type`, `keyboard`, or
 keyboard text, because the 0.3.6 Swift daemon crashes on keyboard text (axn/215).
 
@@ -69,11 +77,80 @@ log).
 | `runs/.../tcc-*.tsv` | User and system `TCC.db` `access` rows, with `hex(csreq)` as the last column |
 | `runs/.../tcc-*-csreq.json` | Each Axon row's code requirement, decoded with `csreq -r <blob> -t` |
 | `runs/.../tcc-log-<step>.ndjson` | `log show` output for the step's window (`com.apple.TCC` and `com.apple.replayd`) |
+| `calculator-swift-0.3.6.axn` | A byte-identical copy of the qualified Phase A's recording below. The macOS live lane (`.github/workflows/live.yml`) replays it on every run and fails if it is missing. |
 | `runs/.../calculator-swift-0.3.6.axn` | Phase A step 1: Calculator 1 + 2 =, recorded by production's history under a private `_session` and exported with `save` |
 | `runs/.../calculator-rust-recording.axn` | Phase A step 6: the candidate's own recording of the thread's hand clicks |
 | `runs/.../look-calculator.png`, `look-calculator.json` | Phase A step 6: the candidate's screenshot (decoded from the response) and its look without the image |
-| `runs/.../launchd/*.plist` | The exact plists the private jobs were loaded from |
-| `runs/.../logs/` | The private jobs' stdout and stderr |
+| `runs/.../launchd/*.plist` | The exact plists the private jobs were loaded from (Phase A only; Phase B registers through `daemon install`, recorded in its transcript) |
+| `runs/.../logs/` | The private jobs' stdout and stderr (Phase A only) |
+
+## Results
+
+The qualified candidate is main `98c554d3dbbe7f2252709bbbd630cd6dc5ce7620`, built by Release
+workflow dry run 49268432911: `Axon-0.4.0-macos-aarch64.zip` with SHA-256
+`7e6cafe829c0038ce3f2c3305397aed48d6c4b47d94e4903609a6aafd3c6f2d3`, whose main executable has
+SHA-256 `eb805928d922aaaed28680c8d3c3e43d80a0b55cdaa202e0b5bdad85a535558b`. It is signed with
+Developer ID `JBS95V8M7P`, notarized, and stapled. The driver's SHA-256,
+`9e18f15445c6319558f55b1f1f719d5f6424d6633ef487d4dcecedff38ffec1d`, is that of
+`scripts/macos-cutover-qualification` at the same commit. The bench is bgsrv-mac on macOS 26.6,
+and both phases ran on 2026-12-16.
+
+| Phase | Run | Pass | Fail | Gaps | Exit |
+| --- | --- | --- | --- | --- | --- |
+| A, `carry` | `carry-20261216-184152` | 25 | 0 | 0 | 0 |
+| B, `upgrade` | `upgrade-20261216-185325` | 23 | 0 | 0 | 0 |
+
+Phase A left production untouched. The Swift 0.3.6 daemon kept the same pid, and its plist kept
+SHA-256 `e484f432ea13a61e57ff5cbd4aa71bb9632bb1f89aec2527a92d6d62b9184b2a` from start to finish
+(`9-production-untouched`). Step 6 replayed the recording production had exported in step 1,
+and all four of its `invoke` actions succeeded.
+
+Phase B left the bench registered on 0.4.0. The checks axn/285 added all passed.
+`B5-open-brings-the-menu-back` brought the quit menu back in 46 ms, with the bundle registered,
+a screenshot, and `open` exiting 0. `B5-open-with-menu-running` took 45 ms and left the menu's pid
+unchanged. `B5-open-fresh-daemon` took 49 ms after launchd had relaunched a daemon killed with
+`kill -9`. `B5-finder-open` is informational and was not done with a pointer double-click.
+It used Finder's File > Open on the selected bundle, and the menu came back with no dialog.
+
+No Axon TCC row was added, removed, or changed in either phase, and no other app's row moved.
+All six dumps are identical. The tccd log was read through `sudo -n` in both phases. It showed
+no first-grant request and no reauthorization reminder.
+
+One result is informational. A new "Axon is requesting to bypass the system private window
+picker" alert appeared during Phase A, between the notification reading after step 5 and the one
+after step 9, so during steps 6 to 8. The picker alerts went from 3 to 4, beside a "Messages quit
+unexpectedly" alert that predated the run. Phase B added none. These readings were `look`
+without screenshots, so the operator's text in each transcript is the record.
+
+The bridge was down, so every hands or eyes step went over ssh, as described in Running it.
+
+The earlier candidate, `b5a21f14`, passed Phase A 25 of 25 but failed Phase B on
+`B5-open-brings-the-menu-back`, with 20 passing and 1 failing. Once the menu had been quit,
+opening `Axon.app` did not bring it back. axn/285 fixed that, and `98c554d3` was requalified from
+scratch. The earlier runs' directories are not committed.
+
+### Measured after the run, outside the driver
+
+The cross-platform thread measured these on the bench after Phase B, on the installed 0.4.0. No
+transcript here records them.
+
+- Safari Automation consent was granted through the menu's Browser Automation item. After that,
+  `tabs` answered in 63 to 78 ms and `windows` in 233 to 398 ms.
+- An AppleScript `quit` sent to the daemon returns -1708, and the daemon keeps serving.
+- Logout: at 19:12:35 PST, loginwindow's `kAEReallyLogOut`, the request that skips the
+  confirmation dialog, completed within 5 s. loginwindow logged adding Axon to its quit list and
+  sending it a quit event, and logged no interrupted logout. The Apple menu's Log Out, with its
+  confirmation dialog, was not exercised. The loginwindow log stays on the bench because it lists
+  every running app.
+- At the next login, `dev.axon.daemon` and `dev.axon.menu` were both running with `runs = 1`.
+  Health was ready with Accessibility and Screen Recording granted, and no alert was on screen.
+
+### Withheld
+
+The GNU `screen -L` captures of the operator's terminal (`screenlog-carry.0`,
+`screenlog-upgrade.0`) are not committed. They repeat `transcript.jsonl` with terminal control
+sequences and add only the shell prompt. The bench's other six `runs.jsonl` lines are also
+withheld. They belong to earlier candidates whose run directories are not committed.
 
 ## How the verdicts are decided
 
@@ -119,7 +196,10 @@ passes it because its executable is the nested `com.bleugreen.axon.menu`.
   `tcc-log-unreadable` with `log: Could not open local log store: Operation not permitted`.
   The TCC database diff is unaffected. Run the scan window's
   `log show --predicate 'subsystem == "com.apple.TCC"'` from an administrator account at the
-  console, or accept the gap.
+  console, or accept the gap. The driver now retries a refused `log show` as the identical
+  `sudo -n` command, which needs a sudoers rule allowing `dev` to run `/usr/bin/log show` with
+  no password. The 2026-12-16 run read the tccd log that way (`logRoute: "sudo"`), and both
+  phases reported 0 gaps.
 
 - **The rollback's last step is not rehearsed.** The rehearsal does load the 0.3.6 copy under
   the private label and verifies that its grants carry. What it does not run is the 0.3.6 CLI's
