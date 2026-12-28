@@ -1702,7 +1702,7 @@ run on bglab-mac, and none of the code above asserts an answer to them:
 
 - Which `AXError` a withdrawn grant actually produces. The typed refusal fires
   only on `kAXErrorAPIDisabled`; if the real status is `kAXErrorCannotComplete`,
-  the fold reads unknown and `look` keeps reporting `application not found`.
+  the verdict stays unknown and `look` reports `application-not-answering`.
 - Whether the system-wide probe moves at all across a toggle, or is inert in the
   same way the cached verdict is.
 - Whether a re-granted daemon now recovers without a restart. The restart
