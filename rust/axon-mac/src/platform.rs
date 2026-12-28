@@ -748,16 +748,15 @@ impl RunningApplication {
 /// The refusal for a request whose Accessibility calls came back disabled.
 ///
 /// Reuses the observer path's `accessibility-denied` code rather than inventing a third token. The
-/// diagnostic reports what the call observed, not what it infers about the user's timeline: the
-/// process reached an AX call at all, so its own trust check had already passed.
+/// diagnostic reports what the call observed, not what it infers about the user's timeline.
 fn accessibility_revoked(capability: Capability) -> BackendError {
     BackendError::CapabilityReason {
         capability,
         code: "accessibility-denied",
         reason: "Accessibility permission is not granted".into(),
         diagnostic: Some(
-            "the Accessibility API answered kAXErrorAPIDisabled (-25211) after this process's \
-             trust check passed; the grant was withdrawn after that check"
+            "the Accessibility API answered kAXErrorAPIDisabled (-25211), so it is off for this \
+             process: the grant was never given or has been withdrawn"
                 .into(),
         ),
     }
@@ -1131,12 +1130,7 @@ impl PlatformBackend for MacBackend {
         app: &AppQuery,
         bounds: CaptureBounds,
     ) -> Result<Snapshot, BackendError> {
-        if !self.accessibility_enabled() {
-            return Err(cap(
-                Capability::Capture,
-                "Accessibility permission is not granted",
-            ));
-        }
+        // Resolution refuses a conclusive denial, and the first read below settles the rest.
         let application = self.resolve(app)?;
         let root = unsafe { AXUIElementCreateApplication(application.process_id) };
         if root.is_null() {
@@ -2060,6 +2054,58 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("kAXErrorAPIDisabled"))
         );
+    }
+
+    /// Against the real backend, because the refusal has to survive everything in front of
+    /// resolution. launchd is never a registered application, so whether or not this host holds the
+    /// grant the answer is one of the two typed ones.
+    #[test]
+    fn a_targeted_capture_never_answers_an_untyped_capability_refusal() {
+        let error = MacBackend::new()
+            .unwrap()
+            .capture(&query(Some(1), None, None))
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                BackendError::ApplicationNotFound
+                    | BackendError::CapabilityReason {
+                        code: "accessibility-denied",
+                        ..
+                    }
+            ),
+            "{error:?}"
+        );
+    }
+
+    /// Manual, for the reason given on `probe_reports_denied_without_accessibility_trust`:
+    /// `cargo test -p axon-mac -- --ignored look_is_refused_typed_without_accessibility_trust`
+    #[test]
+    #[ignore = "asserts on host Accessibility TCC state"]
+    fn look_is_refused_typed_without_accessibility_trust() {
+        assert!(!accessibility::cached_trust(), "this process holds the grant");
+        let mut router = crate::Router::new(MacBackend::new().unwrap());
+        for params in [
+            serde_json::json!({}),
+            serde_json::json!({"app": "com.apple.finder"}),
+        ] {
+            let response = router
+                .request(axon_core::JsonRpcRequest::new(
+                    Some(axon_core::JsonRpcId::Integer(1)),
+                    "look",
+                    Some(params.clone()),
+                ))
+                .unwrap();
+            let axon_core::JsonRpcResponse::Failure(failure) = response else {
+                panic!("look {params} succeeded without the grant")
+            };
+            assert_eq!(failure.error.code, -32004, "{params}");
+            assert_eq!(
+                failure.error.data.unwrap()["code"],
+                "accessibility-denied",
+                "{params}"
+            );
+        }
     }
 
     /// An inconclusive verdict must not manufacture a permission story. A machine that genuinely
