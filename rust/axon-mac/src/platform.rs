@@ -2083,7 +2083,10 @@ mod tests {
     #[test]
     #[ignore = "asserts on host Accessibility TCC state"]
     fn look_is_refused_typed_without_accessibility_trust() {
-        assert!(!accessibility::cached_trust(), "this process holds the grant");
+        assert!(
+            !accessibility::cached_trust(),
+            "this process holds the grant"
+        );
         let mut router = crate::Router::new(MacBackend::new().unwrap());
         for params in [
             serde_json::json!({}),
