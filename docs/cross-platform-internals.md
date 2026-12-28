@@ -1674,12 +1674,28 @@ It earns its keep immediately — measured in a non-interactive build slot that
 *holds* the grant but has no focused application, the system-wide read returns
 `kAXErrorCannotComplete` and the fallback preserves the granted answer.
 
-Application enumeration folds the same statuses from the `AXTitle` read it makes
-on each candidate process. When that fold says denied, `look` refuses with the
-typed `accessibility-denied` capability error instead of the misleading
-`application not found` an empty list otherwise produces. This path does not
-depend on a focused application, so it is the one that stays measurable in any
-session.
+Which applications exist is a separate question, and Accessibility does not
+answer it. `workspace::registered_applications` asks `NSRunningApplication` about
+each pid, so an application outside any `.app` bundle, or one too hung to answer
+a read, is still listed and resolved. It does not use
+`NSWorkspace.runningApplications`: measured on bgsrv-mac (2026-12-28, macOS
+26.6), a process that never spins its main run loop did not see an application
+launched after its first read of that list, while the per-pid lookup saw it at
+once.
+
+That registry is populated without the Accessibility grant, so listing and
+resolving ask for the verdict explicitly and refuse with the typed
+`accessibility-denied` when it is denied. The system-wide probe is asked first.
+It can be inert: in the same session, a process without the grant got
+`kAXErrorCannotComplete` from it every time while reads of Dock and Finder
+answered `kAXErrorAPIDisabled`. When it is inconclusive, `accessibility::access`
+reads `AXTitle` from registered applications until one answers conclusively, for
+at most half a second in all, so hung applications cannot stall a list.
+
+A capture's first read, `AXWindows`, is bounded at two seconds. A failure is then
+read in this order: a process that has exited is `application not found`, which
+replay's relaunch fallback depends on; `kAXErrorAPIDisabled` is
+`accessibility-denied`; `kAXErrorCannotComplete` is `application-not-answering`.
 
 **Pending measurement.** Three questions are open until the live revoke/re-grant
 run on bglab-mac, and none of the code above asserts an answer to them:
@@ -1697,7 +1713,7 @@ run on bglab-mac, and none of the code above asserts an answer to them:
 that answers them, following the `axon-win probe <name>` convention. It emits
 one JSON object per sample carrying `axIsProcessTrusted`,
 `axIsProcessTrustedWithOptions`, the raw `systemWideStatus`, the raw `pidStatus`
-from the read enumeration actually makes, and the verdict the build would act
+from an `AXTitle` read of that process, and the verdict the build would act
 on. Those columns beside each other across a toggle separate "the verdict is
 cached" from "the API is disabled" without any inference; `pidStatus` is the one
 the typed `look` refusal depends on. Update this section with the dated result
@@ -1717,9 +1733,8 @@ is a pure function of them, and health uses both rather than deriving one from
 the other.
 
 The `screenshot` capability is unusable without Accessibility even when Screen
-Recording is granted, because this backend names the window to capture by
-resolving the application through the Accessibility API, and the same is true of
-listing applications. The Swift daemon before 0.4.0 resolved applications through
+Recording is granted, because this backend refuses to resolve an application
+without the Accessibility grant, and the same is true of listing applications. The Swift daemon before 0.4.0 resolved applications through
 NSWorkspace and kept both usable without Accessibility; that behaviour left with
 it. `schema/fixtures/health/macos-healthy.json` and
 `macos-accessibility-denied.json` are generated from `axon-mac`'s own health

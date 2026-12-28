@@ -717,11 +717,6 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
     }
 }
 
-/// One running application as this backend identifies it.
-///
-/// These are the same three fields the recorder stamps onto every observed event as a
-@@REMOVE@@
-
 impl RunningApplication {
     /// Whether this application satisfies every field the query constrains.
     ///

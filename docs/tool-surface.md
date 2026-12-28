@@ -105,9 +105,22 @@ On Linux Wayland, `capture_screen(reauthorize?: false)` captures the WINDOW sour
 
 ### See what an app exposes
 
-`look()` lists regular running UI apps by default. Use `all: true` or
+`look()` lists running UI apps by default. Use `all: true` or
 `format: "debug"` through MCP, or `axon look --details`, when raw running
 processes, bundle identifiers, or pids are needed.
+
+On macOS the list is every application the system has registered as running,
+whether or not it lives in an `.app` bundle, except background-only processes.
+It includes accessory applications such as menu-bar extras and the agents that
+host permission and system dialogs. A background-only process can still be named
+by pid, name, or bundle identifier. A name that matches several applications
+resolves to the most prominent one, and is ambiguous only between equals.
+`all: true` is refused on this backend.
+
+A macOS application that is running but hung stays listed. `look` at it fails
+after about two seconds with `-32000` and
+`data: {"kind": "application-not-answering", "processId": N}`; `application not
+found` means no running application matches.
 
 `look(app: ...)` captures an accessibility snapshot. MCP returns a compact
 agent-facing observation by default; `format: "debug"` returns the raw snapshot.

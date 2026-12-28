@@ -204,7 +204,8 @@ jobs:
           # The candidate's jobs and the desktop's own belong to the restore step instead: a trap
           # cannot run when the runner cancels the job, and putting a machine's start-at-login
           # daemon back is not something to leave to a handler that a cancellation skips.
-          trap 'killall Calculator TextEdit >/dev/null 2>&1 || true' EXIT
+          # The bare-window fixture is resumed first because the probe stops it.
+          trap 'killall Calculator TextEdit >/dev/null 2>&1 || true; killall -CONT axon-live-bare >/dev/null 2>&1 || true; killall -KILL axon-live-bare >/dev/null 2>&1 || true' EXIT
 
           for executable in "$dist_main" "$dist_menu"; do
             if [[ ! -x "$executable" ]]; then
@@ -678,6 +679,10 @@ jobs:
           echo "invoking $new_name opened a TextEdit window (0 -> 1)"
           killall TextEdit >/dev/null 2>&1 || true
 
+          # An application with no .app bundle, the shape every development build runs in, looked
+          # at while it answers and refused by name while it is hung (axn/296).
+          python3 scripts/macos-toolkit-acceptance/live/bare-window.py "$cli" "$RUNNER_TEMP"
+
           # The candidate menu's status menu, read while closed (axn/281). Axon Menu has no window,
           # so its status item renders in full: named `status/axon`, with the daemon line and the
           # quit item beneath it. Read-only: nothing here is pressed, because the menu must
@@ -735,6 +740,8 @@ jobs:
           # desktop's endpoint -- it served a private one -- so it does not stand in the way of the
           # restore; it is recorded and fails the step after the desktop has its daemon back.
           killall Calculator TextEdit >/dev/null 2>&1 || true
+          killall -CONT axon-live-bare >/dev/null 2>&1 || true
+          killall -KILL axon-live-bare >/dev/null 2>&1 || true
           sweep_failed=false
           scripts/stop-probe-app \
             --launchd-label "$AXON_LIVE_MENU_LABEL" --launchd-label "$AXON_LIVE_DAEMON_LABEL" \
