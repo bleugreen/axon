@@ -6,7 +6,8 @@ use crate::{
     accessibility::{self, AxAccess},
     core_foundation::string_value,
     input::{self, native::Destination},
-    pages_through_menu, workspace,
+    pages_through_menu,
+    workspace::{self, ActivationPolicy, RunningApplication},
 };
 use serde_json::{Map, Value};
 
@@ -20,7 +21,7 @@ use axon_core::{
     Screenshot, Snapshot, SnapshotHandle, Window,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{CString, c_char, c_void},
     ptr::null,
     time::Duration,
@@ -281,10 +282,6 @@ unsafe extern "C" {
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: CFTypeRef, number_type: i64, value: *mut c_void) -> bool;
 }
-unsafe extern "C" {
-    fn proc_listallpids(buffer: *mut c_void, buffersize: i32) -> i32;
-    fn proc_pidpath(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
-}
 
 #[derive(Debug)]
 struct Owned(CFTypeRef);
@@ -323,7 +320,7 @@ fn cfstr(value: &str) -> Result<Owned, BackendError> {
 /// An attribute value and the raw `AXError` the read returned.
 ///
 /// The status is what distinguishes "this element has no title" from "the Accessibility API is
-/// disabled for this process", and enumeration needs that distinction to refuse honestly. Every
+/// disabled for this process", and capture needs that distinction to refuse honestly. Every
 /// attribute read in this module goes through here so there stays exactly one FFI call site.
 fn attribute_status(element: AXUIElementRef, name: &str) -> (Option<Owned>, i32) {
     let Ok(name) = cfstr(name) else {
@@ -723,14 +720,7 @@ fn capture_node(element: Owned, depth: usize, max_depth: usize, count: &mut usiz
 /// One running application as this backend identifies it.
 ///
 /// These are the same three fields the recorder stamps onto every observed event as a
-/// `RecordedAppIdentity`, drawn from the same source, so a recorded artifact calls an application
-/// what `look` calls it.
-#[derive(Clone, Debug)]
-struct RunningApplication {
-    process_id: i32,
-    name: String,
-    bundle_identifier: Option<String>,
-}
+@@REMOVE@@
 
 impl RunningApplication {
     /// Whether this application satisfies every field the query constrains.
@@ -781,26 +771,73 @@ fn accessibility_revoked(capability: Capability) -> BackendError {
 /// The single application a query names, or why it named none or more than one.
 ///
 /// Split from the live enumeration so the matching rule can be exercised against a synthetic list;
-/// the native pid walk it is normally fed cannot be staged in a test. `access` is the verdict that
-/// walk folded: an empty list under `Denied` is a withdrawn grant, not a missing application, and
-/// saying so is the difference between a typed refusal and a misleading `application not found`.
+/// the registry it is normally fed cannot be staged in a test. The registry answers without the
+/// Accessibility grant, so a withdrawn one is refused here, before anything is resolved that no
+/// caller could then use.
+///
+/// Helpers are registered beside the applications they serve and can share a name with them, so a
+/// query that matches several takes the most prominent. Only equals are ambiguous.
 fn resolve_running(
     applications: Vec<RunningApplication>,
     query: &AppQuery,
     access: AxAccess,
 ) -> Result<RunningApplication, BackendError> {
-    let enumerated_nothing = applications.is_empty();
-    let mut matches = applications
-        .into_iter()
-        .filter(|application| application.matches(query));
-    match (matches.next(), matches.next()) {
-        (Some(one), None) => Ok(one),
-        (None, _) if enumerated_nothing && access == AxAccess::Denied => {
-            Err(accessibility_revoked(Capability::Capture))
-        }
-        (None, _) => Err(BackendError::ApplicationNotFound),
-        (Some(_), Some(_)) => Err(op("capture", "application query is ambiguous")),
+    if access == AxAccess::Denied {
+        return Err(accessibility_revoked(Capability::Capture));
     }
+    let mut matches: Vec<_> = applications
+        .into_iter()
+        .filter(|application| application.matches(query))
+        .collect();
+    matches.sort_by_key(|application| application.policy);
+    let mut matches = matches.into_iter();
+    match (matches.next(), matches.next()) {
+        (None, _) => Err(BackendError::ApplicationNotFound),
+        (Some(first), Some(second)) if first.policy == second.policy => {
+            Err(op("capture", "application query is ambiguous"))
+        }
+        (Some(one), _) => Ok(one),
+    }
+}
+
+/// The applications `look` lists by default: everything that may own a window. Accessory
+/// applications are included because they host the permission and system dialogs a caller may need
+/// to act on; a background-only process is still resolvable by pid, name, or bundle identifier.
+fn listed(applications: Vec<RunningApplication>) -> impl Iterator<Item = RunningApplication> {
+    applications
+        .into_iter()
+        .filter(|application| application.policy != ActivationPolicy::Prohibited)
+}
+
+/// Seconds an application gets to answer the first read of a capture.
+///
+/// A responsive application answers in tens of milliseconds, so this leaves room for a busy debug
+/// build while still failing well inside a caller's patience.
+const FIRST_READ_TIMEOUT_SECONDS: f32 = 2.0;
+
+/// The value a capture's first read returned, or what its failure says about the application.
+///
+/// `running` is asked only after the read has failed: a process that exits in between must answer
+/// `ApplicationNotFound`, which is what sends a replay to the application's replacement process.
+fn first_read<T>(
+    process_id: i32,
+    read: impl FnOnce() -> (Option<T>, i32),
+    running: impl FnOnce() -> bool,
+) -> Result<T, BackendError> {
+    let (value, status) = read();
+    if let Some(value) = value {
+        return Ok(value);
+    }
+    if !running() {
+        return Err(BackendError::ApplicationNotFound);
+    }
+    Err(match status {
+        accessibility::AX_ERROR_API_DISABLED => accessibility_revoked(Capability::Capture),
+        accessibility::AX_ERROR_CANNOT_COMPLETE => BackendError::ApplicationNotAnswering {
+            process_id: process_id as u32,
+        },
+        _ => op("capture", "application exposes no AXWindows"),
+    })
 }
 
 /// The query naming the application a recorded input event was observed in.
@@ -871,62 +908,19 @@ impl MacBackend {
     pub fn accessibility_enabled(&self) -> bool {
         accessibility::granted()
     }
-    /// Every running application this process can see, and what the Accessibility API said while
-    /// it looked.
+    /// Every running application, and whether this process may use Accessibility on any of them.
     ///
-    /// Under a withdrawn grant every `AXTitle` read answers `kAXErrorAPIDisabled`, so every process
-    /// is filtered out and the list comes back empty. Folding the statuses is what lets the callers
-    /// tell that emptiness apart from a machine with no applications running.
+    /// The kernel lists the newest process first, so the sweep walks backwards: it reaches the
+    /// login session's own agents before any application a user opened and may have hung.
     fn applications(&self) -> (Vec<RunningApplication>, AxAccess) {
-        let needed = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
-        if needed <= 0 {
-            return (Vec::new(), AxAccess::Unknown);
-        }
-        let mut pids = vec![0i32; needed as usize];
-        let returned = unsafe {
-            proc_listallpids(
-                pids.as_mut_ptr().cast(),
-                (pids.len() * std::mem::size_of::<i32>()) as i32,
-            )
-        };
-        pids.truncate(returned.max(0) as usize);
-        let mut found = Vec::new();
-        let mut access = AxAccess::Unknown;
-        for pid in pids {
-            let mut path = vec![0u8; 4096];
-            let length = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-            if length <= 0 {
-                continue;
-            }
-            let path = String::from_utf8_lossy(&path[..length as usize]);
-            if !path.contains(".app/Contents/MacOS/") || path.contains(".xpc/Contents/MacOS/") {
-                continue;
-            }
-            let root = unsafe { AXUIElementCreateApplication(pid) };
-            if root.is_null() {
-                continue;
-            }
-            let root = Owned(root);
-            // A non-empty AXTitle is what qualifies a process as an application here. It is not
-            // what the application is then called: AXTitle names windows and elements, while an
-            // application is named the way the Swift daemon's AppResolver names one.
-            let (title, status) = attribute_status(root.0, "AXTitle");
-            access = access.fold(accessibility::classify(status));
-            let Some(accessibility_name) = title
-                .and_then(|value| string_value(value.0))
-                .filter(|name| !name.is_empty())
-            else {
-                continue;
-            };
-            let (name, bundle_identifier) =
-                workspace::application_identity(pid, accessibility_name);
-            found.push(RunningApplication {
-                process_id: pid,
-                name,
-                bundle_identifier,
-            });
-        }
-        (found, access)
+        let applications = workspace::registered_applications();
+        let access = accessibility::access(
+            applications
+                .iter()
+                .rev()
+                .map(|application| application.process_id),
+        );
+        (applications, access)
     }
     fn resolve(&self, app: &AppQuery) -> Result<RunningApplication, BackendError> {
         let (applications, access) = self.applications();
@@ -1113,11 +1107,10 @@ impl PlatformBackend for MacBackend {
     }
     fn enumerate_applications(&self) -> Result<Vec<Application>, BackendError> {
         let (applications, access) = self.applications();
-        if applications.is_empty() && access == AxAccess::Denied {
+        if access == AxAccess::Denied {
             return Err(accessibility_revoked(Capability::Enumerate));
         }
-        Ok(applications
-            .into_iter()
+        Ok(listed(applications)
             .map(|application| Application {
                 process_id: Some(application.process_id as u32),
                 name: application.name,
@@ -1125,6 +1118,14 @@ impl PlatformBackend for MacBackend {
                 menu_bars: Vec::new(),
                 windows: Vec::new(),
             })
+            .collect())
+    }
+    /// Every registered process, not only the listed ones: a background-only application resolves
+    /// by pid, and the names its capture issued must outlive the next capture of another.
+    fn live_process_ids(&self) -> Result<HashSet<axon_core::ProcessId>, BackendError> {
+        Ok(workspace::registered_applications()
+            .into_iter()
+            .map(|application| application.process_id as u32)
             .collect())
     }
     fn capture(&mut self, app: &AppQuery) -> Result<Snapshot, BackendError> {
@@ -1147,8 +1148,17 @@ impl PlatformBackend for MacBackend {
             return Err(op("capture", "AXUIElementCreateApplication returned null"));
         }
         let root = Owned(root);
-        let windows = attribute(root.0, "AXWindows")
-            .ok_or_else(|| op("capture", "application exposes no AXWindows"))?;
+        let windows = first_read(
+            application.process_id,
+            || {
+                unsafe { AXUIElementSetMessagingTimeout(root.0, FIRST_READ_TIMEOUT_SECONDS) };
+                let read = attribute_status(root.0, "AXWindows");
+                // Zero restores the default for the reads that follow.
+                unsafe { AXUIElementSetMessagingTimeout(root.0, 0.0) };
+                read
+            },
+            || workspace::is_running(application.process_id),
+        )?;
         if unsafe { CFGetTypeID(windows.0) } != unsafe { CFArrayGetTypeID() } {
             return Err(op("capture", "AXWindows was not an array"));
         }
@@ -1757,6 +1767,19 @@ mod tests {
             process_id,
             name: name.into(),
             bundle_identifier: bundle.map(str::to_owned),
+            policy: ActivationPolicy::Regular,
+        }
+    }
+
+    fn helper(
+        process_id: i32,
+        name: &str,
+        bundle: Option<&str>,
+        policy: ActivationPolicy,
+    ) -> RunningApplication {
+        RunningApplication {
+            policy,
+            ..running(process_id, name, bundle)
         }
     }
 
@@ -1879,6 +1902,120 @@ mod tests {
         );
     }
 
+    /// A development build runs as a bare executable: registered, named after its executable, and
+    /// without a bundle identifier.
+    #[test]
+    fn an_application_outside_any_bundle_resolves_by_pid_and_by_name() {
+        let applications = || {
+            vec![
+                running(77831, "cairn", None),
+                running(4242, "Finder", Some("com.apple.finder")),
+            ]
+        };
+        for query in [
+            query(Some(77831), None, None),
+            query(None, Some("cairn"), None),
+        ] {
+            assert_eq!(
+                resolve_listed(applications(), &query).unwrap().process_id,
+                77831
+            );
+        }
+        assert!(listed(applications()).any(|application| application.process_id == 77831));
+    }
+
+    #[test]
+    fn a_shared_name_resolves_to_the_most_prominent_application() {
+        use ActivationPolicy::{Accessory, Prohibited};
+        let applications = || {
+            vec![
+                helper(3, "Shortcuts", Some("com.example.agent"), Prohibited),
+                helper(2, "Shortcuts", Some("com.example.view"), Accessory),
+                running(1, "Shortcuts", Some("com.apple.shortcuts")),
+            ]
+        };
+        let named = query(None, Some("Shortcuts"), None);
+        assert_eq!(
+            resolve_listed(applications(), &named).unwrap().process_id,
+            1
+        );
+        // The helpers stay reachable by the keys that name them alone.
+        assert_eq!(
+            resolve_listed(applications(), &query(Some(3), None, None))
+                .unwrap()
+                .process_id,
+            3
+        );
+        // Two equally prominent matches are still a question only the caller can settle, whatever
+        // else shares the name.
+        let mut tied = applications();
+        tied.push(running(4, "Shortcuts", None));
+        assert!(
+            resolve_listed(tied, &named)
+                .unwrap_err()
+                .to_string()
+                .contains("ambiguous")
+        );
+    }
+
+    #[test]
+    fn the_list_leaves_out_only_background_only_processes() {
+        use ActivationPolicy::{Accessory, Prohibited};
+        let names: Vec<_> = listed(vec![
+            running(1, "Finder", None),
+            helper(2, "CoreServicesUIAgent", None, Accessory),
+            helper(3, "chronod", None, Prohibited),
+        ])
+        .map(|application| application.name)
+        .collect();
+        assert_eq!(names, ["Finder", "CoreServicesUIAgent"]);
+    }
+
+    #[test]
+    fn a_failed_first_read_says_what_is_wrong_with_a_running_application() {
+        let failed = |status| first_read::<()>(91213, || (None, status), || true).unwrap_err();
+        assert_eq!(
+            failed(accessibility::AX_ERROR_CANNOT_COMPLETE),
+            BackendError::ApplicationNotAnswering { process_id: 91213 }
+        );
+        assert_eq!(
+            failed(accessibility::AX_ERROR_API_DISABLED),
+            accessibility_revoked(Capability::Capture)
+        );
+        assert!(
+            failed(accessibility::AX_ERROR_NO_VALUE)
+                .to_string()
+                .contains("exposes no AXWindows")
+        );
+    }
+
+    /// Replay falls back to an application's replacement process only on `ApplicationNotFound`, so
+    /// a process that was registered when it was resolved and exits during the first read must
+    /// answer that, however the read itself failed.
+    #[test]
+    fn a_process_that_exits_between_the_registry_walk_and_its_first_read_is_not_found() {
+        for status in [
+            accessibility::AX_ERROR_CANNOT_COMPLETE,
+            accessibility::AX_ERROR_API_DISABLED,
+            -25202,
+        ] {
+            let alive = std::cell::Cell::new(true);
+            let registered = vec![running(4242, "Calculator", Some("com.apple.calculator"))];
+            let resolved = resolve_listed(registered, &query(Some(4242), None, None)).unwrap();
+            let error = first_read::<()>(
+                resolved.process_id,
+                || {
+                    assert!(alive.get(), "the process exits during the read, not before it");
+                    alive.set(false);
+                    (None, status)
+                },
+                || alive.get(),
+            )
+            .unwrap_err();
+            assert_eq!(error, BackendError::ApplicationNotFound, "AXError {status}");
+        }
+    }
+
     #[test]
     fn screenshot_capability_requires_both_native_permissions() {
         assert_eq!(
@@ -1892,13 +2029,19 @@ mod tests {
         assert_eq!(screenshot_restriction(true, true), None);
     }
 
-    /// A daemon whose Accessibility grant is withdrawn mid-run enumerates nothing, because every
-    /// `AXTitle` read comes back disabled. Reporting that as `application not found` sends the
-    /// caller looking for an application that is running and visible on screen.
+    /// The registry keeps listing applications after the Accessibility grant is withdrawn, so the
+    /// refusal cannot wait for an empty list, and it holds whether or not the query would match.
     #[test]
     fn withdrawn_accessibility_refuses_typed_rather_than_reporting_no_such_application() {
+        let matching = resolve_running(
+            vec![running(4242, "TextEdit", None)],
+            &query(None, Some("TextEdit"), None),
+            AxAccess::Denied,
+        )
+        .unwrap_err();
+        assert_eq!(matching, accessibility_revoked(Capability::Capture));
         let error = resolve_running(
-            Vec::new(),
+            vec![running(5150, "Notes", None)],
             &query(None, Some("TextEdit"), None),
             AxAccess::Denied,
         )

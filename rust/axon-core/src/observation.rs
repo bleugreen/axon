@@ -949,6 +949,10 @@ pub struct ScreenshotUnavailable {
 impl ScreenshotUnavailable {
     pub fn from_backend_error(error: BackendError) -> Self {
         match error {
+            BackendError::ApplicationNotAnswering { .. } => Self {
+                code: "application-not-answering",
+                reason: error.to_string(),
+            },
             BackendError::Capability { reason, .. } => Self {
                 code: "capability-unavailable",
                 reason,
@@ -1008,6 +1012,13 @@ mod tests {
             diagnostic: None,
         });
         assert_eq!(ordinary.code, "capability-unavailable");
+
+        let stuck =
+            ScreenshotUnavailable::from_backend_error(BackendError::ApplicationNotAnswering {
+                process_id: 4242,
+            });
+        assert_eq!(stuck.code, "application-not-answering");
+        assert!(stuck.reason.contains("4242"), "{}", stuck.reason);
     }
 
     #[test]

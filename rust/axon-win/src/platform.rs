@@ -3174,6 +3174,14 @@ impl From<&BackendError> for CloneError {
                 operation: "capture".into(),
                 message: "application not found".into(),
             },
+            BackendError::ApplicationNotAnswering { .. } => Self {
+                stale_handle: false,
+                capability: None,
+                capability_reason_code: None,
+                action_failure: None,
+                operation: "capture".into(),
+                message: e.to_string(),
+            },
             BackendError::ActionFailed { kind, message } => Self {
                 stale_handle: false,
                 capability: None,

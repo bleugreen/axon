@@ -96,6 +96,13 @@ pub struct CapabilityInfo {
 pub enum BackendError {
     #[error("operation capture failed: application not found")]
     ApplicationNotFound,
+    /// The application is running and did not answer the accessibility read a capture starts with.
+    /// Kept apart from `ApplicationNotFound` because the remedy differs: the target was named
+    /// correctly, and it is the application that is stuck.
+    #[error(
+        "application with pid {process_id} is running but not answering accessibility requests"
+    )]
+    ApplicationNotAnswering { process_id: crate::ProcessId },
     #[error("capability {capability:?} is unavailable: {reason}")]
     Capability {
         capability: Capability,
