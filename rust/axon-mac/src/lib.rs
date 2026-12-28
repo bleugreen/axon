@@ -3266,9 +3266,8 @@ mod tests {
 
     #[test]
     fn an_unresponsive_application_reaches_the_wire_as_running_but_not_answering() {
-        let error = backend_error(axon_core::BackendError::ApplicationNotAnswering {
-            process_id: 91213,
-        });
+        let error =
+            backend_error(axon_core::BackendError::ApplicationNotAnswering { process_id: 91213 });
         assert_eq!(error.code, -32000);
         assert_eq!(
             error.message,

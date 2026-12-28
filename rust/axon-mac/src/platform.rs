@@ -2000,7 +2000,10 @@ mod tests {
             let error = first_read::<()>(
                 resolved.process_id,
                 || {
-                    assert!(alive.get(), "the process exits during the read, not before it");
+                    assert!(
+                        alive.get(),
+                        "the process exits during the read, not before it"
+                    );
                     alive.set(false);
                     (None, status)
                 },

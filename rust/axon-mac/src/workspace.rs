@@ -155,7 +155,9 @@ pub fn registered_applications() -> Vec<RunningApplication> {
         )
     };
     pids.truncate(returned.max(0) as usize);
-    pids.into_iter().filter_map(registered_application).collect()
+    pids.into_iter()
+        .filter_map(registered_application)
+        .collect()
 }
 
 /// The localized name and bundle identifier `NSRunningApplication` reports for a process.
@@ -246,8 +248,7 @@ pub fn processes_with_bundle(bundle_identifier: &str) -> Vec<i32> {
 ///
 /// The kernel is asked as well as the registry, which hears about an exit after it happened.
 pub fn is_running(pid: i32) -> bool {
-    if unsafe { kill(pid, 0) } != 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+    if unsafe { kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
     {
         return false;
     }

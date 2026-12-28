@@ -212,7 +212,10 @@ fn first_conclusive(
         if left.is_zero() {
             break;
         }
-        let verdict = read(pid, left.min(Duration::from_secs_f32(PROBE_TIMEOUT_SECONDS)));
+        let verdict = read(
+            pid,
+            left.min(Duration::from_secs_f32(PROBE_TIMEOUT_SECONDS)),
+        );
         if verdict != AxAccess::Unknown {
             return verdict;
         }
