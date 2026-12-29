@@ -81,10 +81,9 @@ run where that is already installed.
 ## Differences from the GitHub jobs
 
 - **Rust is the same version on both sides; Swift is not.** Both read `rust-toolchain.toml` at the
-  repository root (see "Rust toolchain" in `CONTRIBUTING.md`). The GitHub jobs install it in a step;
-  on an executor, rustup downloads it into the machine's `~/.rustup` the first time a check runs
-  `rustc`, whatever that machine's default toolchain is. Every Rust job and check prints
-  `rustc --version`. Swift on `local` is Xcode's 6.3.3, where the job pins 6.2.
+  repository root (see "Rust toolchain" in `CONTRIBUTING.md`), and every Rust job and check runs
+  `rustup toolchain install` for it and prints `rustc --version`. On an executor it lands in the
+  machine's `~/.rustup` and leaves that machine's default toolchain alone. Swift on `local` is Xcode's 6.3.3, where the job pins 6.2.
 - **Python and Node are installed by the check.** `sdk-python` installs Python 3.11 with uv into
   `$CAIRN_TOOL_CACHE` (the one machine-wide directory a confined cell may write) and builds a
   venv with pip, pytest, pyright and build, as `setup-python` and `pip install` do. It sets

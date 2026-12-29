@@ -139,6 +139,7 @@ checks:
       # Workspace clippy compiles axon-linux, whose pipewire bindings run bindgen.
       export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
       cd rust
+      rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
       cargo test -p axon-core
       cargo fmt --all -- --check
@@ -156,6 +157,7 @@ checks:
     command: |
       set -euo pipefail
       export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
+      rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
       (cd rust && cargo test -p axon-linux)
 
@@ -230,6 +232,7 @@ checks:
     command: |
       set -euo pipefail
       cd rust
+      rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
       cargo test -p axon-mac
       cargo clippy -p axon-mac --all-targets -- -D warnings
@@ -248,6 +251,7 @@ checks:
       set -euo pipefail
       pwsh -NoProfile -File scripts/test-windows-live-recovery.ps1
       cd rust
+      rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
       cargo test -p axon-win
       cargo clippy -p axon-win --all-targets -- -D warnings
