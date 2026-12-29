@@ -1,32 +1,84 @@
 {
-  "version": "0.3.6",
-  "platform": "macos",
-  "ready": true,
-  "processId": 908,
-  "endpoint": "/tmp/axon.sock",
-  "session": {
-    "interactive": true,
-    "graphical": true
-  },
-  "permissions": [
-    { "name": "accessibility", "granted": true },
-    { "name": "screenRecording", "granted": true }
-  ],
   "capabilities": [
-    { "capability": "enumerate", "usable": true },
-    { "capability": "capture", "usable": true },
-    { "capability": "retainedHandles", "usable": true },
-    { "capability": "observeChanges", "usable": true },
-    { "capability": "invoke", "usable": true },
-    { "capability": "readValue", "usable": true },
-    { "capability": "setValue", "usable": true },
-    { "capability": "focus", "usable": true },
-    { "capability": "scroll", "usable": true },
-    { "capability": "pointerInput", "usable": true },
-    { "capability": "keyboardInput", "usable": true },
-    { "capability": "screenshot", "usable": true },
-    { "capability": "hitTest", "usable": true },
-    { "capability": "serializeHistory", "usable": true },
-    { "capability": "observeGlobalInput", "usable": true }
-  ]
+    {
+      "capability": "enumerate",
+      "usable": true
+    },
+    {
+      "capability": "capture",
+      "usable": true
+    },
+    {
+      "capability": "retainedHandles",
+      "usable": true
+    },
+    {
+      "capability": "observeChanges",
+      "reason": "not-implemented",
+      "restriction": "not implemented by axon-mac",
+      "usable": false
+    },
+    {
+      "capability": "invoke",
+      "usable": true
+    },
+    {
+      "capability": "readValue",
+      "usable": true
+    },
+    {
+      "capability": "setValue",
+      "usable": true
+    },
+    {
+      "capability": "focus",
+      "usable": true
+    },
+    {
+      "capability": "scroll",
+      "usable": true
+    },
+    {
+      "capability": "pointerInput",
+      "usable": true
+    },
+    {
+      "capability": "keyboardInput",
+      "usable": true
+    },
+    {
+      "capability": "screenshot",
+      "usable": true
+    },
+    {
+      "capability": "hitTest",
+      "usable": true
+    }
+  ],
+  "endpoint": "/tmp/axon.sock",
+  "permissions": [
+    {
+      "granted": true,
+      "name": "accessibility"
+    },
+    {
+      "granted": true,
+      "name": "screenRecording"
+    }
+  ],
+  "platform": "macos",
+  "processId": 40597,
+  "provenance": {
+    "backend": "rust-axon-mac",
+    "executablePath": "/Users/dev/.local/lib/axon/0.4.1/Axon.app/Contents/MacOS/Axon",
+    "processId": 40597,
+    "version": "0.4.1"
+  },
+  "ready": true,
+  "session": {
+    "graphical": true,
+    "interactive": true
+  },
+  "shellContract": 2,
+  "version": "0.4.1"
 }

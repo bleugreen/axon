@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +13,7 @@ from axon_cmd._generated import SCHEMA_PRODUCT_VERSION
 from axon_cmd.client import RawAxonClient
 
 from .daemon import (
+    SCHEMA_FIXTURES,
     FakeDaemon,
     ReceivedRequest,
     ok,
@@ -39,6 +41,11 @@ def connect_to(
         transport=SocketTransport(daemon.path), warn=warn or (lambda _: None)
     )
 
+
+def test_the_recorded_health_lists_exactly_the_capabilities_the_schema_knows() -> None:
+    schema = json.loads((SCHEMA_FIXTURES.parent / "health-v1.schema.json").read_text(encoding="utf-8"))
+    recorded = [entry["capability"] for entry in socket_health()["capabilities"]]
+    assert recorded == schema["$defs"]["knownCapabilities"]["enum"]
 
 
 class TestConnect:

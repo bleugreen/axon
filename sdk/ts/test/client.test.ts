@@ -32,6 +32,12 @@ const snapshot = (id: string, pid = 4210): Result => ({
   },
 });
 
+test("the recorded health lists exactly the capabilities the schema knows", () => {
+  const schema = fixture<{ $defs: { knownCapabilities: { enum: string[] } } }>("../health-v1.schema.json");
+  const recorded = socketHealth().capabilities as { capability: string }[];
+  expect(recorded.map((entry) => entry.capability)).toEqual(schema.$defs.knownCapabilities.enum);
+});
+
 describe("connect", () => {
   test("reports the daemon version and platform after a health handshake", async () => {
     const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }));

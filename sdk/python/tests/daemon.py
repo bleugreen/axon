@@ -36,7 +36,7 @@ def schema_fixture(name: str) -> dict[str, Any]:
 
 def socket_health(**overrides: Any) -> dict[str, Any]:
     """
-    A healthy macOS daemon's answer to ``health``, recorded from a live 0.3.6 daemon.
+    A healthy macOS daemon's answer to ``health``, recorded from a live daemon.
 
     The socket returns ``DaemonReport`` (``Sources/AxonClient/HealthStatus.swift``), which is flat.
     It is not the ``health-v1`` document under ``schema/fixtures/health/``: that one is what the

@@ -25,8 +25,10 @@ TypeScript SDK passed twenty-nine green tests that way while unable to connect t
 
 ## What is here
 
-All recorded from a macOS 0.3.6 daemon against Calculator, under the default `backgroundOnly`
-delivery policy.
+The health response is from the Rust macOS daemon as 0.5.0 ships it; that build was still labelled
+0.4.1. Record it again when a capability is added or removed: a test in each SDK compares it with
+`schema/health-v1.schema.json`. The others are from a macOS 0.3.6 daemon against Calculator, under
+the default `backgroundOnly` delivery policy.
 
 | File | Call |
 | --- | --- |
