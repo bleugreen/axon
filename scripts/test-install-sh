@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Runs site/public/install.sh end to end against fixture releases.
+
+The script under test is the published file, run by /bin/sh. `uname`, `curl` and `brew` are stubs on
+PATH, HOME is a temporary directory, and the CLI in each fixture archive only records how it was
+called, so nothing here reaches the network, launchd or systemd. Both platforms' version and archive
+checks run on any host; only a completed Linux install needs GNU `mv`, and so a Linux host.
+"""
+
+import hashlib
+import io
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+INSTALLER = Path(__file__).resolve().parent.parent / "site/public/install.sh"
+
+CLI = "Axon.app/Contents/Resources/bin/axon"
+NESTED = "Axon.app/Contents/Library/Applications/Axon Editor.app"
+SIBLING = "Axon Editor.app"
+BINARY = "Contents/MacOS/AxonEditor"
+
+DIRECTORY = "directory"
+DELETED = "deleted"
+NOT_EXECUTABLE = "not executable"
+DAMAGE = (DIRECTORY, DELETED, NOT_EXECUTABLE)
+
+STUBS = {
+    "uname": 'case "$1" in -s) echo "$STUB_OS" ;; -m) echo "$STUB_ARCH" ;; esac\n',
+    "brew": "exit 1\n",
+    "curl": """\
+output=
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift ;;
+    https://*) url="$1" ;;
+  esac
+  shift
+done
+printf '%s\\n' "$url" >> "$STUB_REQUESTS"
+file="$STUB_RELEASES/${url##*/}"
+[ -f "$file" ] || exit 22
+if [ -n "$output" ]; then cp "$file" "$output"; else cat "$file"; fi
+""",
+}
+
+RECORDING_CLI = b'#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_CLI_CALLS"\n'
+
+
+def macos_tree(version, editor=NESTED):
+    """The archive of a macOS release as {path: mode}. A path ending in / is a directory."""
+    root = f"Axon-{version}/" if editor == SIBLING else ""
+    tree = {f"{root}{CLI}": 0o755}
+    if editor:
+        tree[f"{root}{editor}/Contents/Info.plist"] = 0o644
+        tree[f"{root}{editor}/{BINARY}"] = 0o755
+    return tree
+
+
+def damaged(tree, path, damage):
+    tree = dict(tree)
+    del tree[path]
+    if damage == DIRECTORY:
+        tree[path + "/"] = 0o755
+    elif damage == NOT_EXECUTABLE:
+        tree[path] = 0o644
+    return tree
+
+
+class InstallScript(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="axon-install-sh-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.reset()
+
+    def reset(self):
+        """Starts over as a machine with no Axon and a GitHub with no releases."""
+        shutil.rmtree(self.root)
+        self.home = self.root / "home"
+        self.releases = self.root / "releases"
+        self.requests = self.root / "requests"
+        self.cli_calls = self.root / "cli-calls"
+        stubs = self.root / "stubs"
+        for directory in (self.home, self.releases, stubs):
+            directory.mkdir(parents=True)
+        for name, body in STUBS.items():
+            stub = stubs / name
+            stub.write_text("#!/bin/sh\n" + body)
+            stub.chmod(0o755)
+        self.path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
+
+    def publish(self, name, data):
+        (self.releases / name).write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        (self.releases / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+
+    def publish_macos(self, version, tree):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for path, mode in tree.items():
+                entry = zipfile.ZipInfo(path)
+                entry.create_system = 3  # Unix, so unzip restores the mode.
+                kind = stat.S_IFDIR if path.endswith("/") else stat.S_IFREG
+                entry.external_attr = (kind | mode) << 16
+                archive.writestr(entry, b"" if path.endswith("/") else RECORDING_CLI)
+        self.publish(f"Axon-{version}-macos-aarch64.zip", buffer.getvalue())
+
+    def publish_linux(self, version, damage=None):
+        name = f"axon-linux-{version}-linux-x86_64"
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            entry = tarfile.TarInfo(f"{name}/axon-linux")
+            entry.mode = 0o755
+            if damage == DIRECTORY:
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            else:
+                entry.size = len(RECORDING_CLI)
+                archive.addfile(entry, io.BytesIO(RECORDING_CLI))
+        self.publish(f"{name}.tar.gz", buffer.getvalue())
+
+    def install(self, version=None, system=("Darwin", "arm64")):
+        for log in (self.requests, self.cli_calls):
+            log.write_text("")
+        environment = {
+            "HOME": str(self.home),
+            "PATH": self.path,
+            "TMPDIR": str(self.root),
+            "STUB_OS": system[0],
+            "STUB_ARCH": system[1],
+            "STUB_RELEASES": str(self.releases),
+            "STUB_REQUESTS": str(self.requests),
+            "STUB_CLI_CALLS": str(self.cli_calls),
+        }
+        if version is not None:
+            environment["AXON_VERSION"] = version
+        return subprocess.run(
+            ["/bin/sh", str(INSTALLER)], env=environment, capture_output=True, text=True, timeout=60
+        )
+
+    def installed(self, version):
+        return self.home / ".local/lib/axon" / version
+
+    def assert_installed(self, result, version):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed(version) / ".axon-install-complete").read_text(), f"{version}\n")
+        self.assertEqual(self.cli_calls.read_text(), "daemon install\n")
+
+    def assert_refused(self, result, message):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(message, result.stderr)
+        self.assertFalse((self.home / ".local").exists(), "a refused install touched HOME")
+        self.assertEqual(self.cli_calls.read_text(), "")
+
+    def test_unsupported_versions_are_refused_before_any_request(self):
+        unsupported = [
+            "latest", "vlatest", "v", "vv0.5.0", "V0.5.0", " ", "0", "0.5", "0.5.", ".5.0", "0..5",
+            "0.5.0.1", "0.5.0-", "-rc.1", "0.5-rc.1", "0.5.x", "0.5.0rc1", "0.5.0+build", "0.5.0_1",
+            "00.5.0", "0.04.0", "0.5.00", ".", "..", "../0.5.0", "0.5.0/..", "0.4.0\nlatest", "0.4.0 ",
+            "*", "$(id)",
+        ]
+        for system in (("Darwin", "arm64"), ("Linux", "x86_64")):
+            for version in unsupported:
+                with self.subTest(version=version, system=system):
+                    self.assert_refused(self.install(version, system), "invalid version")
+                    self.assertEqual(self.requests.read_text(), "")
+
+    def test_an_empty_or_unset_version_resolves_the_latest_release(self):
+        for pin in (None, ""):
+            with self.subTest(pin=pin):
+                self.reset()
+                (self.releases / "latest").write_text('{\n  "tag_name": "v0.4.0",\n}\n')
+                self.publish_macos("0.4.0", macos_tree("0.4.0"))
+                self.assert_installed(self.install(pin), "0.4.0")
+
+    def test_a_latest_release_with_an_unsupported_tag_is_refused(self):
+        (self.releases / "latest").write_text('{"tag_name": "nightly"}\n')
+        self.assert_refused(self.install(), "invalid version 'nightly'")
+
+    def test_only_releases_from_0_5_0_onward_may_omit_the_editor(self):
+        required = ["0.3.1", "0.4.0", "0.4.1", "0.4.10", "0.4.1-rc.1", "0.5.0-rc.1", "0.5.0-alpha-2"]
+        optional = ["0.5.0", "0.5.1-rc.1", "0.5.1", "0.10.0", "0.40.0", "1.0.0-rc.1", "1.0.0", "10.4.1"]
+        for version in required + optional:
+            for pin in (version, f"v{version}"):
+                with self.subTest(pin=pin):
+                    self.reset()
+                    self.publish_macos(version, macos_tree(version, editor=None))
+                    result = self.install(pin)
+                    if version in required:
+                        self.assert_refused(result, "did not contain a usable Axon Editor.app")
+                    else:
+                        self.assert_installed(result, version)
+
+    def test_both_published_layouts_install_and_are_not_downloaded_twice(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0-rc.1", NESTED), ("0.5.0", None)):
+            with self.subTest(version=version):
+                self.reset()
+                self.publish_macos(version, macos_tree(version, editor))
+                self.assert_installed(self.install(version), version)
+                link = self.home / ".local/bin/axon"
+                self.assertEqual(os.readlink(link), str(self.installed(version) / CLI))
+
+                self.assert_installed(self.install(version), version)
+                self.assertEqual(self.requests.read_text(), "")
+
+    def test_an_archive_with_a_damaged_executable_is_refused(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", NESTED)):
+            root = f"Axon-{version}/" if editor == SIBLING else ""
+            for path, message in (
+                (f"{root}{editor}/{BINARY}", "did not contain a usable Axon Editor.app"),
+                (f"{root}{CLI}", "did not contain the expected executable"),
+            ):
+                for damage in DAMAGE:
+                    with self.subTest(version=version, path=path, damage=damage):
+                        self.reset()
+                        self.publish_macos(version, damaged(macos_tree(version, editor), path, damage))
+                        self.assert_refused(self.install(version), message)
+
+    def test_rerunning_repairs_a_marked_install_with_a_damaged_executable(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", NESTED)):
+            for path in (f"{editor}/{BINARY}", CLI):
+                for damage in DAMAGE:
+                    with self.subTest(version=version, path=path, damage=damage):
+                        self.reset()
+                        self.publish_macos(version, macos_tree(version, editor))
+                        self.assert_installed(self.install(version), version)
+                        binary = self.installed(version) / path
+                        if damage == NOT_EXECUTABLE:
+                            binary.chmod(0o644)
+                        else:
+                            binary.unlink()
+                        if damage == DIRECTORY:
+                            binary.mkdir()
+
+                        self.assert_installed(self.install(version), version)
+                        self.assertIn(f"/v{version}/", self.requests.read_text())
+                        self.assertTrue(binary.is_file() and os.access(binary, os.X_OK))
+
+    def test_rerunning_restores_an_editor_missing_from_a_0_5_0_pre_release(self):
+        version = "0.5.0-rc.1"
+        self.publish_macos(version, macos_tree(version))
+        self.assert_installed(self.install(version), version)
+        shutil.rmtree(self.installed(version) / NESTED)
+
+        self.assert_installed(self.install(version), version)
+        self.assertTrue((self.installed(version) / NESTED / BINARY).is_file())
+
+    def test_a_linux_archive_with_a_directory_for_its_cli_is_refused(self):
+        self.publish_linux("0.4.0", damage=DIRECTORY)
+        self.assert_refused(
+            self.install("0.4.0", ("Linux", "x86_64")), "did not contain the expected executable"
+        )
+
+    @unittest.skipUnless(platform.system() == "Linux", "the Linux install uses GNU mv")
+    def test_a_linux_release_installs(self):
+        self.publish_linux("0.4.0")
+        self.assert_installed(self.install("v0.4.0", ("Linux", "x86_64")), "0.4.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

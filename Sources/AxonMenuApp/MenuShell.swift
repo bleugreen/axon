@@ -430,7 +430,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let cli = enclosingBundle.appendingPathComponent(AppBundle.bundledCLIRelativePath)
-        guard FileManager.default.isExecutableFile(atPath: cli.path) else {
+        guard AppBundle.isExecutableRegularFile(atPath: cli.path) else {
             showAlert(title: "Cannot Use This Copy", message: "This bundle has no CLI at \(cli.path), so it cannot register itself.")
             return
         }

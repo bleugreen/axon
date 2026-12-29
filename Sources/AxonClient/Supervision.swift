@@ -173,7 +173,7 @@ public struct Supervision {
     public func install(waitUntilReady: () throws -> DaemonReport) throws -> DaemonReport {
         for (job, name) in [(daemon, "daemon"), (menu, "menu")] {
             let path = job.configuration.program.executablePath
-            guard fileManager.isExecutableFile(atPath: path) else {
+            guard AppBundle.isExecutableRegularFile(atPath: path, fileManager: fileManager) else {
                 throw SupervisionError.incompleteBundle("the \(name) executable \(path) is missing")
             }
         }

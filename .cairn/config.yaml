@@ -57,6 +57,17 @@ checks:
       os: linux
     verdictPlatforms: [linux]
 
+  shell-installer:
+    command: python3 scripts/test-install-sh
+    when: write
+    policy: advisory
+    impact:
+      - site/public/install.sh
+      - scripts/test-install-sh
+    executor:
+      os: linux
+    verdictPlatforms: [linux]
+
   powershell-installer:
     command: |
       pwsh -NoProfile -Command '$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("site/public/install.ps1", [ref]$null, [ref]$errors) | Out-Null; if ($errors) { $errors | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }'

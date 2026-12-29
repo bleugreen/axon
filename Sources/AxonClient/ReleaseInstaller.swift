@@ -29,9 +29,10 @@ public enum InstallLayout: Equatable, Sendable {
         return .versioned(root: versionDirectory.deletingLastPathComponent(), version: version)
     }
 
-    /// Whether a directory name is a release version, by the same rule `install.sh` accepts.
+    /// Whether a directory name could be a release version.
     ///
-    /// Deliberately narrow: it must start with a digit and carry a dot, so `current`, `bin`, and
+    /// Looser than the format `install.sh` accepts, because it also recognizes directories earlier
+    /// installers wrote, but still narrow: it must start with a digit and carry a dot, so `current`, `bin`, and
     /// `Applications` can never be mistaken for a release.
     public static func isVersionShaped(_ name: String) -> Bool {
         guard let first = name.first, first.isNumber, name.contains(".") else {
@@ -296,7 +297,7 @@ public struct ReleaseInstaller: @unchecked Sendable {
             throw ReleaseInstallError.archiveLayout("Axon.app does not declare Axon's identity and main executable")
         }
         let cliURL = bundleURL.appendingPathComponent(AppBundle.bundledCLIRelativePath)
-        guard fileManager.isExecutableFile(atPath: cliURL.path) else {
+        guard AppBundle.isExecutableRegularFile(atPath: cliURL.path, fileManager: fileManager) else {
             throw ReleaseInstallError.archiveLayout("it has no executable \(AppBundle.bundledCLIRelativePath)")
         }
         guard AppBundle.pairedMenuURL(beside: bundleURL, fileManager: fileManager) != nil else {

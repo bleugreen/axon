@@ -74,9 +74,28 @@ public struct AppBundle: Equatable, Sendable {
     ///
     /// This tells a release that ships no editor from one whose editor is broken. It does not
     /// follow symlinks, so a dangling link counts as a broken editor rather than an absent one.
+    /// Absence lets an update through, so only "no such file" proves it: a lookup that fails any
+    /// other way counts as an editor that is there.
     public static func containsNestedEditor(_ daemonBundleURL: URL, fileManager: FileManager = .default) -> Bool {
         let editorURL = daemonBundleURL.appendingPathComponent(nestedEditorRelativePath)
-        return (try? fileManager.attributesOfItem(atPath: editorURL.path)) != nil
+        do {
+            _ = try fileManager.attributesOfItem(atPath: editorURL.path)
+            return true
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            return true
+        }
+    }
+
+    /// Whether `path` is a regular file this user may execute, following symlinks.
+    ///
+    /// `FileManager.isExecutableFile` alone also accepts a searchable directory, which would let a
+    /// directory stand in for a bundle's binary.
+    public static func isExecutableRegularFile(atPath path: String, fileManager: FileManager = .default) -> Bool {
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let type = (try? fileManager.attributesOfItem(atPath: resolved))?[.type] as? FileAttributeType
+        return type == .typeRegular && fileManager.isExecutableFile(atPath: resolved)
     }
 
     /// What to tell someone who asked for the editor when `pairedEditorURL` found none.
@@ -118,7 +137,10 @@ public struct AppBundle: Equatable, Sendable {
               !daemonVersion.isEmpty,
               nestedInfo["CFBundleShortVersionString"] as? String == daemonVersion,
               let executable = nestedInfo["CFBundleExecutable"] as? String,
-              fileManager.isExecutableFile(atPath: nestedURL.appendingPathComponent("Contents/MacOS/\(executable)").path)
+              isExecutableRegularFile(
+                  atPath: nestedURL.appendingPathComponent("Contents/MacOS/\(executable)").path,
+                  fileManager: fileManager
+              )
         else {
             return nil
         }
@@ -143,7 +165,7 @@ public struct AppBundle: Equatable, Sendable {
             return nil
         }
         let cliURL = daemonBundleURL.appendingPathComponent(bundledCLIRelativePath)
-        guard fileManager.isExecutableFile(atPath: cliURL.path) else {
+        guard isExecutableRegularFile(atPath: cliURL.path, fileManager: fileManager) else {
             return nil
         }
         return cliURL
@@ -160,7 +182,7 @@ public struct AppBundle: Equatable, Sendable {
     /// `CFBundleIdentifier`, when the bundle declares one.
     public let identifier: String?
 
-    /// `Contents/MacOS/<CFBundleExecutable>`, when the plist names one and that file is executable.
+    /// `Contents/MacOS/<CFBundleExecutable>`, when the plist names one and that is an executable file.
     ///
     /// This is the one executable macOS attributes to the bundle. A privacy grant recorded against
     /// it is keyed by bundle identity; a grant recorded against any other executable in the same
@@ -193,7 +215,7 @@ public struct AppBundle: Equatable, Sendable {
         identifier = info?["CFBundleIdentifier"] as? String
         mainExecutablePath = (info?["CFBundleExecutable"] as? String)
             .map { bundleURL.appendingPathComponent("Contents/MacOS/\($0)").path }
-            .flatMap { fileManager.isExecutableFile(atPath: $0) ? $0 : nil }
+            .flatMap { Self.isExecutableRegularFile(atPath: $0, fileManager: fileManager) ? $0 : nil }
     }
 
     private static func infoDictionary(at url: URL) -> [String: Any]? {
