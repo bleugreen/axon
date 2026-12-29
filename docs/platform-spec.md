@@ -50,7 +50,9 @@ handles, but their appearance does not make them actionable.
 
 Locator *structure* is shared across platforms:
 
-- native `role` and, where the backend has one, native `subrole`;
+- native `role` and, where the backend has one, native `subrole`. On Windows and Linux the only
+  subrole is the platform's password mark: `IsPassword` for an element whose UIA property of that
+  name is set, and `password text` for one whose AT-SPI role number is `PASSWORD_TEXT`;
 - `title`, `label`, `value`, `description`, and `identifier` text matchers;
 - each text matcher supports `exact` or `contains`, plus `caseSensitive`;
 - a list of native `actions` or supported interaction patterns;
