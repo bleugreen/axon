@@ -75,8 +75,6 @@ import Testing
         ("wait_for_value", "wait_for_value", [.swift, .mac, .windows, .linux]),
         ("wait_for_stability", "wait_for_stability", [.swift, .mac, .windows, .linux]),
         ("permit", "permit", [.swift, .mac]),
-        ("run", "run", [.swift, .mac, .windows, .linux]),
-        ("save", "save", [.swift, .mac, .windows, .linux]),
         ("click", "click", [.swift, .mac, .windows, .linux]),
         ("type", "type", [.swift, .mac, .windows, .linux]),
         ("keyboard", "keyboard", [.swift, .mac, .windows, .linux]),

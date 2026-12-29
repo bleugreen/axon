@@ -776,13 +776,11 @@ find(app, locator)
 wait_for_value(target, contains?, equals?, matches?, timeoutMs?, intervalMs?)
 wait_for_stability(app, condition?, stableMs?, timeoutMs?, intervalMs?)
 permit()
-run(actions?, path?, argValues?, continueOnError?, dryRun?, healedPath?)
-save(sessionId?, from?, to?, path?, includeReads?)
 click(target, deliveryPolicy?)
 type(target, value, deliveryPolicy?)
 keyboard(text?, key?, app?, deliveryPolicy?)
 scroll(target?, app?, deltaX?, deltaY?, deliveryPolicy?)
-drag(from, to, app?, durationMs?, expects?, deliveryPolicy?)
+drag(from, to, app?, durationMs?, deliveryPolicy?)
 invoke(target, name, deliveryPolicy?)
 ```
 
@@ -794,8 +792,6 @@ axon look [app | target-json] [--since snapshot-id] [--no-screenshot] [--screen-
 axon find <app> '<locator-json>'
 axon wait_for_value '<target-json>' (--contains text | --equals text | --matches regex) [--timeout-ms n] [--interval-ms n]
 axon wait_for_stability <app> [--condition stable|changed] [--stable-ms n] [--timeout-ms n] [--interval-ms n]
-axon run <path.axn> [--arg name=value] [--dry-run] [--healed-path file] [--continue-on-error]
-axon save [--session id] [--from call] [--to call] [--path file.axn] [--include-reads]
 
 axon click [--foreground] <target-json>
 axon type [--foreground] <target-json> <value>

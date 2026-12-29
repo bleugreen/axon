@@ -77,16 +77,6 @@
       "reason": "accessibility-not-granted",
       "restriction": "Accessibility permission is not granted",
       "usable": false
-    },
-    {
-      "capability": "serializeHistory",
-      "usable": true
-    },
-    {
-      "capability": "observeGlobalInput",
-      "reason": "accessibility-not-granted",
-      "restriction": "Accessibility permission is not granted",
-      "usable": false
     }
   ],
   "daemon": {
@@ -101,7 +91,7 @@
     "ready": false,
     "reason": "daemon-not-ready",
     "running": true,
-    "shellContract": 1
+    "shellContract": 2
   },
   "permissions": [
     {

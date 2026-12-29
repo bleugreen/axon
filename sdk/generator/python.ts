@@ -1,8 +1,8 @@
 import { branchesOf, demandsParams, type JsonSchema, type ToolSurface } from "./schema.ts";
 
 /**
- * Reserved words cannot be attribute names, so a tool whose schema names one — `save` and `drag`
- * each take a `from` — is declared through TypedDict's functional form, whose keys are strings.
+ * Reserved words cannot be attribute names, so a tool whose schema names one — `drag` takes a
+ * `from` — is declared through TypedDict's functional form, whose keys are strings.
  */
 const keywords = new Set([
   "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",

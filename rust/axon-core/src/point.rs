@@ -3,8 +3,7 @@
 //!
 //! The accepted shapes are the ones the public schema documents for every backend:
 //! `{point:{x,y,coordinateSpace,app}}`, `{app,coordinateSpace,point:{x,y}}`, and
-//! `{x,y,coordinateSpace}`, with the same precedence the Swift daemon used until 0.4.0, so a
-//! `{app, point}` fallback recorded by either daemon means the same thing.
+//! `{x,y,coordinateSpace}`.
 //!
 //! A `screenshot` point additionally names the observation whose image its pixels were measured
 //! on. Pixels mean something only against one particular picture, so a screenshot point without
@@ -218,22 +217,6 @@ impl WindowContentSignature {
     }
 }
 
-/// Whether a pointer target is a point measured in `screenshot` space, wherever it says so.
-///
-/// Such a target names an observation that exists only in the daemon that issued it, so it can
-/// never be replayed later.
-pub fn targets_screenshot_space(target: &Value) -> bool {
-    let says_screenshot = |object: &Value| {
-        object
-            .get("coordinateSpace")
-            .or_else(|| object.get("space"))
-            .and_then(Value::as_str)
-            == Some("screenshot")
-    };
-    pointer_target_is_point(target)
-        && (says_screenshot(target) || target.get("point").is_some_and(says_screenshot))
-}
-
 /// The window of a capture that an image with bounds `frame` photographed: the one whose
 /// accessibility frame agrees with them. `None` when no window agrees, or more than one does and
 /// the image cannot be attributed without a guess.
@@ -427,22 +410,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn screenshot_space_is_recognized_on_the_point_or_its_wrapper() {
-        assert!(targets_screenshot_space(
-            &json!({"app":"A","coordinateSpace":"screenshot","point":{"x":1,"y":2}})
-        ));
-        assert!(targets_screenshot_space(
-            &json!({"point":{"x":1,"y":2,"space":"screenshot"}})
-        ));
-        assert!(!targets_screenshot_space(
-            &json!({"x":1,"y":2,"coordinateSpace":"window","app":"A"})
-        ));
-        assert!(!targets_screenshot_space(
-            &json!({"app":"A","name":"B","coordinateSpace":"screenshot"})
-        ));
-    }
-
     fn window(scroll: f64, focused: Option<bool>) -> Window {
         serde_json::from_value(json!({
             "title": "policy.hujson",
@@ -493,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn recorded_point_fallbacks_are_points() {
+    fn point_targets_are_told_apart_from_names() {
         assert!(pointer_target_is_point(
             &json!({"app":"com.apple.TextEdit","point":{"x":1,"y":2}})
         ));

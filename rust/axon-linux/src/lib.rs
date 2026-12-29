@@ -97,7 +97,6 @@ pub struct Router<B> {
     backend: B,
     snapshot: Option<Snapshot>,
     semantic_names: SemanticNameRegistry,
-    observation_redaction: axon_core::ObservationRedactionContext,
 }
 
 pub struct VisualObservation {
@@ -338,7 +337,6 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
             backend,
             snapshot: None,
             semantic_names: SemanticNameRegistry::default(),
-            observation_redaction: Default::default(),
         }
     }
 
@@ -1172,7 +1170,6 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
                                     axon_core::format_screen_text(
                                         &visual.recognized_text,
                                         request.display.frames,
-                                        &self.observation_redaction,
                                     ),
                                 );
                             }

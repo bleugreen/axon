@@ -127,24 +127,6 @@ do {
             ))
         try printResponse(response)
 
-    case "run":
-        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultRunResponseTimeoutSeconds)
-            .send(JSONRPCRequest(
-                id: .string("run"),
-                method: "run",
-                params: .object(try CLICommandParser.run(arguments: arguments))
-            ))
-        try printResponse(response)
-
-    case "save":
-        let response = try SocketClient(path: socketPath)
-            .send(JSONRPCRequest(
-                id: .string("save"),
-                method: "save",
-                params: .object(try CLICommandParser.save(arguments: arguments))
-            ))
-        try printResponse(response)
-
     case "click":
         try sendAction(method: "click", params: CLICommandParser.click(arguments: arguments))
 

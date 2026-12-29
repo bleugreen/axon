@@ -147,13 +147,12 @@ fn macos_fixtures_state_the_rust_daemons_capability_semantics() {
         let report = load(name);
         let provenance = report.daemon.provenance.as_ref().expect(name);
         assert_eq!(provenance.backend, "rust-axon-mac", "{name}");
-        assert_eq!(report.daemon.shell_contract, Some(1), "{name}");
+        assert_eq!(report.daemon.shell_contract, Some(2), "{name}");
         // axon-mac has no AX observer: change detection is look(since:) diffing and the waits
         // poll, so the event-observation capability is honestly absent with every grant.
         let observe = state(&report, "observeChanges");
         assert!(!observe.usable, "{name}");
         assert_eq!(observe.reason.as_deref(), Some("not-implemented"), "{name}");
-        assert!(state(&report, "serializeHistory").usable, "{name}");
     }
 
     let healthy = load("macos-healthy.json");
@@ -179,7 +178,6 @@ fn macos_fixtures_state_the_rust_daemons_capability_semantics() {
     // the application through the Accessibility API.
     for state in &denied.capabilities {
         match state.capability.as_str() {
-            "serializeHistory" => assert!(state.usable),
             "observeChanges" => {}
             other => {
                 assert!(!state.usable, "{other} is usable without Accessibility");

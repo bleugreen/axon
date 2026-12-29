@@ -211,25 +211,3 @@ private let semanticTargetJSON = #"{"app":"Notes","name":"main/submit"}"#
         "stableMs": .int(500)
     ])
 }
-
-@Test func runAndSavePackTheirOptions() throws {
-    #expect(try CLICommandParser.run(arguments: [
-        "run", "flow.axn", "--arg", "name=value", "--dry-run"
-    ]) == [
-        "path": .string("flow.axn"),
-        "argValues": .object(["name": .string("value")]),
-        "dryRun": .bool(true)
-    ])
-    #expect(throws: CLIError.self) {
-        try CLICommandParser.run(arguments: ["run", "--dry-run"])
-    }
-    #expect(try CLICommandParser.save(arguments: [
-        "save", "--session", "s1", "--from", "c1", "--to", "c2", "--path", "out.axn", "--include-reads"
-    ]) == [
-        "sessionId": .string("s1"),
-        "from": .string("c1"),
-        "to": .string("c2"),
-        "path": .string("out.axn"),
-        "includeReads": .bool(true)
-    ])
-}

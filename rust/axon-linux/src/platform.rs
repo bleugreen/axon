@@ -554,18 +554,11 @@ impl PlatformBackend for LinuxBackend {
             Capability::ReadValue,
             Capability::SetValue,
             Capability::Focus,
-            Capability::SerializeHistory,
         ];
-        let unavailable = [
-            (
-                Capability::ObserveChanges,
-                "AT-SPI event observation is not implemented",
-            ),
-            (
-                Capability::ObserveGlobalInput,
-                "global input observation is not implemented",
-            ),
-        ];
+        let unavailable = [(
+            Capability::ObserveChanges,
+            "AT-SPI event observation is not implemented",
+        )];
         // Scroll is refused for a reason about this backend rather than about the session, so it
         // sits apart from both groups: nothing a machine could be reconfigured to do would make it
         // available.

@@ -44,16 +44,13 @@ import name, and ships no compatibility alias for either.
 from axon_cmd import Axon
 
 axon = Axon.connect()                       # health handshake; raises if the daemon is not ready
-session = axon.session("checkout")          # every call below is recorded under this session
-app = session.app("Safari")
+app = axon.app("Safari")
 
 app.look()                                  # remembers the snapshot id and the process it named
 app.click("checkout/submit")                # semantic names come from look
 app.type("form/email", "ada@example.com")
 app.wait_for_value("status", contains="Done")
 print(app.changed_since())                  # no argument: the handle knows its own snapshot
-
-session.save(path="checkout.axn")
 ```
 
 Every call is one blocking round trip. An asyncio program wraps one in `asyncio.to_thread`; this
@@ -91,7 +88,6 @@ Everything else belongs to the daemon:
 - **A refusal is not an error.** A JSON-RPC error raises `AxonRpcError`, because the request never
   reached its tool. An action that was refused returns normally with a `refusal` object on the
   result; deciding what to do about a policy refusal is the caller's job.
-- **`.axn` files are written by `save`.** This package has no serializer.
 
 `axon.supports("navigate")` answers from the generated availability map, without a round trip, so a
 script can tell that a tool is absent on the connected platform before calling it. The daemon
@@ -108,7 +104,7 @@ axon.raw.keyboard({"app": "Safari", "key": "cmd+s"})
 
 `App` is the ergonomic layer over it. Its methods are snake_case, but keyword arguments are passed
 to the tool unchanged and therefore keep the schema's own names — `deliveryPolicy`, `timeoutMs`,
-`includeReads`. That keeps one spelling of every parameter across the daemon, the CLI, the MCP
+`childDepth`. That keeps one spelling of every parameter across the daemon, the CLI, the MCP
 surface, and both SDKs; the cost is that these keywords are typed as `Any`. Reach for `axon.raw`
 when you want the checker to read along.
 
@@ -116,7 +112,7 @@ when you want the checker to read along.
 
 `Axon.connect()` uses `SocketTransport`, which implements the daemon protocol: connect, write one
 newline-terminated JSON-RPC request, read one newline-terminated response, close. One connection
-carries one call. It defaults to a 30-second timeout, 300 seconds for `run`, `wait_for_value`, and
+carries one call. It defaults to a 30-second timeout, 300 seconds for `wait_for_value` and
 `wait_for_stability`, and refuses a response larger than 64 MiB.
 
 The endpoint defaults to `AXON_SOCKET_PATH`, then to the platform's own: `/tmp/axon.sock` on macOS,

@@ -11,8 +11,6 @@ import {
   type NavigateParams,
   type PermitParams,
   type RawClient,
-  type RunParams,
-  type SaveParams,
   type ScrollParams,
   type TabsParams,
   type TypeParams,
@@ -77,11 +75,6 @@ export class AxonRpcError extends Error {
 
 export type Facade = "swift" | "mac" | "windows" | "linux";
 
-/** `.axn` replay debugging, dispatched by the daemon's `debug.*` methods. */
-export type DebugMethod =
-  | "create" | "start" | "step" | "retry" | "continue"
-  | "resume" | "runTo" | "setBreakpoints" | "stop";
-
 /**
  * A platform can be served by more than one daemon build, and health-v1 names the operating
  * system rather than the build. macOS therefore admits any tool either macOS facade advertises;
@@ -97,12 +90,7 @@ export class RawAxonClient implements RawClient {
   constructor(
     readonly transport: Transport,
     readonly platform?: Health["platform"],
-    readonly sessionId?: string,
   ) {}
-
-  withSession(sessionId: string): RawAxonClient {
-    return new RawAxonClient(this.transport, this.platform, sessionId);
-  }
 
   /** Whether the connected platform advertises this socket method at all. */
   supports(method: string): boolean {
@@ -115,11 +103,8 @@ export class RawAxonClient implements RawClient {
     if (!this.supports(method)) {
       throw new Error(`Axon tool "${method}" is not available on ${this.platform}`);
     }
-    const sent: Record<string, unknown> = this.sessionId
-      ? { ...params, _session: this.sessionId }
-      : { ...params };
     const response = await this.transport.send({
-      jsonrpc: "2.0", id: this.nextId++, method, params: sent,
+      jsonrpc: "2.0", id: this.nextId++, method, params: { ...params },
     });
     if (response.error) throw new AxonRpcError(response.error, method);
     if (!response.result) throw new Error(`Axon response to "${method}" had neither result nor error`);
@@ -128,12 +113,6 @@ export class RawAxonClient implements RawClient {
 
   health() { return this.request("health"); }
   shutdown(params: object = {}) { return this.request("shutdown", params); }
-
-  /**
-   * The stepping-debugger family for `.axn` replay. It is not part of the generated tool surface,
-   * so its parameters and results stay loose; only the method names are enumerated.
-   */
-  debug(method: DebugMethod, params: object = {}) { return this.request(`debug.${method}`, params); }
 
   capture_screen(params: CaptureScreenParams = {}) { return this.request("capture_screen", params); }
   look(params: LookParams = {}) { return this.request("look", params); }
@@ -144,8 +123,6 @@ export class RawAxonClient implements RawClient {
   wait_for_value(params: WaitForValueParams) { return this.request("wait_for_value", params); }
   wait_for_stability(params: WaitForStabilityParams) { return this.request("wait_for_stability", params); }
   permit(params: PermitParams = {}) { return this.request("permit", params); }
-  run(params: RunParams = {}) { return this.request("run", params); }
-  save(params: SaveParams = {}) { return this.request("save", params); }
   click(params: ClickParams) { return this.request("click", params); }
   type(params: TypeParams) { return this.request("type", params); }
   keyboard(params: KeyboardParams) { return this.request("keyboard", params); }
@@ -179,7 +156,7 @@ const ungranted = (health: Health): readonly HealthPermission[] =>
 export class Axon {
   readonly version: string;
 
-  protected constructor(readonly raw: RawAxonClient, readonly health: Health) {
+  private constructor(readonly raw: RawAxonClient, readonly health: Health) {
     this.version = health.version;
   }
 
@@ -218,12 +195,6 @@ export class Axon {
 
   /** A handle that remembers the app it looked at, so later calls need no repeated selector. */
   app(selector: string): App { return new App(this.raw, selector); }
-
-  /** A client whose every call is recorded under a named history session, exportable with `save`. */
-  session(name: string): Session {
-    if (!name) throw new Error("Axon session name must not be empty");
-    return new Session(this.raw.withSession(name), name, this.health);
-  }
 }
 
 type LookOptions = Omit<LookParams, "app" | "since">;
@@ -327,16 +298,5 @@ export class App {
     }
     if (typeof result.currentSnapshotId === "string") this.snapshotId = result.currentSnapshotId;
     return result;
-  }
-}
-
-/** Every call this client makes is recorded under `name`; `save` exports it as a `.axn` file. */
-export class Session extends Axon {
-  constructor(raw: RawAxonClient, readonly name: string, health: Health) {
-    super(raw, health);
-  }
-
-  save(params: Omit<SaveParams, "sessionId"> = {}) {
-    return this.raw.save({ ...params, sessionId: this.name });
   }
 }

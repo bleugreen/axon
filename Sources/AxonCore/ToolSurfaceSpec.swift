@@ -237,31 +237,6 @@ public enum ToolSurfaceSpec {
             cliUsage: "axon permit"
         , availability: [.swift, .mac]),
         ToolSpec(
-            name: "run",
-            description: "Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended.",
-            params: [
-                ToolParameterSpec("actions", .array, description: "Ordered action objects, each with a tool field and that tool's normal arguments."),
-                ToolParameterSpec("path", .string, description: "Local .axn file path for the Axon daemon to read."),
-                ToolParameterSpec("argValues", .freeformObject, description: "Caller-supplied .axn argument values keyed by declared arg name. Valid only for args without a declared source."),
-                ToolParameterSpec("continueOnError", .boolean, default: .bool(false), description: "Continue after an action fails. Defaults to false."),
-                ToolParameterSpec("dryRun", .boolean, description: "Trace the run without dispatching actions."),
-                ToolParameterSpec("healedPath", .string, description: "Write a revised copy of the .axn to this path when replay resolves through drifted locator evidence. The source file is never modified.")
-            ],
-            cliUsage: "axon run <path.axn> [--arg name=value] [--dry-run] [--healed-path file] [--continue-on-error]"
-        , availability: .all),
-        ToolSpec(
-            name: "save",
-            description: "Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true.",
-            params: [
-                ToolParameterSpec("sessionId", .string, default: .string("default"), description: "History session to export. Defaults to the daemon's default session."),
-                ToolParameterSpec("from", .string, description: "Optional starting call id, inclusive."),
-                ToolParameterSpec("to", .string, description: "Optional ending call id, inclusive."),
-                ToolParameterSpec("path", .string, description: "Optional local path to write the .axn file."),
-                ToolParameterSpec("includeReads", .boolean, default: .bool(false), description: "Include read/context tools such as look and find. Defaults to false.")
-            ],
-            cliUsage: "axon save [--session id] [--from call] [--to call] [--path file.axn] [--include-reads]"
-        , availability: .all),
-        ToolSpec(
             name: "click",
             description: "Click an app-scoped semantic element name, explicit point, or text location.",
             params: [
@@ -312,7 +287,6 @@ public enum ToolSurfaceSpec {
                 ToolParameterSpec("to", .target(.pointer), required: true, description: "Ending semantic name, point, or text location."),
                 ToolParameterSpec("app", .string, description: "Application that owns the drag, and the app foregroundPermitted activates and restores. Background delivery needs it where a backend has a background pointer rung; macOS has none, so a drag there refuses under backgroundOnly with or without it."),
                 ToolParameterSpec("durationMs", .integer, description: "Optional drag duration in milliseconds. The pointer path still emits threshold and intermediate drag events."),
-                ToolParameterSpec("expects", .array, description: "Optional post-action facts used by run to verify semantic success. Direct drag calls without a verified postcondition report an unverified semantic outcome."),
                 deliveryPolicyParameter
             ],
             cliUsage: "axon drag [--app app] [--duration-ms n] [--foreground] <from-json> <to-json>"
@@ -330,7 +304,7 @@ public enum ToolSurfaceSpec {
     ]
 
     /// The one public control over what an action may do to the session, shared verbatim by every
-    /// mutating tool so MCP schemas, CLI signatures, and .axn steps cannot drift apart.
+    /// mutating tool so MCP schemas, CLI signatures, and both SDKs cannot drift apart.
     public static let deliveryPolicyParameter = ToolParameterSpec(
         "deliveryPolicy",
         .string,

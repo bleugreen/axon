@@ -71,7 +71,6 @@ pub struct Router<B> {
     backend: B,
     snapshot: Option<Snapshot>,
     semantic_names: SemanticNameRegistry,
-    observation_redaction: axon_core::ObservationRedactionContext,
 }
 fn capability_unavailable(tool: &str, capability: &str, reason: &str) -> JsonRpcError {
     JsonRpcError {
@@ -300,7 +299,6 @@ impl<
             backend,
             snapshot: None,
             semantic_names: SemanticNameRegistry::default(),
-            observation_redaction: Default::default(),
         }
     }
 
@@ -1046,11 +1044,7 @@ impl<
                 if let Some(text) = visuals.and_then(|v| v.recognized_text) {
                     object.insert(
                         "screenText".into(),
-                        axon_core::format_screen_text(
-                            &text,
-                            request.display.frames,
-                            &self.observation_redaction,
-                        ),
+                        axon_core::format_screen_text(&text, request.display.frames),
                     );
                 }
                 if let Some(unavailable) = screenshot_unavailable {

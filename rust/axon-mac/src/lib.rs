@@ -98,7 +98,6 @@ pub struct Router<B> {
     /// Every app observation this daemon returned, by the `since` token it returned with it.
     observations: HashMap<String, RetainedObservation>,
     observation_sequence: u64,
-    observation_redaction: axon_core::ObservationRedactionContext,
     /// The browser verbs. Absent, they refuse as an unavailable capability: the daemon installs
     /// the service, and a router built without one has no browser to talk to.
     browser: Option<Box<dyn browser::BrowserVerbs>>,
@@ -495,7 +494,6 @@ impl<
             semantic_names: SemanticNameRegistry::default(),
             observations: HashMap::new(),
             observation_sequence: axon_core::observation_sequence_origin(),
-            observation_redaction: Default::default(),
             browser: None,
         }
     }
@@ -1823,11 +1821,7 @@ impl<
                 .expect("snapshots serialize as objects")
                 .insert(
                     "screenText".into(),
-                    axon_core::format_screen_text(
-                        &screen_text,
-                        request.display.frames,
-                        &self.observation_redaction,
-                    ),
+                    axon_core::format_screen_text(&screen_text, request.display.frames),
                 );
         }
         if let Some(unavailable) = screenshot_unavailable {

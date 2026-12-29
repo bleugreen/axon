@@ -446,9 +446,8 @@ pub struct SemanticResolutionContext {
     target: WireElementTarget,
     locator: Locator,
     process_id: Option<crate::ProcessId>,
-    recorded_snapshot_id: Option<crate::SnapshotId>,
+    recorded_snapshot_id: Option<Arc<crate::SnapshotId>>,
     recorded_handle: Option<SnapshotHandle>,
-    captured: Option<Arc<CaptureProvenance>>,
     app: Option<RecordedApp>,
 }
 
@@ -489,7 +488,6 @@ impl SemanticResolutionContext {
             process_id: Some(process_id),
             recorded_snapshot_id: None,
             recorded_handle: None,
-            captured: None,
             app: Some(RecordedApp::from(&live.app)),
         })
     }
@@ -505,7 +503,7 @@ impl SemanticResolutionContext {
             };
         }
         let resolution = LocatorResolver::resolve(&self.locator, live);
-        if self.recorded_snapshot_id.as_ref() == Some(&live.id)
+        if self.recorded_snapshot_id.as_deref() == Some(&live.id)
             && resolution.status == ResolutionStatus::Unique
             && self.recorded_handle.as_ref().is_some_and(|handle| {
                 resolution
@@ -624,13 +622,6 @@ impl SemanticLookup {
     }
 }
 
-#[derive(Clone)]
-struct ReplayRecord {
-    locator: Locator,
-    app: Option<RecordedApp>,
-    process_id: Option<crate::ProcessId>,
-}
-
 /// Whether a registration covers the process's whole observable application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticRegistrationCoverage {
@@ -665,16 +656,11 @@ impl SemanticRegistrationCoverage {
 pub const MAX_RETAINED_PARTIAL_CAPTURES_PER_PROCESS: usize = 32;
 pub const DEFAULT_MAX_RETAINED_PROCESSES: usize = 8;
 
-/// Shared by every name group emitted by one registration, never keyed by snapshot ID.
-#[derive(Debug)]
-struct CaptureProvenance {
-    identity: Snapshot,
-}
-
 #[derive(Clone)]
 struct NameGroup {
     records: Vec<Record>,
-    provenance: Arc<CaptureProvenance>,
+    /// The capture that issued these names, shared by every group one registration emitted.
+    snapshot_id: Arc<crate::SnapshotId>,
     freshness: u64,
 }
 
@@ -699,7 +685,6 @@ pub struct SemanticNameRegistry {
     order: VecDeque<ProcessKey>,
     processes: HashMap<ProcessKey, ProcessEntry>,
     next_freshness: u64,
-    replay_locators: HashMap<WireElementTarget, Vec<ReplayRecord>>,
 }
 impl Default for SemanticNameRegistry {
     fn default() -> Self {
@@ -713,37 +698,7 @@ impl SemanticNameRegistry {
             order: VecDeque::new(),
             processes: HashMap::new(),
             next_freshness: 0,
-            replay_locators: HashMap::new(),
         }
-    }
-
-    /// Returns the durable locator behind a session-local semantic name for history export.
-    ///
-    /// A saved script crosses the same boundary a recording does, so it carries the persisted
-    /// shape: identity, plus the least scope that still resolved uniquely in the observation the
-    /// name came from. `None` where no scope disambiguates — an exported action names its element
-    /// rather than pinning a locator that cannot find it again.
-    pub fn durable_locator(
-        &self,
-        app: &str,
-        name: &str,
-    ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        let target = WireElementTarget {
-            app: app.to_owned(),
-            name: name.to_owned(),
-        };
-        let SemanticSelection::Selected(context) = self.select(&target) else {
-            return None;
-        };
-        let locator = match context.captured.as_ref() {
-            Some(captured) => crate::persisted_locator(context.locator(), &captured.identity)?,
-            // A replay locator came from a document rather than from a capture this process took,
-            // so there is no observation to narrow its scope against. State is dropped all the
-            // same: a document authored elsewhere may carry any of the scoring fields, and saving
-            // one back out is exactly how they would re-enter an artifact.
-            None => crate::persisted_locator_shape(context.locator()),
-        };
-        serde_json::to_value(locator).ok()?.as_object().cloned()
     }
 
     pub fn register(
@@ -801,16 +756,14 @@ impl SemanticNameRegistry {
             .collect();
         self.next_freshness += 1;
         let freshness = self.next_freshness;
-        let provenance = Arc::new(CaptureProvenance {
-            identity: crate::locator::identity_skeleton(snapshot),
-        });
+        let snapshot_id = Arc::new(snapshot.id.clone());
         let mut groups = HashMap::<String, NameGroup>::new();
         for record in records {
             groups
                 .entry(record.target.name.clone())
                 .or_insert_with(|| NameGroup {
                     records: Vec::new(),
-                    provenance: provenance.clone(),
+                    snapshot_id: snapshot_id.clone(),
                     freshness,
                 })
                 .records
@@ -864,96 +817,13 @@ impl SemanticNameRegistry {
         names
     }
 
-    pub fn register_replay_locator(&mut self, target: WireElementTarget, locator: Locator) {
-        self.register_replay_locator_for_process(target, locator, None);
-    }
-
-    pub fn register_replay_locator_for_process(
-        &mut self,
-        target: WireElementTarget,
-        locator: Locator,
-        process_id: Option<crate::ProcessId>,
-    ) {
-        let records = self.replay_locators.entry(target).or_default();
-        let app = records
-            .iter()
-            .find(|record| record.process_id == process_id)
-            .and_then(|record| record.app.clone())
-            .or_else(|| {
-                let pid = process_id?;
-                self.processes
-                    .values()
-                    .find(|entry| entry.app.process_id == Some(pid))
-                    .map(|entry| entry.app.clone())
-            });
-        records.retain(|record| record.process_id != process_id);
-        records.push(ReplayRecord {
-            locator,
-            process_id,
-            app,
-        });
-    }
-
-    pub fn clear_replay_locators(&mut self) {
-        self.replay_locators.clear();
-    }
-
-    pub fn replace_replay_binding(
-        &mut self,
-        previous: &SemanticResolutionContext,
-        replacement: &SemanticResolutionContext,
-    ) {
-        if let Some(records) = self.replay_locators.get_mut(previous.target())
-            && let [record] = records.as_mut_slice()
-            && record.process_id == previous.process_id
-        {
-            record.process_id = replacement.process_id;
-            record.app = replacement.app.clone();
-        }
-    }
-
-    pub fn replay_locator(&self, target: &WireElementTarget) -> Option<&Locator> {
-        let records = self.replay_locators.get(target)?;
-        (records.len() == 1).then(|| &records[0].locator)
-    }
-
     pub fn select(&self, target: &WireElementTarget) -> SemanticSelection {
-        if let Some(selection) = self.select_replay(target) {
-            return selection;
-        }
         match self.select_retained(target) {
             RetainedSemanticSelection::NoRecord => SemanticSelection::Missing {
                 target: target.clone(),
             },
             RetainedSemanticSelection::Selected(selection) => selection,
         }
-    }
-
-    fn select_replay(&self, target: &WireElementTarget) -> Option<SemanticSelection> {
-        let records = self.replay_locators.get(target)?;
-        let query_pid = parse_process_id(&target.app);
-        let matches: Vec<_> = records
-            .iter()
-            .filter(|record| query_pid.is_none_or(|pid| record.process_id == Some(pid)))
-            .collect();
-        if matches.len() != 1 {
-            return Some(SemanticSelection::Ambiguous {
-                target: target.clone(),
-                candidates: vec![],
-            });
-        }
-        let record = matches[0];
-        Some(SemanticSelection::Selected(Box::new(
-            SemanticResolutionContext {
-                target: target.clone(),
-                locator: record.locator.clone(),
-                process_id: record.process_id,
-                recorded_snapshot_id: None,
-                recorded_handle: None,
-                captured: None,
-                app: record.app.clone(),
-            },
-        )))
     }
 
     pub fn resolve(&self, target: &WireElementTarget, live: &Snapshot) -> SemanticLookup {
@@ -1010,9 +880,8 @@ impl SemanticNameRegistry {
                 target: target.clone(),
                 locator: record.locator.clone(),
                 process_id: record.app.process_id,
-                recorded_snapshot_id: Some(group.provenance.identity.id.clone()),
+                recorded_snapshot_id: Some(group.snapshot_id.clone()),
                 recorded_handle: Some(record.handle.clone()),
-                captured: Some(group.provenance.clone()),
                 app: Some(record.app.clone()),
             },
         )))
@@ -1444,10 +1313,10 @@ mod tests {
         assert_eq!(after.process_id(), Some(41));
         assert_eq!(after.locator(), before.locator());
         assert_eq!(after.recorded_handle(), before.recorded_handle());
-        assert_eq!(after.recorded_snapshot_id, Some(original.id.clone()));
+        assert_eq!(after.recorded_snapshot_id.as_deref(), Some(&original.id));
         assert!(Arc::ptr_eq(
-            after.captured.as_ref().unwrap(),
-            before.captured.as_ref().unwrap()
+            after.recorded_snapshot_id.as_ref().unwrap(),
+            before.recorded_snapshot_id.as_ref().unwrap()
         ));
         let fresh = hierarchical_capture("fresh");
         match after.resolve(&fresh) {
@@ -1493,103 +1362,6 @@ mod tests {
             SemanticLookup::Unique { handle, .. } => assert_eq!(handle, live.handle(2)),
             _ => panic!("recorded name did not resolve live"),
         }
-    }
-
-    #[test]
-    fn saved_locators_carry_identity_without_the_captured_document() {
-        let mut registry = SemanticNameRegistry::default();
-        let document = "everything the user had open ".repeat(64);
-        let observed = snapshot(
-            "capture",
-            vec![Node {
-                role: "text".into(),
-                identifier: Some("document".into()),
-                value: Some(document.clone()),
-                editable: true,
-                actions: vec!["confirm".into()],
-                frame: Some(crate::Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 600.0,
-                    height: 400.0,
-                }),
-                ..empty_node()
-            }],
-        );
-        let name = registry
-            .register(&observed, SemanticRegistrationCoverage::Complete)
-            .into_iter()
-            .find(|name| name.role == "text")
-            .unwrap()
-            .name;
-
-        let locator = registry
-            .durable_locator("com.example.App", &name)
-            .expect("a saved action carries the durable locator behind its name");
-
-        assert_eq!(locator.get("role"), Some(&serde_json::json!("text")));
-        assert_eq!(
-            locator.get("identifier"),
-            Some(&serde_json::json!({"exact": "document"}))
-        );
-        for absent in [
-            "value",
-            "frame",
-            "actions",
-            "nearbyText",
-            "ancestors",
-            "window",
-        ] {
-            assert!(!locator.contains_key(absent), "{absent} in {locator:?}");
-        }
-        assert!(
-            !serde_json::to_string(&locator)
-                .unwrap()
-                .contains("user had open")
-        );
-    }
-
-    /// Replaying a document registers the locator it carries, and that document may have been
-    /// authored anywhere. Saving after such a replay must not copy its state back out.
-    #[test]
-    fn saved_locators_drop_state_carried_in_by_a_replayed_document() {
-        let mut registry = SemanticNameRegistry::default();
-        let target = WireElementTarget {
-            app: "com.example.App".into(),
-            name: "document-area".into(),
-        };
-        let recorded: Locator = serde_json::from_value(serde_json::json!({
-            "role": "text",
-            "identifier": {"exact": "document"},
-            "value": {"exact": "everything the user had open"},
-            "actions": ["confirm"],
-            "nearbyText": [{"contains": "Untitled"}],
-            "frame": {"x": 0.0, "y": 0.0, "width": 600.0, "height": 400.0},
-            "window": {"title": {"exact": "Untitled"}},
-            "ancestors": [{"role": "group", "title": {"exact": "Editor"}}]
-        }))
-        .unwrap();
-        registry.register_replay_locator(target, recorded);
-
-        let locator = registry
-            .durable_locator("com.example.App", "document-area")
-            .expect("a replayed target still names a durable locator");
-
-        for absent in ["value", "frame", "actions", "nearbyText"] {
-            assert!(!locator.contains_key(absent), "{absent} in {locator:?}");
-        }
-        assert!(
-            !serde_json::to_string(&locator)
-                .unwrap()
-                .contains("user had open")
-        );
-        // Scope the document already carried is kept: with no capture to test it against, dropping
-        // it could leave a locator that no longer resolves.
-        assert!(locator.contains_key("window"));
-        assert_eq!(
-            locator.get("ancestors"),
-            Some(&serde_json::json!([{"role": "group", "title": {"exact": "Editor"}}]))
-        );
     }
 
     #[test]
@@ -1832,20 +1604,13 @@ mod tests {
     fn a_missing_lookup_names_why_it_found_nothing() {
         let live = snapshot("live", vec![button("Save", Some("save"))]);
         let mut registry = SemanticNameRegistry::default();
-        let query = WireElementTarget {
-            app: "App".into(),
-            name: "gone".into(),
-        };
-        registry.register_replay_locator(
-            query.clone(),
-            Locator {
-                identifier: Some(TextMatcher::Exact {
-                    value: "absent".into(),
-                    case_sensitive: false,
-                }),
-                ..Locator::default()
-            },
+        let gone = issued(
+            &mut registry,
+            &snapshot("before", vec![button("Gone", Some("absent"))]),
+            SemanticRegistrationCoverage::Complete,
+            "Gone",
         );
+        let query = target("App", gone.clone());
 
         let error = registry
             .resolve(&query, &live)
@@ -1854,14 +1619,16 @@ mod tests {
         assert_eq!(error.code, -32002);
         assert_eq!(
             error.message,
-            "no element matches the locator for App / gone (0 candidates in snapshot live)"
+            format!(
+                "no element matches the locator for App / {gone} (0 candidates in snapshot live)"
+            )
         );
         assert_eq!(
             error.data,
             Some(serde_json::json!({
                 "status": "missing",
                 "reason": "noCandidates",
-                "query": {"app": "App", "name": "gone"},
+                "query": {"app": "App", "name": gone},
                 "snapshotId": "live"
             }))
         );
@@ -1955,7 +1722,7 @@ mod tests {
     #[test]
     fn complete_value_name_churn_replaces_provenance_and_revokes_omitted_names() {
         let mut registry = SemanticNameRegistry::default();
-        let mut previous: Option<(String, std::sync::Weak<CaptureProvenance>)> = None;
+        let mut previous: Option<(String, std::sync::Weak<crate::SnapshotId>)> = None;
         for index in 0..64 {
             let value = format!("Value {index}");
             let capture = with_pid(
@@ -1983,12 +1750,12 @@ mod tests {
             let entry = &registry.processes[&ProcessKey::Pid(41)];
             assert!(entry.partial.is_empty());
             assert!(entry.partial_order.is_empty());
-            let provenance = &entry.baseline[&name].provenance;
+            let provenance = &entry.baseline[&name].snapshot_id;
             assert!(
                 entry
                     .baseline
                     .values()
-                    .all(|group| Arc::ptr_eq(&group.provenance, provenance))
+                    .all(|group| Arc::ptr_eq(&group.snapshot_id, provenance))
             );
             previous = Some((name, Arc::downgrade(provenance)));
         }
@@ -2047,7 +1814,7 @@ mod tests {
             Some(&overlay.handle(1))
         );
         let overlay_provenance =
-            Arc::downgrade(&registry.processes[&ProcessKey::Pid(41)].partial[&save].provenance);
+            Arc::downgrade(&registry.processes[&ProcessKey::Pid(41)].partial[&save].snapshot_id);
         let mut partial_names = Vec::new();
         for index in 1..MAX_RETAINED_PARTIAL_CAPTURES_PER_PROCESS {
             let label = format!("Partial {index}");
@@ -2078,8 +1845,8 @@ mod tests {
         assert!(overlay_provenance.upgrade().is_none());
         let fallback = selected(&registry, "41", &save);
         assert!(Arc::ptr_eq(
-            fallback.captured.as_ref().unwrap(),
-            original.captured.as_ref().unwrap()
+            fallback.recorded_snapshot_id.as_ref().unwrap(),
+            original.recorded_snapshot_id.as_ref().unwrap()
         ));
         assert_eq!(fallback.locator(), original.locator());
         for name in &partial_names {
@@ -2106,7 +1873,7 @@ mod tests {
             "Save",
         );
         let weak =
-            Arc::downgrade(&registry.processes[&ProcessKey::Pid(41)].partial[&name].provenance);
+            Arc::downgrade(&registry.processes[&ProcessKey::Pid(41)].partial[&name].snapshot_id);
         let second = with_pid(snapshot("second", vec![button("Save", Some("new"))]), 41);
         registry.register(&second, SemanticRegistrationCoverage::Partial);
         assert!(weak.upgrade().is_none());
@@ -2235,8 +2002,11 @@ mod tests {
             Some(&unique.handle(1))
         );
         assert!(Arc::ptr_eq(
-            selected(&registry, "41", &other).captured.as_ref().unwrap(),
-            other_context.captured.as_ref().unwrap()
+            selected(&registry, "41", &other)
+                .recorded_snapshot_id
+                .as_ref()
+                .unwrap(),
+            other_context.recorded_snapshot_id.as_ref().unwrap()
         ));
     }
 
@@ -2341,7 +2111,7 @@ mod tests {
     }
 
     #[test]
-    fn durable_locator_uses_original_scope_after_partial_and_duplicate_snapshot_ids() {
+    fn resolution_uses_original_scope_after_partial_and_duplicate_snapshot_ids() {
         let mut registry = SemanticNameRegistry::default();
         let scoped = |title: &str| Node {
             role: "group".into(),
@@ -2362,21 +2132,12 @@ mod tests {
             .find(|name| name.source_index == 2)
             .unwrap()
             .name;
-        let durable = registry.durable_locator("41", &name).unwrap();
-        assert!(
-            durable.contains_key("ancestors"),
-            "scope must disambiguate the two Save buttons: {durable:?}"
-        );
-        for state in ["value", "frame", "actions", "nearbyText"] {
-            assert!(!durable.contains_key(state));
-        }
         let other = with_pid(snapshot("reused-id", vec![button("Other", None)]), 42);
         registry.register(&other, SemanticRegistrationCoverage::Complete);
         let partial = with_pid(snapshot("reused-id", vec![button("Different", None)]), 41);
         registry.register(&partial, SemanticRegistrationCoverage::Partial);
-        assert_eq!(registry.durable_locator("41", &name).unwrap(), durable);
         let context = selected(&registry, "41", &name);
-        assert_eq!(context.recorded_snapshot_id, Some(original.id.clone()));
+        assert_eq!(context.recorded_snapshot_id.as_deref(), Some(&original.id));
         assert_eq!(context.app_name(), "App");
         assert_eq!(context.app_identifier(), Some("com.example.App"));
         let mut fresh = original.clone();
@@ -2405,8 +2166,8 @@ mod tests {
             "Other",
         );
         let entry = &registry.processes[&ProcessKey::Pid(41)];
-        let baseline_weak = Arc::downgrade(&entry.baseline[&save].provenance);
-        let partial_weak = Arc::downgrade(&entry.partial[&other].provenance);
+        let baseline_weak = Arc::downgrade(&entry.baseline[&save].snapshot_id);
+        let partial_weak = Arc::downgrade(&entry.partial[&other].snapshot_id);
         registry.register(
             &empty_capture("new-process", 42),
             SemanticRegistrationCoverage::Partial,
@@ -2437,83 +2198,5 @@ mod tests {
             Some(&pid.handle(1))
         );
         assert_eq!(registry.processes.len(), 2);
-    }
-
-    #[test]
-    fn replay_precedence_and_persistence_are_unchanged_by_partial_observations() {
-        let mut registry = SemanticNameRegistry::default();
-        let capture = with_pid(
-            snapshot("capture", vec![button("Save", Some("captured"))]),
-            41,
-        );
-        let name = issued(
-            &mut registry,
-            &capture,
-            SemanticRegistrationCoverage::Complete,
-            "Save",
-        );
-        let replay_target = target("App", name.clone());
-        let replay_locator = locator(&button("Save", Some("replay")), &[], None);
-        registry.register_replay_locator_for_process(
-            replay_target.clone(),
-            replay_locator.clone(),
-            Some(42),
-        );
-        registry.register(
-            &empty_capture("partial", 41),
-            SemanticRegistrationCoverage::Partial,
-        );
-        let context = selected(&registry, "App", &name);
-        assert_eq!(context.locator(), &replay_locator);
-        assert!(context.captured.is_none());
-        assert!(context.recorded_handle().is_none());
-        assert_eq!(context.process_id(), Some(42));
-        let durable: Locator = serde_json::from_value(serde_json::Value::Object(
-            registry.durable_locator("App", &name).unwrap(),
-        ))
-        .unwrap();
-        assert_eq!(durable, crate::persisted_locator_shape(&replay_locator));
-        registry.register_replay_locator_for_process(
-            replay_target.clone(),
-            replay_locator,
-            Some(43),
-        );
-        assert!(matches!(
-            registry.select(&replay_target),
-            SemanticSelection::Ambiguous { .. }
-        ));
-        assert_eq!(selected(&registry, "41", &name).process_id(), Some(41));
-    }
-
-    #[test]
-    fn replay_evidence_is_pinned_and_legacy_duplicates_are_ambiguous() {
-        let mut registry = SemanticNameRegistry::default();
-        let replay_target = target("App", "save".into());
-        let evidence = locator(&button("Save", Some("save")), &[], None);
-        registry.register_replay_locator_for_process(
-            replay_target.clone(),
-            evidence.clone(),
-            Some(41),
-        );
-        let SemanticSelection::Selected(context) = registry.select(&replay_target) else {
-            panic!("single replay record was not selected");
-        };
-        assert_eq!(context.process_id(), Some(41));
-
-        registry.register_replay_locator_for_process(replay_target.clone(), evidence, Some(42));
-        assert!(matches!(
-            registry.select(&replay_target),
-            SemanticSelection::Ambiguous { .. }
-        ));
-        let pid_target = target("pid:41", "save".into());
-        registry.register_replay_locator_for_process(
-            pid_target.clone(),
-            locator(&button("Save", Some("save")), &[], None),
-            Some(41),
-        );
-        let SemanticSelection::Selected(context) = registry.select(&pid_target) else {
-            panic!("PID replay record was not selected");
-        };
-        assert_eq!(context.process_id(), Some(41));
     }
 }

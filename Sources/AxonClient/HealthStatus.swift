@@ -129,8 +129,6 @@ public enum AxonCapability: String, CaseIterable, Codable, Equatable, Sendable {
     case keyboardInput
     case screenshot
     case hitTest
-    case serializeHistory
-    case observeGlobalInput
 }
 
 public struct DaemonHealth: Codable, Equatable, Sendable {

@@ -230,51 +230,6 @@ describe("app handle state", () => {
   });
 });
 
-describe("sessions", () => {
-  test("tags every call in a session and leaves untagged calls alone", async () => {
-    const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }), () => ({}));
-    try {
-      await axon.app("Safari").click("checkout/submit");
-      expect(daemon.last("click").params._session).toBeUndefined();
-
-      const session = axon.session("checkout-demo");
-      await session.app("Safari").click("checkout/submit");
-      expect(daemon.last("click").params._session).toBe("checkout-demo");
-
-      await session.save({ path: "/tmp/checkout.axn" });
-      expect(daemon.last("save").params).toEqual({
-        path: "/tmp/checkout.axn", sessionId: "checkout-demo", _session: "checkout-demo",
-      });
-    } finally {
-      await daemon.stop();
-    }
-  });
-
-  test("rejects an empty session name", async () => {
-    const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }));
-    try {
-      expect(() => axon.session("")).toThrow(/must not be empty/);
-    } finally {
-      await daemon.stop();
-    }
-  });
-});
-
-describe("replay debugging", () => {
-  test("dispatches the debug family under its own method namespace", async () => {
-    const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }));
-    try {
-      await axon.raw.debug("create", { path: "/tmp/checkout.axn" });
-      await axon.raw.debug("setBreakpoints", { indexes: [2] });
-      expect(daemon.received.map((r) => r.method))
-        .toEqual(["health", "debug.create", "debug.setBreakpoints"]);
-      expect(daemon.last("debug.create").params).toEqual({ path: "/tmp/checkout.axn" });
-    } finally {
-      await daemon.stop();
-    }
-  });
-});
-
 describe("platform availability", () => {
   test("refuses a tool the connected platform does not advertise, before the call", async () => {
     const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }));

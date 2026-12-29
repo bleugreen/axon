@@ -1,6 +1,6 @@
 """
-The hand-written layer over the generated tool surface: a connected daemon, an app-scoped handle,
-and a named history session.
+The hand-written layer over the generated tool surface: a connected daemon and an
+app-scoped handle.
 
 Every method here is exactly one socket call. Nothing polls, retries, or reshapes what the daemon
 returned; waiting is the daemon's job through ``wait_for_value`` and ``wait_for_stability``.
@@ -25,8 +25,6 @@ from ._generated import (
     NavigateParams,
     PermitParams,
     RawClient,
-    RunParams,
-    SaveParams,
     ScrollParams,
     TabsParams,
     TypeParams,
@@ -40,23 +38,16 @@ from .transport import JsonRpcRequest, SocketTransport, Transport
 __all__ = [
     "App",
     "Axon",
-    "DebugMethod",
     "Facade",
     "Health",
     "HealthCapability",
     "HealthPermission",
     "HealthSession",
     "RawAxonClient",
-    "Session",
 ]
 
 Platform = Literal["macos", "linux", "windows"]
 Facade = Literal["swift", "mac", "windows", "linux"]
-
-DebugMethod = Literal[
-    "create", "start", "step", "retry", "continue", "resume", "runTo", "setBreakpoints", "stop",
-]
-"""The ``.axn`` replay stepping family, dispatched by the daemon's ``debug.*`` methods."""
 
 
 class HealthSession(TypedDict, total=False):
@@ -143,15 +134,10 @@ class RawAxonClient(RawClient):
         self,
         transport: Transport,
         platform: Platform | None = None,
-        session_id: str | None = None,
     ) -> None:
         self.transport = transport
         self.platform: Platform | None = platform
-        self.session_id = session_id
         self._next_id = 1
-
-    def with_session(self, session_id: str) -> RawAxonClient:
-        return RawAxonClient(self.transport, self.platform, session_id)
 
     def supports(self, method: str) -> bool:
         """Whether the connected platform advertises this socket method at all."""
@@ -163,14 +149,11 @@ class RawAxonClient(RawClient):
     def request(self, method: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not self.supports(method):
             raise AxonError(f'Axon tool "{method}" is not available on {self.platform}')
-        sent: dict[str, Any] = dict(params or {})
-        if self.session_id is not None:
-            sent["_session"] = self.session_id
         request: JsonRpcRequest = {
             "jsonrpc": "2.0",
             "id": self._next_id,
             "method": method,
-            "params": sent,
+            "params": dict(params or {}),
         }
         self._next_id += 1
         response = self.transport.send(request)
@@ -187,13 +170,6 @@ class RawAxonClient(RawClient):
 
     def shutdown(self, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         return self.request("shutdown", params)
-
-    def debug(self, method: DebugMethod, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """
-        The stepping-debugger family for ``.axn`` replay. It is not part of the generated tool
-        surface, so its parameters and results stay loose; only the method names are enumerated.
-        """
-        return self.request(f"debug.{method}", params)
 
     def capture_screen(self, params: CaptureScreenParams | None = None) -> dict[str, Any]:
         return self.request("capture_screen", params)
@@ -221,12 +197,6 @@ class RawAxonClient(RawClient):
 
     def permit(self, params: PermitParams | None = None) -> dict[str, Any]:
         return self.request("permit", params)
-
-    def run(self, params: RunParams | None = None) -> dict[str, Any]:
-        return self.request("run", params)
-
-    def save(self, params: SaveParams | None = None) -> dict[str, Any]:
-        return self.request("save", params)
 
     def click(self, params: ClickParams) -> dict[str, Any]:
         return self.request("click", params)
@@ -306,12 +276,6 @@ class Axon:
     def app(self, selector: str) -> App:
         """A handle that remembers the app it looked at, so later calls need no repeated selector."""
         return App(self.raw, selector)
-
-    def session(self, name: str) -> Session:
-        """A client whose every call is recorded under a named history session, exported by save."""
-        if not name:
-            raise AxonError("Axon session name must not be empty")
-        return Session(self.raw.with_session(name), name, self.health)
 
 
 class App:
@@ -441,14 +405,3 @@ class App:
         if isinstance(current, str):
             self._snapshot_id = current
         return result
-
-
-class Session(Axon):
-    """Every call this client makes is recorded under ``name``; save exports it as a .axn file."""
-
-    def __init__(self, raw: RawAxonClient, name: str, health: Health) -> None:
-        super().__init__(raw, health)
-        self.name = name
-
-    def save(self, **params: Any) -> dict[str, Any]:
-        return self.raw.save(cast(SaveParams, {**params, "sessionId": self.name}))

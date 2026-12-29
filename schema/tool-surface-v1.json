@@ -385,94 +385,6 @@
         "swift" : true,
         "windows" : true
       },
-      "description" : "Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended.",
-      "inputSchema" : {
-        "additionalProperties" : false,
-        "properties" : {
-          "actions" : {
-            "description" : "Ordered action objects, each with a tool field and that tool's normal arguments.",
-            "items" : {
-              "additionalProperties" : true,
-              "type" : "object"
-            },
-            "type" : "array"
-          },
-          "argValues" : {
-            "additionalProperties" : true,
-            "description" : "Caller-supplied .axn argument values keyed by declared arg name. Valid only for args without a declared source.",
-            "type" : "object"
-          },
-          "continueOnError" : {
-            "default" : false,
-            "description" : "Continue after an action fails. Defaults to false.",
-            "type" : "boolean"
-          },
-          "dryRun" : {
-            "description" : "Trace the run without dispatching actions.",
-            "type" : "boolean"
-          },
-          "healedPath" : {
-            "description" : "Write a revised copy of the .axn to this path when replay resolves through drifted locator evidence. The source file is never modified.",
-            "type" : "string"
-          },
-          "path" : {
-            "description" : "Local .axn file path for the Axon daemon to read.",
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
-      "name" : "run",
-      "socketMethod" : "run",
-      "title" : "run"
-    },
-    {
-      "availability" : {
-        "linux" : true,
-        "mac" : true,
-        "swift" : true,
-        "windows" : true
-      },
-      "description" : "Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true.",
-      "inputSchema" : {
-        "additionalProperties" : false,
-        "properties" : {
-          "from" : {
-            "description" : "Optional starting call id, inclusive.",
-            "type" : "string"
-          },
-          "includeReads" : {
-            "default" : false,
-            "description" : "Include read/context tools such as look and find. Defaults to false.",
-            "type" : "boolean"
-          },
-          "path" : {
-            "description" : "Optional local path to write the .axn file.",
-            "type" : "string"
-          },
-          "sessionId" : {
-            "default" : "default",
-            "description" : "History session to export. Defaults to the daemon's default session.",
-            "type" : "string"
-          },
-          "to" : {
-            "description" : "Optional ending call id, inclusive.",
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
-      "name" : "save",
-      "socketMethod" : "save",
-      "title" : "save"
-    },
-    {
-      "availability" : {
-        "linux" : true,
-        "mac" : true,
-        "swift" : true,
-        "windows" : true
-      },
       "description" : "Click an app-scoped semantic element name, explicit point, or text location.",
       "inputSchema" : {
         "additionalProperties" : false,
@@ -1100,14 +1012,6 @@
           "durationMs" : {
             "description" : "Optional drag duration in milliseconds. The pointer path still emits threshold and intermediate drag events.",
             "type" : "integer"
-          },
-          "expects" : {
-            "description" : "Optional post-action facts used by run to verify semantic success. Direct drag calls without a verified postcondition report an unverified semantic outcome.",
-            "items" : {
-              "additionalProperties" : true,
-              "type" : "object"
-            },
-            "type" : "array"
           },
           "from" : {
             "anyOf" : [

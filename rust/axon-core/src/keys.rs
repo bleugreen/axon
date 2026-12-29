@@ -6,8 +6,8 @@ pub enum Modifier {
     Control,
     Alt,
     Super,
-    /// The macOS Command key. Parsed everywhere, so a chord a macOS recording wrote reads back;
-    /// only the macOS backend maps it, and the others refuse it with [`COMMAND_IS_MACOS_ONLY`].
+    /// The macOS Command key. Parsed everywhere; only the macOS backend maps it, and the
+    /// others refuse it with [`COMMAND_IS_MACOS_ONLY`].
     Command,
 }
 
@@ -193,8 +193,8 @@ mod tests {
         assert!(parse_chord("hyper+p").unwrap_err().contains("hyper"));
     }
 
-    /// Command parses on every platform so a chord a macOS recording wrote reads back; whether a
-    /// backend can press it is that backend's mapping decision, not the parser's.
+    /// Command parses on every platform, so the refusal elsewhere can name it; whether a backend
+    /// can press it is that backend's mapping decision, not the parser's.
     #[test]
     fn command_parses_under_both_spellings() {
         for spec in ["cmd+shift+p", "Command+Shift+P"] {

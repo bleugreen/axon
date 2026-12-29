@@ -152,7 +152,7 @@
       }
     },
     "knownCapabilities": {
-      "description": "The capability vocabulary as of this schema revision, in canonical order. This list is the shared source both the Swift and Rust implementations are tested against. It grows additively within health-v1, so consumers must not treat it as closed.",
+      "description": "The capability vocabulary as of this schema revision, in canonical order. This list is the shared source both the Swift and Rust implementations are tested against. A release may add capabilities, and one that deletes a feature removes its capability, so consumers must not treat it as closed.",
       "enum": [
         "enumerate",
         "capture",
@@ -166,9 +166,7 @@
         "pointerInput",
         "keyboardInput",
         "screenshot",
-        "hitTest",
-        "serializeHistory",
-        "observeGlobalInput"
+        "hitTest"
       ]
     }
   }

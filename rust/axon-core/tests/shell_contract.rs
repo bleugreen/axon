@@ -4,7 +4,7 @@
 //! `Tests/AxonClientTests/ShellContractConformanceTests.swift` decodes these same files into the
 //! shell's models, so both languages agreeing on these bytes is what makes shell-v1 one contract.
 //! Each fixture is produced here by the code path the daemon actually answers with, not written
-//! by hand, except the two requests, which are what the shell sends.
+//! by hand.
 //!
 //! The macOS-only shapes (the Accessibility refusal and the consent service's answers) are pinned
 //! by tests in `axon-mac`, which owns the code that produces them.
@@ -16,13 +16,11 @@
 use axon_core::{
     AccessibilityTrust, AutomationAuthorization, AutomationLeg, AutomationRequestReport,
     AutomationStatusReport, BrowserConsentState, Capability, CapabilityInfo, CapabilityState,
-    ConsentNeed, ConsentOutcome, DaemonProvenance, DaemonRecordingOwner, DaemonReport,
-    HealthPlatform, JsonRpcError, JsonRpcRequest, PermissionState, PermitResult,
-    RecordedUserAction, RecordedUserEventGroup, RecordingResult, RecordingStatus,
-    SHELL_CONTRACT_VERSION, SessionHealth, consent_in_progress,
+    ConsentNeed, ConsentOutcome, DaemonProvenance, DaemonReport, HealthPlatform, JsonRpcError,
+    PermissionState, PermitResult, SHELL_CONTRACT_VERSION, SessionHealth, consent_in_progress,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -60,11 +58,6 @@ fn pin<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str
     );
 }
 
-fn params(request: &str) -> Map<String, Value> {
-    let request: JsonRpcRequest = serde_json::from_value(fixture(request)).unwrap();
-    request.params.unwrap().as_object().unwrap().clone()
-}
-
 #[test]
 fn daemon_report_carries_the_shell_contract_version() {
     let reported = Capability::ALL
@@ -96,90 +89,7 @@ fn daemon_report_carries_the_shell_contract_version() {
         capabilities: CapabilityState::complete(&reported),
     };
     pin("daemon-report.json", &report);
-    assert_eq!(fixture("daemon-report.json")["shellContract"], 1);
-}
-
-#[test]
-fn the_shell_requests_are_accepted_and_produce_the_pinned_statuses() {
-    for request in [
-        "recording-start-application.request.json",
-        "recording-start-all.request.json",
-    ] {
-        let parsed: JsonRpcRequest = serde_json::from_value(fixture(request)).unwrap();
-        assert_eq!(parsed.method, "recording.start", "{request}");
-        assert_eq!(
-            serde_json::to_value(&parsed).unwrap(),
-            fixture(request),
-            "{request}"
-        );
-    }
-
-    let mut owner = DaemonRecordingOwner::default();
-    pin("recording-status-idle.json", &owner.status());
-    let started = owner
-        .start(&params("recording-start-application.request.json"))
-        .unwrap();
-    assert_eq!(started, owner.status());
-    pin("recording-status-application.json", &owner.status());
-
-    let mut all = DaemonRecordingOwner::default();
-    all.start(&params("recording-start-all.request.json"))
-        .unwrap();
-    assert!(all.status().recording);
-    assert!(all.status().destination.is_none());
-}
-
-#[test]
-fn editor_started_recordings_carry_their_destination() {
-    let mut owner = DaemonRecordingOwner::default();
-    let mut from_here = Map::new();
-    from_here.insert("documentId".into(), "doc-7F3A".into());
-    from_here.insert("beforeBlockId".into(), "block-12".into());
-    owner.record_from_here(&from_here).unwrap();
-    pin("recording-status-editor.json", &owner.status());
-}
-
-#[test]
-fn stop_returns_the_authored_script() {
-    let mut owner = DaemonRecordingOwner::default();
-    owner
-        .start(&params("recording-start-application.request.json"))
-        .unwrap();
-    owner
-        .push_group(RecordedUserEventGroup::new(RecordedUserAction::TypeText {
-            app: "Calculator".into(),
-            text: "12".into(),
-        }))
-        .unwrap();
-    let stopped: RecordingResult =
-        serde_json::from_value(owner.stop(&Map::new()).unwrap()).unwrap();
-    assert_eq!(stopped.action_count, 1);
-    assert!(stopped.destination.is_none());
-    pin("recording-stop.json", &stopped);
-    // `destination` is routed on, so it is present as null rather than absent.
-    assert!(
-        fixture("recording-stop.json")
-            .as_object()
-            .unwrap()
-            .contains_key("destination")
-    );
-}
-
-#[test]
-fn recording_conflicts_are_typed() {
-    let mut owner = DaemonRecordingOwner::default();
-    let inactive = owner.stop(&Map::new()).unwrap_err();
-    pin("error-recording-inactive.json", &inactive);
-    owner
-        .start(&params("recording-start-all.request.json"))
-        .unwrap();
-    let active = owner
-        .start(&params("recording-start-all.request.json"))
-        .unwrap_err();
-    pin("error-recording-active.json", &active);
-    for error in [&inactive, &active] {
-        assert_eq!(error.code, -32005);
-    }
+    assert_eq!(fixture("daemon-report.json")["shellContract"], 2);
 }
 
 #[test]
@@ -241,15 +151,4 @@ fn automation_shapes_round_trip() {
     let in_progress: JsonRpcError = consent_in_progress();
     pin("error-consent-in-progress.json", &in_progress);
     assert_eq!(in_progress.code, -32005);
-}
-
-#[test]
-fn the_status_fixture_is_a_recording_status() {
-    for name in [
-        "recording-status-idle.json",
-        "recording-status-application.json",
-        "recording-status-editor.json",
-    ] {
-        let _: RecordingStatus = serde_json::from_value(fixture(name)).unwrap();
-    }
 }

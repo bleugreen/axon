@@ -576,7 +576,7 @@ fn verified(verification: &Value) -> bool {
 ///
 /// Two independent things have to hold, and the contract keeps them independent, which is why this
 /// takes both rather than either alone. `verification` is the action's own evidence that the
-/// intended semantic result happened — a readback, or an `expects` postcondition — and without it a
+/// intended semantic result happened — a readback — and without it a
 /// dispatch proves only that the mechanism accepted what it was handed. `rung_held` is whatever the
 /// carrying rung separately promised: at the pixel rung, that the send completed and left the
 /// foreground and the real pointer alone; at the foreground rung, that the target was proved
@@ -625,8 +625,8 @@ where
 }
 
 /// The input completion barrier, run after a post returned and before anything else happens to
-/// the session. Every rung that posts input calls this one function, so a direct call and an
-/// `.axn` step wait identically.
+/// the session. Every rung that posts input calls this one function, so they all
+/// wait identically.
 pub fn settle_posted_input<B>(
     backend: &mut B,
     scope: crate::FocusScope,

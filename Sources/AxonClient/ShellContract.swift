@@ -11,7 +11,7 @@ import Foundation
 /// under "macOS daemon and menu shell contract".
 public enum ShellContract {
     /// The `shellContract` value a daemon must publish in `health` for this shell to drive it.
-    public static let version = 1
+    public static let version = 2
 
     /// How long the shell waits for each kind of call before keeping what it last knew.
     public enum Timeout {

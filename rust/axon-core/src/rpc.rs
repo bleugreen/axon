@@ -90,8 +90,3 @@ impl JsonRpcResponse {
         })
     }
 }
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RunEnvelope<T> {
-    pub batch: T,
-}

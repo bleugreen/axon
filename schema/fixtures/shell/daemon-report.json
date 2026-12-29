@@ -51,14 +51,6 @@
     {
       "capability": "hitTest",
       "usable": true
-    },
-    {
-      "capability": "serializeHistory",
-      "usable": true
-    },
-    {
-      "capability": "observeGlobalInput",
-      "usable": true
     }
   ],
   "endpoint": "/tmp/axon.sock",
@@ -85,6 +77,6 @@
     "graphical": true,
     "interactive": true
   },
-  "shellContract": 1,
+  "shellContract": 2,
   "version": "0.4.0"
 }

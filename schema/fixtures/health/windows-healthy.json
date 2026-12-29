@@ -71,14 +71,6 @@
     {
       "capability": "hitTest",
       "usable": true
-    },
-    {
-      "capability": "serializeHistory",
-      "usable": true
-    },
-    {
-      "capability": "observeGlobalInput",
-      "usable": true
     }
   ]
 }

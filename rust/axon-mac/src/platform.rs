@@ -170,15 +170,11 @@ pub fn capability_report(permissions: MacPermissions) -> Vec<CapabilityInfo> {
         Capability::KeyboardInput,
         Capability::Screenshot,
         Capability::HitTest,
-        Capability::SerializeHistory,
-        Capability::ObserveGlobalInput,
     ];
     Capability::ALL
         .into_iter()
         .map(|capability| {
-            let usable = if capability == Capability::SerializeHistory {
-                true
-            } else if capability == Capability::Screenshot {
+            let usable = if capability == Capability::Screenshot {
                 screenshot_restriction(accessibility_enabled, screen_recording_enabled).is_none()
             } else {
                 supported.contains(&capability) && accessibility_enabled
@@ -1894,22 +1890,15 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("kAXErrorAPIDisabled"))
         );
-        // What a client receives for it.
+        // What a client receives for it, which is also what the menu shell keys its Accessibility
+        // refusal on.
+        let pinned: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/shell/error-accessibility-denied.json"
+        ))
+        .unwrap();
         assert_eq!(
             serde_json::to_value(crate::backend_error(error)).unwrap(),
-            serde_json::json!({
-                "code": -32004,
-                "message": "capability capture is unavailable: Accessibility permission is not granted",
-                "data": {
-                    "kind": "capability-unavailable",
-                    "capability": "capture",
-                    "code": "accessibility-denied",
-                    "reason": "Accessibility permission is not granted",
-                    "diagnostic": "the Accessibility API answered kAXErrorAPIDisabled (-25211), so it \
-                                   is off for this process: the grant was never given or has been \
-                                   withdrawn",
-                },
-            })
+            pinned
         );
     }
 
@@ -2005,7 +1994,6 @@ mod tests {
             screenshot.restriction.as_deref(),
             Some("Accessibility permission is not granted")
         );
-        assert!(info(Capability::SerializeHistory).usable);
         assert!(!info(Capability::Capture).usable);
 
         let both = capability_report(MacPermissions {
