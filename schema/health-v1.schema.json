@@ -83,7 +83,7 @@
           }
         },
         "shellContract": {
-          "description": "macOS only: the daemon-to-menu-shell contract version the daemon serves (shell-v1 is 1). Absent from a daemon that serves no menu shell.",
+          "description": "macOS only: the daemon-to-menu-shell contract version the daemon serves (shell-v2 is 2). Absent from a daemon that serves no menu shell.",
           "type": ["integer", "null"]
         },
         "reason": { "oneOf": [{ "$ref": "#/$defs/reason" }, { "type": "null" }] },

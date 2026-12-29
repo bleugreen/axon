@@ -1890,8 +1890,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("kAXErrorAPIDisabled"))
         );
-        // What a client receives for it, which is also what the menu shell keys its Accessibility
-        // refusal on.
+        // What a client receives for it.
         let pinned: serde_json::Value = serde_json::from_str(include_str!(
             "../../../schema/fixtures/shell/error-accessibility-denied.json"
         ))

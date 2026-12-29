@@ -24,7 +24,7 @@ socket call is in commands.log beside it. A one-line summary of each run is appe
 runs.jsonl, which Phase B reads to find a passing Phase A at the same --sha.
 
 Invariants:
-- Production gets health, look, invoke and save, and nothing else. No `type`, no `keyboard`, and no
+- Production gets health and look, and nothing else. No `type`, no `keyboard`, and no
   keyboard text, because the 0.3.6 Swift daemon crashes on keyboard text (axn/215).
 - The driver never writes /Applications. It never writes ~/Library/LaunchAgents in Phase A; the
   private jobs load from plists in the run directory.
@@ -85,7 +85,6 @@ HAND = HOME / "AxonBench/hand"
 INSTALL_ROOT = HOME / ".local/lib/axon"
 INSTALL_MARKER = ".axon-install-complete"
 DEFAULT_EVIDENCE = "scripts/macos-toolkit-acceptance/live/axn125"
-FIXTURE_RELATIVE = "rust/axon-core/fixtures/swift-user-recording-v2.yaml"
 CALCULATOR = {"app": "Calculator", "bundle": "com.apple.calculator", "process": "Calculator"}
 # What each Calculator key is called across macOS releases (AXTitle or AXDescription), best first.
 CALC_KEYS = {
@@ -378,49 +377,6 @@ def png_dimensions(data):
     return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
 
 
-def axn_action_count(text):
-    """Top-level actions in a version 2 .axn, or None when it is not one."""
-    if not (text or "").startswith("version: 2"):
-        return None
-    match = re.search(r"^actions:(.*)$", text, re.M)
-    if not match:
-        return None
-    if match.group(1).strip() == "[]":
-        return 0
-    return len(re.findall(r"^- id: ", text[match.end():], re.M))
-
-
-def swift_snapshot_nodes(response):
-    """Every node of a Swift daemon look answered over the socket (SnapshotObservation.swift at v0.3.6).
-
-    The socket answers the raw snapshot, not the MCP facade's DSL: a flat `indexedNodes` list plus a
-    `windows` tree, each node carrying its semantic `name` and AXDescription as `description`.
-    """
-    snapshot = ((response or {}).get("result") or {}).get("snapshot") or {}
-    stack = list(snapshot.get("indexedNodes") or []) + list(snapshot.get("windows") or [])
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            yield node
-            stack.extend(reversed(node.get("children") or []))
-
-
-def swift_snapshot_names(response):
-    """Semantic names of Calculator's keys from a Swift socket look (`description` carries the AX label)."""
-    buttons = []
-    for node in swift_snapshot_nodes(response):
-        if node.get("role") == "AXButton" and node.get("name"):
-            buttons.append((node.get("description") or node.get("title") or "", node["name"]))
-    found = {}
-    for key, labels in CALC_KEYS.items():
-        for label in labels:
-            name = next((name for text, name in buttons if text == label), None)
-            if name:
-                found[key] = name
-                break
-    return found
-
-
 def rust_nodes(result):
     stack = [window.get("root") for window in ((result or {}).get("app") or {}).get("windows") or []]
     while stack:
@@ -473,7 +429,7 @@ def carry_problems(report, version, executable, pid):
         problems.append(f"processId {report.get('processId')}/{provenance.get('processId')}, launchd pid {pid}")
     if report.get("version") != version or provenance.get("version") != version:
         problems.append(f"version {report.get('version')}/{provenance.get('version')}, not {version}")
-    if report.get("shellContract") != 1:
+    if report.get("shellContract") != 2:
         problems.append(f"shellContract {report.get('shellContract')!r}")
     if report.get("ready") is not True:
         problems.append("not ready")
@@ -935,40 +891,6 @@ def step0_provenance(state):
     state["candidateRequirement"] = candidate["requirement"]
 
 
-def step1_swift_recording(state):
-    """A Swift-authored recording for the replay corpus, made through production's own socket.
-
-    The 0.3.6 CLI cannot name a history session, and the default session holds the thread's own
-    bridge traffic, so this speaks JSON-RPC directly with a private `_session`
-    (Sources/AxonCore/ActionHistory.swift at v0.3.6, `sessionID(in:)`), which the router strips
-    before dispatch. The invoke shape is CLICommandParser.invoke at v0.3.6: {target:{app,name},
-    name:<action>}. Save takes sessionId and path (CommandRouter.swift at v0.3.6,
-    HistoryCommandHandler). Production gets look, invoke, and save only: no keyboard text.
-    """
-    ensure_calculator(state)
-    session = f"qual125-{RUN['id']}"
-    names = wait_for(lambda: (found := swift_snapshot_names(rpc(
-        PROD_SOCKET, "look", {"app": "Calculator", "screenshot": False, "_session": session}, timeout=20)))
-        and all(key in found for key in ("1", "+", "2", "=")) and found, 30, 1) or {}
-    if not all(key in names for key in ("1", "+", "2", "=")):
-        verdict("1-swift-recording", False, reason="Calculator's 1, +, 2, = were not all named by production's look", names=names)
-        return
-    pressed = {}
-    for key in ("1", "+", "2", "="):
-        response = rpc(PROD_SOCKET, "invoke", {"target": {"app": "Calculator", "name": names[key]}, "name": "AXPress",
-                                               "_session": session}, timeout=20)
-        pressed[key] = response.get("error") or response.get("transport") or "ok"
-        sleep(0.4)
-    path = RUN["dir"] / "calculator-swift-0.3.6.axn"
-    saved = rpc(PROD_SOCKET, "save", {"sessionId": session, "path": str(path)}, timeout=20)
-    text = path.read_text() if path.exists() else ""
-    count = axn_action_count(text)
-    verdict("1-swift-recording", count == 4 and all(value == "ok" for value in pressed.values()),
-            file=str(path), actions=count, names=names, pressed=pressed,
-            save={key: value for key, value in (saved.get("result") or saved).items() if key != "script"})
-    state["swiftRecording"] = path
-
-
 def step2_tcc_before(state):
     notification_windows("2-before")
     state["windowStart"] = log_time()
@@ -1100,63 +1022,12 @@ def probe_waits(state):
             wait={key: value for key, value in wait.items() if key != "snapshot"}, error=stable.get("error"))
 
 
-def replay(path, step):
-    """run: {path} (rust/axon-core/src/axn.rs prepare_run), answered {batch:{success, trace}}."""
-    response = rpc(QUAL_SOCKET, "run", {"path": str(path)}, timeout=180)
-    batch = (response.get("result") or {}).get("batch") or {}
-    trace = [{"tool": entry.get("tool"), "success": entry.get("success"), "error": entry.get("error")}
-             for entry in batch.get("trace") or []]
-    return verdict(step, batch.get("success") is True, path=str(path), trace=trace, error=response.get("error"))
-
-
-def probe_replays(state):
-    if state.get("swiftRecording") and (ARGS.dry_run or state["swiftRecording"].exists()):
-        replay(state["swiftRecording"], "6-replay-swift-recording")
-    else:
-        verdict("6-replay-swift-recording", False, reason="step 1 produced no recording")
-    here = pathlib.Path(__file__).resolve().parent
-    fixture = next((path for path in (here.parent / FIXTURE_RELATIVE, pathlib.Path.cwd() / FIXTURE_RELATIVE, here / pathlib.Path(FIXTURE_RELATIVE).name)
-                    if path.exists()), None)
-    if not fixture:
-        informational("6-replay-fixture", skipped="fixture not staged beside the driver", looked=FIXTURE_RELATIVE)
-        return
-    apps = sorted(set(re.findall(r"^\s*app: (.+?)\s*$", fixture.read_text(), re.M)))
-    present = [app for app in apps if sh("/usr/bin/mdfind", f"kMDItemDisplayName == '{app}.app'").stdout.strip()]
-    if present != apps:
-        informational("6-replay-fixture", skipped="its target apps are not on this bench", apps=apps, present=present)
-        return
-    replay(fixture, "6-replay-fixture")
-
-
-def probe_recording(state):
-    """recording.start {scope, destination?}; recording.stop accepts no fields and answers
-    {sessionId, destination, script, actionCount} (rust/axon-core/src/daemon.rs)."""
-    started = rpc(QUAL_SOCKET, "recording.start", {"scope": {"scope": "application", "app": {
-        "name": "Calculator", "bundleIdentifier": CALCULATOR["bundle"]}}})
-    if "result" not in started and not ARGS.dry_run:
-        verdict("6-recording", False, start=started)
-        return
-    centres = {key: value for key, value in state.get("calcCentres", {}).items() if value and key in ("3", "4", "+", "=")}
-    pause(f"A recording is running on the candidate ({QUAL_SOCKET}). With the hand tool only, click Calculator's "
-          f"3, +, 4, = (for example `{HAND} click X Y`). The candidate reported these centres in screen points: "
-          f"{centres}. No type or key.")
-    stopped = rpc(QUAL_SOCKET, "recording.stop", {}, timeout=30)
-    result = stopped.get("result") or {}
-    script = result.get("script") or ""
-    path = RUN["dir"] / "calculator-rust-recording.axn"
-    path.write_text(script)
-    verdict("6-recording", (result.get("actionCount") or 0) >= 1 and (axn_action_count(script) or 0) >= 1,
-            file=str(path), actionCount=result.get("actionCount"), destination=result.get("destination"),
-            start=started.get("result"), error=stopped.get("error"))
-
-
-def probe_typed_refusals():
-    """Tools axon-mac does not implement answer -32004 naming the capability
+def probe_typed_refusal():
+    """A tool axon-mac does not implement answers -32004 naming the capability
     (rust/axon-mac/src/lib.rs EXCLUDED and capability_unavailable)."""
-    for method, capability in (("debug.create", "DebugSession"), ("drag", "PointerDrag")):
-        error = rpc(QUAL_SOCKET, method, {}).get("error") or {}
-        verdict(f"6-{method}-typed-refusal", error.get("code") == -32004 and (error.get("data") or {}).get("capability") == capability,
-                error=error)
+    error = rpc(QUAL_SOCKET, "drag", {}).get("error") or {}
+    verdict("6-drag-typed-refusal", error.get("code") == -32004 and (error.get("data") or {}).get("capability") == "PointerDrag",
+            error=error)
 
 
 def step6_probes(state):
@@ -1164,9 +1035,7 @@ def step6_probes(state):
     probe_look_visual(state)
     probe_invoke_and_since(state)
     probe_waits(state)
-    probe_replays(state)
-    probe_recording(state)
-    probe_typed_refusals()
+    probe_typed_refusal()
 
 
 def step7_menu(state):
@@ -1279,7 +1148,6 @@ def step10_launcher_probe(state):
 
 def carry(state):
     step0_provenance(state)
-    step1_swift_recording(state)
     step2_tcc_before(state)
     step3_install_candidate(state)
     step4_bootstrap(state)
@@ -1776,12 +1644,6 @@ def self_test():
     check("codesign: designated requirement parsed",
           designated_requirement("Executable=/x\n" + requirement + "\n").startswith('identifier "com.bleugreen.axon"')
           and designated_requirement("# " + requirement) is not None)
-    check("axn: action count", axn_action_count("version: 2\nargs: []\nactions:\n- id: a1\n  tool: invoke\n  expects:\n  - id: a1.changed.0\n- id: a2\n") == 2
-          and axn_action_count("version: 2\nargs: []\nactions: []\n") == 0 and axn_action_count("version: 1\n") is None)
-    socket_look = {"result": {"snapshot": {"indexedNodes": [
-        {"role": "AXButton", "name": "keypad/1", "description": "1"}], "windows": [{"role": "AXWindow", "children": [
-        {"role": "AXButton", "name": "keypad/add", "description": "Add"}, {"role": "AXButton", "description": "2"}]}]}}}
-    check("calculator: Swift socket snapshot names", swift_snapshot_names(socket_look) == {"1": "keypad/1", "+": "keypad/add"})
     snapshot = {"app": {"name": "Calculator", "windows": [{"root": {"role": "AXWindow", "name": "window", "children": [
         {"role": "AXButton", "name": "one", "label": "1", "frame": {"x": 10, "y": 20, "width": 40, "height": 30}},
         {"role": "AXButton", "name": "plus", "label": "Add"},
@@ -1790,7 +1652,7 @@ def self_test():
     check("calculator: Rust snapshot names, centres, and display", names == {"1": "one", "+": "plus", "display": "display"}
           and centres["1"] == (30, 35))
 
-    healthy = {"version": "0.4.0", "ready": True, "processId": 4210, "shellContract": 1,
+    healthy = {"version": "0.4.0", "ready": True, "processId": 4210, "shellContract": 2,
                "provenance": {"backend": BACKEND, "executablePath": main, "processId": 4210, "version": "0.4.0"},
                "permissions": [{"name": "accessibility", "granted": True}, {"name": "screenRecording", "granted": True}],
                "capabilities": [{"capability": "capture", "usable": True},

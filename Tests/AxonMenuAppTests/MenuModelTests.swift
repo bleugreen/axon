@@ -84,7 +84,7 @@ private func action(_ entries: [MenuEntry], _ wanted: MenuAction) -> (title: Str
 }
 
 @Test func aMissingOrDifferentContractIsIncompatible() {
-    for contract in [nil, 2] as [Int?] {
+    for contract in [nil, ShellContract.version + 1] as [Int?] {
         let state = inputs(.answered(report(contract: contract), stale: false))
         guard case .incompatible = MenuModel.standing(state) else {
             Issue.record("contract \(String(describing: contract)) must be incompatible")

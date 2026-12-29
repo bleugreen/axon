@@ -137,7 +137,7 @@ public struct DaemonHealth: Codable, Equatable, Sendable {
     public var endpoint: String
     public var provenance: DaemonProvenance?
     public var processId: Int?
-    /// The shell-v1 contract version the answering daemon serves, when it says.
+    /// The shell-v2 contract version the answering daemon serves, when it says.
     public var shellContract: Int?
     public var reason: String?
     public var detail: String?

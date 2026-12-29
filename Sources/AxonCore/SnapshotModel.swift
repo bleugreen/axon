@@ -50,8 +50,7 @@ public struct EncodedScreenshot: Codable, Equatable, Sendable {
     /// that was actually photographed instead of re-guessing one from the accessibility tree, where
     /// a different choice lands coordinates in a window the image never showed.
     ///
-    /// Optional because a screenshot decoded from a recording made before this field existed cannot
-    /// state it. A consumer that needs it must decline rather than substitute a guess.
+    /// Optional because a screenshot encoded without this field cannot state it. A consumer that needs it must decline rather than substitute a guess.
     public let sourceWindowFrame: AXFrame?
 
     public init(

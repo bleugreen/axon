@@ -1,8 +1,8 @@
-//! Conformance between the daemon's shell-v1 types and `schema/fixtures/shell`.
+//! Conformance between the daemon's shell-v2 types and `schema/fixtures/shell`.
 //!
 //! The macOS menu shell is Swift and the daemon is Rust, and they meet only on the socket.
 //! `Tests/AxonClientTests/ShellContractConformanceTests.swift` decodes these same files into the
-//! shell's models, so both languages agreeing on these bytes is what makes shell-v1 one contract.
+//! shell's models, so both languages agreeing on these bytes is what makes shell-v2 one contract.
 //! Each fixture is produced here by the code path the daemon actually answers with, not written
 //! by hand.
 //!

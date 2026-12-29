@@ -10,7 +10,7 @@ private func temporaryDirectory(_ name: String) throws -> URL {
     return url
 }
 
-/// The shell's one process-spawning dependency in shell-v1: the enclosing bundle's CLI and exactly
+/// The shell's one process-spawning dependency in shell-v2: the enclosing bundle's CLI and exactly
 /// `daemon install`, so a different CLI can stand behind that path without touching the shell.
 @Test func theFinisherRunsTheEnclosingBundlesCLIWithDaemonInstall() {
     let configuration = UpdateFinisher.configuration(

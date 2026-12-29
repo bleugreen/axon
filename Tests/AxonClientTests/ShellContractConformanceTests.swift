@@ -37,15 +37,7 @@ private func roundTrips<T: Codable>(_ type: T.Type, _ name: String) throws -> T 
         "daemon-report.json",
         "error-accessibility-denied.json",
         "error-consent-in-progress.json",
-        "error-recording-active.json",
-        "error-recording-inactive.json",
-        "permit.json",
-        "recording-start-all.request.json",
-        "recording-start-application.request.json",
-        "recording-status-application.json",
-        "recording-status-editor.json",
-        "recording-status-idle.json",
-        "recording-stop.json"
+        "permit.json"
     ])
 }
 

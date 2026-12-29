@@ -167,7 +167,7 @@ def protocol():
         bool(report)
         and provenance.get("backend") == "rust-axon-mac"
         and provenance.get("executablePath", "").startswith(str(APP) + "/")
-        and report.get("shellContract") == 1
+        and report.get("shellContract") == 2
         and permissions == {"accessibility": True, "screenRecording": True}
         and daemon_job.get("state") == "running" and menu_job.get("state") == "running"
         and holder == [daemon_job.get("pid")],

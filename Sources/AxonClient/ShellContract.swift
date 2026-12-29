@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// The daemon-to-menu-shell contract, shell-v1.
+/// The daemon-to-menu-shell contract, shell-v2.
 ///
 /// The macOS menu shell (`Axon Menu.app`) holds no privacy grant and links only this module. It
 /// reaches the daemon over the same newline-delimited JSON-RPC socket every other client uses, and
@@ -150,7 +150,7 @@ public enum DaemonCallError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// The shell's view of the daemon: one typed method per shell-v1 call.
+/// The shell's view of the daemon: one typed method per shell-v2 call.
 public struct DaemonClient: Sendable {
     public typealias Transport = @Sendable (_ request: JSONRPCRequest, _ timeout: TimeInterval) throws -> JSONRPCResponse
 
