@@ -1265,6 +1265,10 @@ function Invoke-CargoBuild {
         if (-not $env:CARGO_HOME) { $env:CARGO_HOME = Join-Path $env:USERPROFILE '.cargo' }
         if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = Join-Path $env:USERPROFILE '.rustup' }
         $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+        # Here rather than in a workflow step: this is the desktop user's rustup, not the runner's.
+        rustup toolchain install --no-self-update
+        if ($LASTEXITCODE -ne 0) { throw "installing the pinned Rust toolchain failed with exit code $LASTEXITCODE" }
+        rustc --version
         cargo build --locked -p axon-win
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     }

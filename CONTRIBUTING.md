@@ -10,6 +10,12 @@ Thanks for the interest. This document covers the practical bits — setup, the 
 
 If your system Swift toolchain is unhealthy, [Swiftly](https://www.swift.org/install/macos/swiftly/) manages a user-local toolchain without touching the system one.
 
+### Rust toolchain
+
+The Rust version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml) at the repository root. With [rustup](https://rustup.rs) installed, the first `cargo` command in the checkout downloads it. The GitHub workflows and the Cairn checks read the same file, so do not name a Rust version anywhere else.
+
+A new stable Rust release changes nothing here until someone moves the pin. To bump it, change `channel`, run `cargo clippy --workspace --all-targets -- -D warnings` in `rust/`, and fix what the new Clippy finds, all in one pull request. One machine compiles only its own platform's code, so rely on the pull request's checks for the other platforms' findings.
+
 ## Build and Test
 
 ```sh

@@ -80,10 +80,11 @@ run where that is already installed.
 
 ## Differences from the GitHub jobs
 
-- **Toolchain versions are the executors', not `stable`.** Rust is 1.97.1 on the Linux boxes and
-  bgsrv-win and 1.99.1 on bginf-studio, where the GitHub jobs install the current stable. A new
-  Clippy lint can therefore go red on one side first. Swift on `local` is Xcode's 6.3.3, where the
-  job pins 6.2.
+- **Rust is the same version on both sides; Swift is not.** Both read `rust-toolchain.toml` at the
+  repository root (see "Rust toolchain" in `CONTRIBUTING.md`). The GitHub jobs install it in a step;
+  on an executor, rustup downloads it into the machine's `~/.rustup` the first time a check runs
+  `rustc`, whatever that machine's default toolchain is. Every Rust job and check prints
+  `rustc --version`. Swift on `local` is Xcode's 6.3.3, where the job pins 6.2.
 - **Python and Node are installed by the check.** `sdk-python` installs Python 3.11 with uv into
   `$CAIRN_TOOL_CACHE` (the one machine-wide directory a confined cell may write) and builds a
   venv with pip, pytest, pyright and build, as `setup-python` and `pip install` do. It sets
@@ -174,6 +175,7 @@ Command Line Tools toolchain stopped it; the steps after that have not run on th
       - Assets/**
       - schema/**
       - rust/**
+      - rust-toolchain.toml
       - scripts/**
       - .github/workflows/live.yml
       - VERSION

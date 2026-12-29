@@ -139,6 +139,7 @@ checks:
       # Workspace clippy compiles axon-linux, whose pipewire bindings run bindgen.
       export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
       cd rust
+      rustc --version
       cargo test -p axon-core
       cargo fmt --all -- --check
       cargo clippy --workspace --all-targets -- -D warnings
@@ -146,6 +147,7 @@ checks:
     policy: advisory
     impact:
       - rust/**
+      - rust-toolchain.toml
     executor:
       name: bgsrv-ub
     verdictPlatforms: [linux]
@@ -154,6 +156,7 @@ checks:
     command: |
       set -euo pipefail
       export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/include -I$(gcc -print-file-name=include)"
+      rustc --version
       (cd rust && cargo test -p axon-linux)
 
       # Hermetic desktop tests against a private Xvfb. The display number comes from
@@ -214,6 +217,7 @@ checks:
     policy: advisory
     impact:
       - rust/**
+      - rust-toolchain.toml
       - scripts/package-rust
       - scripts/check-version
       - VERSION
@@ -226,12 +230,14 @@ checks:
     command: |
       set -euo pipefail
       cd rust
+      rustc --version
       cargo test -p axon-mac
       cargo clippy -p axon-mac --all-targets -- -D warnings
     when: review
     policy: advisory
     impact:
       - rust/**
+      - rust-toolchain.toml
     executor:
       name: bginf-studio
     verdictPlatforms: [macos]
@@ -242,6 +248,7 @@ checks:
       set -euo pipefail
       pwsh -NoProfile -File scripts/test-windows-live-recovery.ps1
       cd rust
+      rustc --version
       cargo test -p axon-win
       cargo clippy -p axon-win --all-targets -- -D warnings
       cargo build --release --locked -p axon-win
@@ -249,6 +256,7 @@ checks:
     policy: advisory
     impact:
       - rust/**
+      - rust-toolchain.toml
       - scripts/test-windows-live-recovery.ps1
       - .github/scripts/**
     executor:
