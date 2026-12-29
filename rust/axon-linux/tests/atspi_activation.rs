@@ -103,7 +103,7 @@ const PASSWORDS: &str = "a_password_entry_is_marked_by_its_role_number_and_withh
 /// A fourth application, whose window holds text entries, most of them as a toolkit was measured to
 /// publish them: object path, role name, role number, accessible name and text.
 const ENTRIES: &str = "Holds Text Entries";
-const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 7] = [
+const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 8] = [
     // GTK 3 and Chromium
     (
         "/org/a11y/atspi/accessible/10",
@@ -158,7 +158,19 @@ const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 7] = [
         "Control",
         "Paris",
     ),
+    // A password whose text also stands for a child, which AT-SPI writes as U+FFFC
+    (
+        "/org/a11y/atspi/accessible/17",
+        "edit field",
+        40,
+        "Entry",
+        "swordfish\u{fffc}",
+    ),
 ];
+/// The last child of that window: a password field with no text, holding an ordinary element that
+/// has it.
+const PASSWORD_PARENT: &str = "/org/a11y/atspi/accessible/18";
+const PASSWORD_CHILD: &str = "/org/a11y/atspi/accessible/19";
 
 const WINDOW_NAME: &str = "Withholding Window";
 const INNER_NAME: &str = "Tool Bar";
@@ -693,7 +705,12 @@ fn a_password_entry_is_marked_by_its_role_number_and_withheld() {
         LinuxBackend::start().expect("the backend reaches the fake accessibility bus");
     let snapshot = capture(&mut backend, ENTRIES);
     let entries = &only_child(&snapshot, "the application").children;
-    assert_eq!(entries.len(), ENTRY_OBJECTS.len());
+    assert_eq!(entries.len(), ENTRY_OBJECTS.len() + 1);
+    let parent = &entries[ENTRY_OBJECTS.len()];
+    assert_eq!(parent.subrole.as_deref(), Some(ATSPI_PASSWORD_SUBROLE));
+    assert_eq!(parent.value, None);
+    assert_eq!(parent.children[0].subrole, None);
+    assert_eq!(parent.children[0].value.as_deref(), Some("swordfish"));
     for (entry, (_, role, number, _, text)) in entries.iter().zip(ENTRY_OBJECTS) {
         assert_eq!(entry.role, role, "the published role name is kept");
         assert_eq!(entry.value.as_deref(), Some(text));
@@ -723,6 +740,10 @@ fn a_password_entry_is_marked_by_its_role_number_and_withheld() {
         };
         assert_eq!(shown[index]["value"], expected);
     }
+    assert_eq!(
+        shown[ENTRY_OBJECTS.len()]["children"][0]["value"],
+        "<redacted: auth-credential>"
+    );
 
     leave_proof_of_the_inner_run();
 }
@@ -903,9 +924,10 @@ struct Accessible {
     provider: Arc<Provider>,
     path: &'static str,
     role: &'static str,
-    /// The role number, for an object that serves text beside `Accessible`. Every other object's is
-    /// zero, AT-SPI's invalid role, because the backend asks only text entries for it.
-    entry: Option<u32>,
+    /// The role number. Zero, AT-SPI's invalid role, where only the role name matters to a test.
+    number: u32,
+    /// Whether the same path also serves `EntryText`.
+    has_text: bool,
     name: String,
     children: Children,
 }
@@ -942,14 +964,14 @@ impl Accessible {
     }
 
     fn get_role(&self) -> u32 {
-        self.entry.unwrap_or_default()
+        self.number
     }
 
-    /// Only `Accessible`, and `Text` on an entry, so the walk's other optional interfaces are absent
+    /// Only `Accessible`, and `Text` where it is served, so the walk's other optional interfaces are absent
     /// and every node in this desktop is exactly what the tree says it is.
     fn get_interfaces(&self) -> Vec<String> {
         let mut interfaces = vec!["org.a11y.atspi.Accessible".to_owned()];
-        if self.entry.is_some() {
+        if self.has_text {
             interfaces.push("org.a11y.atspi.Text".to_owned());
         }
         interfaces
@@ -1157,7 +1179,14 @@ async fn application(
                 WINDOW,
                 "frame",
                 WINDOW_NAME,
-                Children::Always(ENTRY_OBJECTS.map(|entry| reference(entry.0)).to_vec()),
+                Children::Always(
+                    ENTRY_OBJECTS
+                        .iter()
+                        .map(|entry| entry.0)
+                        .chain([PASSWORD_PARENT])
+                        .map(reference)
+                        .collect(),
+                ),
             ),
         ],
     };
@@ -1167,7 +1196,8 @@ async fn application(
                 provider: provider.clone(),
                 path,
                 role,
-                entry: Some(number),
+                number,
+                has_text: true,
                 name: name.to_owned(),
                 children: Children::Always(vec![]),
             };
@@ -1181,6 +1211,36 @@ async fn application(
                 .await
                 .expect("the entry's text registers");
         }
+        for (path, role, number, has_text, children) in [
+            (
+                PASSWORD_PARENT,
+                "edit field",
+                40,
+                false,
+                vec![reference(PASSWORD_CHILD)],
+            ),
+            (PASSWORD_CHILD, "static", 116, true, vec![]),
+        ] {
+            let accessible = Accessible {
+                provider: provider.clone(),
+                path,
+                role,
+                number,
+                has_text,
+                name: "Entry".to_owned(),
+                children: Children::Always(children),
+            };
+            connection
+                .object_server()
+                .at(path, accessible)
+                .await
+                .expect("the password field registers");
+        }
+        connection
+            .object_server()
+            .at(PASSWORD_CHILD, EntryText("swordfish"))
+            .await
+            .expect("the password field's text registers");
     }
     for (path, role, name, children) in tree {
         connection
@@ -1191,7 +1251,8 @@ async fn application(
                     provider: provider.clone(),
                     path,
                     role,
-                    entry: None,
+                    number: 0,
+                    has_text: false,
                     name: name.to_owned(),
                     children,
                 },
@@ -1225,7 +1286,8 @@ async fn registry(
                 provider: Arc::new(Provider::new(OnAttributes::NeverPublish)),
                 path: ROOT,
                 role: "desktop frame",
-                entry: None,
+                number: 0,
+                has_text: false,
                 name: "main".to_owned(),
                 children: Children::Always(applications),
             },
