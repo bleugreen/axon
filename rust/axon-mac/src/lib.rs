@@ -1960,15 +1960,6 @@ impl<
         let first = self.backend.capture(&app).map_err(backend_error)?;
         let coverage = SemanticRegistrationCoverage::for_capture(&first, None);
         let first_names = self.register_snapshot(&first, coverage);
-        if params
-            .get(axon_core::SINGLE_STABILITY_CAPTURE)
-            .and_then(Value::as_bool)
-            == Some(true)
-        {
-            return Ok(
-                json!({"wait":{"success":false,"status":"polling","condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":0,"snapshot":first}}),
-            );
-        }
         let mut last = first.clone();
         let mut last_names = first_names.clone();
         let mut stable_since = Instant::now();
@@ -2009,7 +2000,7 @@ impl<
             };
             if satisfied || started.elapsed() >= timeout {
                 return Ok(
-                    json!({"wait":{"success":satisfied,"status":if satisfied {"satisfied"} else {"timeout"},"condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":stable_since.elapsed().as_millis(),"snapshot":snapshot}}),
+                    json!({"wait":{"success":satisfied,"status":if satisfied {"satisfied"} else {"timeout"},"condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":stable_since.elapsed().as_millis(),"snapshot":axon_core::redact_snapshot(&snapshot)}}),
                 );
             }
             thread::sleep(interval.min(timeout.saturating_sub(started.elapsed())));
@@ -3215,6 +3206,8 @@ mod tests {
 
         struct NativeFake {
             snapshot: Snapshot,
+            /// What the application shows at the next captures, one each; it keeps the last.
+            upcoming: std::collections::VecDeque<Snapshot>,
             apps: Vec<(i32, &'static str, &'static str)>,
             frontmost: Option<String>,
             pointer: (f64, f64),
@@ -3381,6 +3374,7 @@ mod tests {
                             root: window,
                         }],
                     }),
+                    upcoming: Default::default(),
                     apps: vec![
                         (TEXTEDIT, "TextEdit", "com.apple.TextEdit"),
                         (PRIOR, "Prior", "com.example.Prior"),
@@ -3500,6 +3494,9 @@ mod tests {
                     }
                 };
                 self.capture_sequence += 1;
+                if let Some(next) = self.upcoming.pop_front() {
+                    self.snapshot = next;
+                }
                 let mut snapshot = self.snapshot.clone();
                 snapshot.app.process_id = Some(pid as u32);
                 snapshot.app.name = name.into();
@@ -5036,6 +5033,66 @@ mod tests {
                 "<redacted: auth-credential>"
             );
             assert_eq!(fallback["observation"].pointer(value), plain.pointer(value));
+        }
+
+        #[test]
+        fn stability_answers_withhold_what_a_plain_look_withholds() {
+            let showing = |key: &str| {
+                let field = |role, title, value: &str| {
+                    let mut field = node(role, Some(title), &[], rect(0.0, 0.0, 10.0, 10.0));
+                    field.value = Some(value.into());
+                    field
+                };
+                let mut snapshot = NativeFake::new().snapshot;
+                snapshot.app.windows[0].root.children = vec![
+                    field("AXTextField", "API key", key),
+                    field("AXSecureTextField", "Entry", "correct-horse"),
+                    field("AXTextField", "Contact", "ada@example.com"),
+                ];
+                snapshot
+            };
+            let mut fake = NativeFake::new();
+            fake.snapshot = showing("hunter2");
+            let mut router = router(fake);
+            let plain = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false}),
+            );
+            let assert_withheld = |answer: &Value| {
+                let text = answer.to_string();
+                for secret in ["hunter2", "swordfish", "correct-horse", "ada@example.com"] {
+                    assert!(!text.contains(secret), "{secret} in {text}");
+                }
+                for index in 0..3 {
+                    let value = format!("/app/windows/0/root/children/{index}/value");
+                    let withheld = answer["wait"]["snapshot"].pointer(&value).unwrap();
+                    assert!(withheld.as_str().unwrap().starts_with("<redacted: "));
+                    assert_eq!(Some(withheld), plain.pointer(&value));
+                }
+            };
+
+            for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
+                let mut params = json!({
+                    "app":"TextEdit","condition":condition,"stableMs":0,"timeoutMs":0
+                });
+                // Up to 0.4.1 this parameter asked a router for one raw capture.
+                for raw in [false, true] {
+                    params["_axonSingleStabilityCapture"] = json!(raw);
+                    let answer = ok(&mut router, "wait_for_stability", params.clone());
+                    assert_eq!(answer["wait"]["status"], status);
+                    assert_withheld(&answer);
+                }
+            }
+
+            router.backend.upcoming = [showing("hunter2"), showing("swordfish")].into();
+            let changed = ok(
+                &mut router,
+                "wait_for_stability",
+                json!({"app":"TextEdit","condition":"changed","timeoutMs":1000}),
+            );
+            assert_eq!(changed["wait"]["status"], "satisfied");
+            assert_withheld(&changed);
         }
 
         #[test]

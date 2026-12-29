@@ -8,7 +8,7 @@ Ask your agent to look at an app before acting:
 
 > Look at Safari and tell me what is open.
 
-Axon returns a compact description of windows and controls using roles, labels, values, and stable semantic names. It can include a screenshot when that helps. Passwords, credentials, and other recognized sensitive values are redacted.
+Axon returns a compact description of windows and controls using roles, labels, values, and stable semantic names. It can include a screenshot when that helps. Text that Axon recognizes as a password, credential, or other sensitive value is redacted in that description, with [known limits](#what-is-not-withheld).
 
 ## Act on meaningful targets
 
@@ -71,6 +71,25 @@ Axon separates “the operating system accepted the input” from “the intende
 For tasks with a clear result, ask the agent to wait for it:
 
 > Submit the form, then wait until the confirmation message appears.
+
+## What is not withheld
+
+When your agent looks at an app or waits for it to settle, Axon replaces text it recognizes
+as a credential, financial detail, or personal data with a marker such as
+`<redacted: auth-credential>`. In 0.5.0 text can still get through in these places:
+
+- `wait_for_value` returns the text that matched and the element's last observed text.
+- `type` returns the text it read back from the field.
+- `find`, `wait_for_value`, and action results carry the title of the element they
+  resolved, and of any other candidates.
+- An element's semantic name can be made from its value, so `name` can spell out a value
+  that the same observation withholds.
+- `windows`, `tabs`, and `navigate` return page titles and URLs.
+- Screenshots are not masked. They show whatever is on screen.
+
+The rule for secure fields recognizes them by role, and only macOS reports such a role.
+On Windows and Linux a password field is withheld only when its name, description, or
+identifier says what it is, or when its text matches a pattern.
 
 ## Script repeatable work
 
@@ -157,7 +176,9 @@ tree. `none` means the app reported no focused UI element. `inaccessible` means
 the `AXFocusedUIElement` query itself failed and includes the Accessibility error;
 it is never collapsed into `none`.
 
-Deterministic rule redaction is always on for AX and OCR text. Role rules
+Deterministic rule redaction is always on for the accessibility and OCR text in
+`look`, `look(since:)`, child pages, and the `wait.snapshot` of `wait_for_stability`.
+[Other answers](#what-is-not-withheld) return text as it is. Role rules
 and curated patterns redact secure field values, secret-labeled values,
 structured identifiers, Luhn-valid cards, and known token shapes as
 `<redacted: auth-credential>`, `<redacted: pii-identifier>`, or
@@ -367,7 +388,9 @@ single element value. The default `stable` condition succeeds after the tree and
 focused element remain unchanged for `stableMs` (300 ms by default). `changed`
 succeeds when those observable fields differ from the initial observation. Both
 conditions use a bounded interval of at least 10 ms, cap the timeout at 60 seconds,
-and return `finalObservation` on success or timeout. This is the post-navigation
+and return the last observation as `wait.snapshot` on success or timeout. It withholds
+the text a full `look` withholds, while the comparison uses the original text, so a
+change from one withheld value to another still counts. This is the post-navigation
 settle primitive; use `wait_for_value` when readiness has a specific semantic
 field predicate instead.
 

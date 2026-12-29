@@ -1,10 +1,8 @@
 use crate::{
     DiffClassification, DiffPolicy, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
-    SemanticNameDeriver, Snapshot, classify_semantic_diff,
+    SemanticNameDeriver, Snapshot, classify_semantic_diff, redact_observation,
 };
 
-/// Private router parameter used by daemon transports to make one atomic stability capture.
-pub const SINGLE_STABILITY_CAPTURE: &str = "_axonSingleStabilityCapture";
 use serde_json::{Map, Value, json};
 use std::{
     thread,
@@ -38,10 +36,23 @@ fn bounded_ms(
     Ok(Duration::from_millis(value))
 }
 
+/// Withholds from a finished stability answer what a full look withholds.
+///
+/// It works on the JSON rather than on a [`Snapshot`] so that a capture which does not deserialize
+/// is covered too.
+fn withhold_snapshot(result: &mut Value) {
+    if let Some(snapshot) = result.pointer_mut("/wait/snapshot") {
+        redact_observation(snapshot);
+    }
+}
+
 /// Runs a daemon wait as atomic, zero-time router polls.
 ///
 /// `poll` owns the router lock for one call. It has returned before `sleep` is entered, so ordinary
 /// requests may acquire the canonical router between polls without interleaving inside a poll.
+///
+/// For `wait_for_stability`, `poll` must answer with one capture and its original text, because a
+/// change between two withheld texts is visible only there. The answer returned here is withheld.
 pub fn poll_wait_request(
     request: JsonRpcRequest,
     mut poll: impl FnMut(JsonRpcRequest) -> Option<JsonRpcResponse>,
@@ -88,7 +99,6 @@ fn poll_wait_request_with(
         // Each router call contributes exactly one capture. The daemon helper retains the baseline,
         // last observation, and stable duration across those atomic calls.
         params.insert("stableMs".into(), json!(0));
-        params.insert(SINGLE_STABILITY_CAPTURE.into(), json!(true));
     }
     request.params = Some(Value::Object(params.clone()));
 
@@ -122,7 +132,10 @@ fn poll_wait_request_with(
                 success.result["wait"]["snapshot"].clone(),
             ) {
                 Ok(snapshot) => snapshot,
-                Err(_) => return Some(JsonRpcResponse::Success(success)),
+                Err(_) => {
+                    withhold_snapshot(&mut success.result);
+                    return Some(JsonRpcResponse::Success(success));
+                }
             };
             let names = SemanticNameDeriver::derive(&snapshot);
             let changed_from_last = last.as_ref().is_some_and(|(old, old_names)| {
@@ -168,6 +181,7 @@ fn poll_wait_request_with(
                     json!(if satisfied { "satisfied" } else { "timeout" });
                 success.result["wait"]["elapsedMs"] = json!(started.elapsed().as_millis());
                 success.result["wait"]["stableMs"] = json!(stable_since.elapsed().as_millis());
+                withhold_snapshot(&mut success.result);
                 return Some(JsonRpcResponse::Success(success));
             }
         }
@@ -182,7 +196,7 @@ fn poll_wait_request_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{JsonRpcId, JsonRpcResponse};
+    use crate::{JsonRpcId, JsonRpcResponse, LookDisplayOptions, LookFormat, format_snapshot};
 
     fn snapshot(value: &str) -> Snapshot {
         serde_json::from_value(json!({
@@ -214,10 +228,6 @@ mod tests {
         let mut polls = 0;
         let mut sleeps = 0;
         let mut poll = |request: JsonRpcRequest| {
-            assert_eq!(
-                request.params.as_ref().unwrap()[SINGLE_STABILITY_CAPTURE],
-                true
-            );
             let current = captures[polls].clone();
             polls += 1;
             Some(JsonRpcResponse::success(
@@ -236,6 +246,111 @@ mod tests {
             "the first change must not require a third capture"
         );
         assert_eq!(sleeps, 0, "the first comparison is immediate");
+    }
+
+    fn sensitive_snapshot(key: &str) -> Snapshot {
+        serde_json::from_value(json!({
+            "id": "capture",
+            "app": {
+                "name": "App",
+                "windows": [{
+                    "title": "Mail for grace@example.com",
+                    "root": {"role": "window", "children": [
+                        {"role": "field", "title": "API key", "value": key},
+                        {"role": "SecureField", "title": "Entry", "value": "correct-horse"},
+                        {"role": "field", "title": "Contact", "value": "ada@example.com"},
+                        {"role": "field", "title": "City", "value": "Paris"}
+                    ]}
+                }]
+            }
+        }))
+        .unwrap()
+    }
+
+    fn assert_withheld(answer: &Value) {
+        let text = answer.to_string();
+        for secret in [
+            "hunter2",
+            "swordfish",
+            "correct-horse",
+            "ada@example.com",
+            "grace@example.com",
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        assert!(text.contains("Paris"), "{text}");
+    }
+
+    /// The answer to a stability wait whose polls return `captures`, repeating the last one.
+    fn stability_answer(params: Value, captures: &[Value]) -> Value {
+        let request = JsonRpcRequest::new(
+            Some(JsonRpcId::Integer(9)),
+            "wait_for_stability",
+            Some(params),
+        );
+        let mut remaining = captures.iter();
+        let mut current = Value::Null;
+        let mut poll = |request: JsonRpcRequest| {
+            if let Some(next) = remaining.next() {
+                current = next.clone();
+            }
+            Some(JsonRpcResponse::success(
+                request.id.unwrap(),
+                json!({"wait":{"success":false,"status":"polling","snapshot":current}}),
+            ))
+        };
+        let Some(JsonRpcResponse::Success(success)) =
+            poll_wait_request_with(request, &mut poll, |_| {})
+        else {
+            panic!("expected success envelope")
+        };
+        success.result
+    }
+
+    #[test]
+    fn stability_answers_withhold_exactly_what_a_full_look_withholds() {
+        let snapshot = sensitive_snapshot("hunter2");
+        let look = format_snapshot(
+            &snapshot,
+            &LookDisplayOptions {
+                depth: None,
+                tree: true,
+                frames: true,
+                format: LookFormat::Observation,
+            },
+        );
+        for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
+            let answer = stability_answer(
+                json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0}),
+                &[json!(snapshot)],
+            );
+            assert_eq!(answer["wait"]["status"], status);
+            assert_withheld(&answer);
+            assert_eq!(answer["wait"]["snapshot"], look);
+        }
+    }
+
+    #[test]
+    fn a_change_between_two_withheld_values_ends_a_changed_wait() {
+        let answer = stability_answer(
+            json!({"app":"App","condition":"changed","timeoutMs":60_000}),
+            &[
+                json!(sensitive_snapshot("hunter2")),
+                json!(sensitive_snapshot("swordfish")),
+            ],
+        );
+        assert_eq!(answer["wait"]["status"], "satisfied");
+        assert_withheld(&answer);
+    }
+
+    #[test]
+    fn a_capture_that_does_not_deserialize_is_still_withheld() {
+        let mut capture = json!(sensitive_snapshot("hunter2"));
+        // How JSON writes a frame with a non-finite coordinate.
+        capture["app"]["windows"][0]["root"]["frame"] =
+            json!({"x":null,"y":0.0,"width":1.0,"height":1.0});
+        assert!(serde_json::from_value::<Snapshot>(capture.clone()).is_err());
+        assert_withheld(&stability_answer(json!({"app":"App"}), &[capture]));
     }
 
     #[test]
