@@ -1505,7 +1505,7 @@ mod tests {
         children.push(described("API key", text("AXTextField", "hunter2")));
         children.push(described("Share", text("button", "ada@example.com")));
         let mut beside = expected.to_vec();
-        beside.extend(["main/api-key-axtextfield", "main/share-button"]);
+        beside.extend(["main/api-key-AXTextField", "main/share-button"]);
         assert_names(
             children.clone(),
             &beside,
