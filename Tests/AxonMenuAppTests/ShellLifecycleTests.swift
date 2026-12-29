@@ -10,55 +10,6 @@ private func temporaryDirectory(_ name: String) throws -> URL {
     return url
 }
 
-private func handoff(into directory: URL, opened: OpenedURLs) -> RecordingHandoff {
-    RecordingHandoff(
-        directory: directory,
-        now: { Date(timeIntervalSince1970: 1_800_000_000) },
-        openEditor: { opened.urls.append($0) }
-    )
-}
-
-private final class OpenedURLs {
-    var urls: [URL] = []
-}
-
-@Test func aMenuRecordingIsWrittenUnderLibraryAndOpenedForReview() throws {
-    let directory = try temporaryDirectory("review")
-    let opened = OpenedURLs()
-    let result = RecordingResult(sessionId: "recording-0001", destination: nil, script: "version: 2\n", actionCount: 0)
-    let file = try handoff(into: directory, opened: opened)
-        .deliver(result, scope: .application(RecordingApp(name: "Calculator", bundleIdentifier: "com.apple.calculator")))
-
-    #expect(file.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL)
-    #expect(file.lastPathComponent.hasSuffix("-Calculator.axn"))
-    #expect(try String(contentsOf: file, encoding: .utf8) == "version: 2\n")
-    #expect(opened.urls.count == 1)
-    #expect(opened.urls.first?.host == AxonEditorURL.reviewHost)
-}
-
-@Test func anEditorRecordingIsOpenedForInsertAtItsDestination() throws {
-    let directory = try temporaryDirectory("insert")
-    let opened = OpenedURLs()
-    let result = RecordingResult(
-        sessionId: "recording-0002",
-        destination: RecordingDestination(documentId: "doc-7F3A", beforeBlockId: "block-12"),
-        script: "version: 2\n",
-        actionCount: 0
-    )
-    try handoff(into: directory, opened: opened).deliver(result, scope: .allApplications)
-
-    let url = try #require(opened.urls.first)
-    #expect(url.host == AxonEditorURL.insertHost)
-    #expect(AxonEditorURL.documentID(from: url) == "doc-7F3A")
-    #expect(AxonEditorURL.beforeBlockID(from: url) == "block-12")
-}
-
-@Test func recordingsLiveUnderLibraryNotAProtectedOrPurgedFolder() {
-    let path = RecordingHandoff.defaultDirectory.path
-    #expect(path.hasSuffix("/Library/Application Support/Axon/Recordings"))
-    #expect(!path.hasPrefix(FileManager.default.temporaryDirectory.path))
-}
-
 /// The shell's one process-spawning dependency in shell-v1: the enclosing bundle's CLI and exactly
 /// `daemon install`, so a different CLI can stand behind that path without touching the shell.
 @Test func theFinisherRunsTheEnclosingBundlesCLIWithDaemonInstall() {

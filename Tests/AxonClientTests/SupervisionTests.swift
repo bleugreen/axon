@@ -418,35 +418,3 @@ private let readyReport = DaemonReport(
     #expect(LaunchAgentManager.processIdentifier(inPrintOutput: "gui/501/x = {\n\tactive count = 1\n\tpid = 4242\n") == 4242)
     #expect(LaunchAgentManager.processIdentifier(inPrintOutput: "gui/501/x = {\n\tstate = not running\n") == nil)
 }
-
-// MARK: - Editor-facing contract pieces
-
-@Test func theDebuggerRefusalIsReadAsNotImplemented() {
-    let refusal = JSONRPCError(
-        code: -32004,
-        message: "tool debug.create requires unavailable capability DebugSession",
-        data: .object([
-            "code": .string("capability-unavailable"),
-            "tool": .string("debug.create"),
-            "capability": .string("DebugSession"),
-            "reason": .string("not-implemented")
-        ])
-    )
-    #expect(DaemonRefusal(refusal) == .notImplemented(capability: DaemonRefusal.debugSessionCapability))
-    let other = JSONRPCError(code: -32004, message: "x", data: .object(["code": .string("accessibility-denied")]))
-    #expect(DaemonRefusal(other) == .accessibilityDenied)
-    #expect(DaemonRefusal(JSONRPCError(code: -32602, message: "bad", data: nil)) == nil)
-}
-
-@Test func thePickerScopeEncodesAsTheRecordingWireShape() throws {
-    let scopes = RecordingScope.pickerScopes(for: [
-        AppIdentity(bundleIdentifier: "com.apple.calculator", name: "Calculator", processIdentifier: 1),
-        AppIdentity(bundleIdentifier: "com.apple.calculator", name: "Calculator", processIdentifier: 2)
-    ])
-    #expect(scopes.count == 2)
-    #expect(try scopes[0].jsonValue() == .object([
-        "scope": .string("application"),
-        "app": .object(["name": .string("Calculator"), "bundleIdentifier": .string("com.apple.calculator")])
-    ]))
-    #expect(try scopes[1].jsonValue() == .object(["scope": .string("allApplications")]))
-}

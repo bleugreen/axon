@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - Fixtures
 
-/// Builds an Axon.app of `version`, nested editor and CLI included, at `bundleURL`.
+/// Builds an Axon.app of `version`, nested menu and CLI included, at `bundleURL`.
 private func makeAxonBundle(at bundleURL: URL, version: String, identifier: String = AppBundle.axonDaemonIdentifier) throws {
     let fileManager = FileManager.default
 
@@ -30,17 +30,6 @@ private func makeAxonBundle(at bundleURL: URL, version: String, identifier: Stri
     )
     try writeExecutable(at: bundleURL.appendingPathComponent("Contents/MacOS/Axon"))
     try writeExecutable(at: bundleURL.appendingPathComponent(AppBundle.bundledCLIRelativePath))
-
-    let editorURL = bundleURL.appendingPathComponent(AppBundle.nestedEditorRelativePath)
-    try writePlist(
-        [
-            "CFBundleIdentifier": AppBundle.axonEditorIdentifier,
-            "CFBundleShortVersionString": version,
-            "CFBundleExecutable": "AxonEditor"
-        ],
-        to: editorURL.appendingPathComponent("Contents/Info.plist")
-    )
-    try writeExecutable(at: editorURL.appendingPathComponent("Contents/MacOS/AxonEditor"))
 
     let menuURL = bundleURL.appendingPathComponent(AppBundle.nestedMenuRelativePath)
     try writePlist(
@@ -487,7 +476,7 @@ private final class EditorLookupFailure: FileManager, @unchecked Sendable {
     #expect(installed.version == "0.3.5")
     #expect(AppBundle.shortVersion(of: bundleURL) == "0.3.5")
     #expect(FileManager.default.isExecutableFile(atPath: installed.cliURL.path))
-    #expect(AppBundle.pairedEditorURL(beside: bundleURL) != nil)
+    #expect(AppBundle.pairedMenuURL(beside: bundleURL) != nil)
     // No staging directory and no backup copy survives a successful swap. Asserted as the
     // property rather than as an exact directory listing, which incidental files would break
     // without anything being wrong.
