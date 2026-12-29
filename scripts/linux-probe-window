@@ -3,17 +3,12 @@
 
     scripts/linux-probe-window
 
-The X11 live lane needs a window it owns for two jobs, and this is that window for both:
-
-- A foreground holder that is on the accessibility bus. Foreground delivery refuses to activate a
-  target while the frontmost window belongs to a process with no AT-SPI application, because it
-  could not name -- and so could not give back -- what it would be taking the foreground from. A
-  bench desktop routinely has exactly such a window up front (the DGX dashboard is a snap Firefox
-  that is not on the bus), so a lane that wants activation to be proved, not refused, puts this
-  window in front first.
-- A recording target. GTK 3 publishes real screen extents on X11, which element-at-point needs to
-  enrich a recorded click; GTK 4 reports zeroed extents there, which is why GNOME Calculator is not
-  the target this is.
+The X11 live lane needs a foreground holder that is on the accessibility bus. Foreground delivery
+refuses to activate a target while the frontmost window belongs to a process with no AT-SPI
+application, because it could not name -- and so could not give back -- what it would be taking the
+foreground from. A bench desktop routinely has exactly such a window up front (the DGX dashboard is
+a snap Firefox that is not on the bus), so a lane that wants activation to be proved, not refused,
+puts this window in front first.
 
 The program name is fixed so the daemon finds the application by it: AT-SPI names a GTK
 application after `g_get_prgname()`, which would otherwise be this file's name. The entry takes
@@ -39,7 +34,7 @@ box.set_border_width(24)
 button = Gtk.Button(label="Press me")
 button.set_size_request(200, 60)
 entry = Gtk.Entry()
-entry.get_accessible().set_name("Recording note")
+entry.get_accessible().set_name("Probe note")
 box.pack_start(button, False, False, 0)
 box.pack_start(entry, False, False, 0)
 window.add(box)

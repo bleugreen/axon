@@ -339,10 +339,10 @@ jobs:
           require '.daemon.provenance.backend == "rust-axon-mac"' 'provenance names the Rust axon-mac backend'
           require '.daemon.provenance.processId == $pid' 'provenance names the launchd-started pid'
           require '.daemon.provenance.version == $version' 'provenance reports VERSION'
-          require '.daemon.shellContract == 1' 'the daemon publishes shell contract 1 to the menu'
+          require '.daemon.shellContract == 2' 'the daemon publishes shell contract 2 to the menu'
           # The complete vocabulary, every unusable entry explained. Not all usable: axon-mac
           # honestly reports observeChanges as not-implemented.
-          require '.capabilities | length == 15' 'all 15 capabilities are reported'
+          require '.capabilities | length == 13' 'all 13 capabilities are reported'
           require '[.capabilities[] | select(.usable == false and (.reason // "") == "")] | length == 0' 'every unusable capability carries a reason'
           require '[.permissions[] | select(.name == "accessibility")][0].granted == true' 'Accessibility is granted to the candidate'
           # Compared physically, because the runner's workspace may sit behind a symlink and the
@@ -559,24 +559,6 @@ jobs:
             exit 1
           fi
           echo "screenText recognized: $(printf '%s' "$screen" | probe screen_text -c)"
-
-          # A recording the production Swift daemon made, replayed by this build: the compatibility
-          # promise the flip from Swift to Rust rests on. The recording is the one Phase A of the
-          # axn125 qualification exported from production 0.3.6 with `save`.
-          replay="$PWD/scripts/macos-toolkit-acceptance/live/axn125/calculator-swift-0.3.6.axn"
-          if [[ ! -f "$replay" ]]; then
-            echo "::error::$replay is missing; the Swift-recorded replay probe cannot run"
-            exit 1
-          fi
-          replay_status=0
-          replay_output="$("$cli" run "$replay" 2>&1)" || replay_status=$?
-          if [[ "$replay_status" != 0 ]] || ! printf '%s' "$replay_output" | jq -e '.error == null and .result.batch.success == true' >/dev/null 2>&1; then
-            echo "::error::replaying $replay failed (exit $replay_status)"
-            printf '%s\n' "$replay_output" | jq '{error, success: .result.batch.success, failed: [.result.batch.trace[]? | select(.success != true) | {index, tool, error}]}' 2>/dev/null \
-              || printf '%.2000s\n' "$replay_output"
-            exit 1
-          fi
-          echo "replayed $replay successfully"
 
           # A shortcut, delivered and acted on. A chord is the one keystroke whose effect is an
           # application's menu rather than a text field, and it once failed in exactly the way a
@@ -1122,35 +1104,11 @@ jobs:
           done
           echo 'Linux under Wayland withheld the foreground rung at both policies'
 
-          # Observation is a different refusal from delivery and has to be exercised as one. This
-          # session is the only place the project can prove it: XWayland answers as a complete X
-          # server and does provide RECORD, so a backend that checked the extension alone would
-          # start a recording here and capture a desktop that looks empty while the user works.
-          # It is also the reason this row exists at all -- there is no listen-only global input
-          # protocol on Wayland to fall back to, by design rather than by omission.
-          # `recording.*` is a socket method rather than an MCP tool, so it is asked for over the
-          # socket this daemon is already serving.
-          started="$(../scripts/axon-socket-request '{"jsonrpc":"2.0","id":1,"method":"recording.start","params":{"scope":{"scope":"allApplications"}}}')"
-          printf '%s\n' "$started"
-          # A transport error, not an action result: the capability is absent rather than declined.
-          printf '%s' "$started" | jq -e '.error.code == -32004' >/dev/null
-          printf '%s' "$started" | jq -e '.error.data.kind == "capability-unavailable"' >/dev/null
-          printf '%s' "$started" | jq -e '.error.data.capability == "observeGlobalInput"' >/dev/null
-          # The specific code, not merely "unavailable". A caller has to be able to tell this
-          # session -- where the answer is permanent -- from an X server started without RECORD.
-          printf '%s' "$started" | jq -e '.error.data.code == "wayland-restricted"' >/dev/null
-          printf '%s' "$started" | jq -e '.error.data.reason | test("listen-only")' >/dev/null
-
-          # A refused start must leave no session behind to abandon.
-          status="$(../scripts/axon-socket-request '{"jsonrpc":"2.0","id":2,"method":"recording.status","params":{}}')"
-          printf '%s' "$status" | jq -e '.result.recording == false' >/dev/null
-
-          # And the same fact in the published health document, so the census, the refusal, and the
-          # session's own report cannot drift apart.
+          # XWayland answers as a complete X server but sees none of the session's own windows, so
+          # hit testing is withheld here too, and the published health document must say why.
           health="$("$daemon" status --json)"
-          printf '%s' "$health" | jq -e '.capabilities[] | select(.capability == "observeGlobalInput") | .usable == false and .reason == "wayland-restricted"' >/dev/null
           printf '%s' "$health" | jq -e '.capabilities[] | select(.capability == "hitTest") | .usable == false and .reason == "wayland-restricted"' >/dev/null
-          echo 'Linux under Wayland refused recording.start with a typed capability reason'
+          echo 'Linux under Wayland reported hit testing withheld as wayland-restricted'
 
       # The lifecycle and the published status document, exercised against a real logged-in GNOME
       # session. The desktop's own registration was parked at the top of the job, so `daemon
@@ -1185,7 +1143,7 @@ jobs:
           # halves describing the same process.
           printf '%s' "$status" | jq -e --argjson pid "$main_pid" '.daemon.processId == $pid' >/dev/null
           # The complete vocabulary, every unusable entry explained.
-          printf '%s' "$status" | jq -e '.capabilities | length == 15' >/dev/null
+          printf '%s' "$status" | jq -e '.capabilities | length == 13' >/dev/null
           printf '%s' "$status" | jq -e '[.capabilities[] | select(.usable == false and (.reason // "") == "")] | length == 0' >/dev/null
           # Wayland withdraws synthetic input; the document must say so rather than promise it.
           printf '%s' "$status" | jq -e '[.capabilities[] | select(.capability == "pointerInput")][0] | .usable == false and .reason == "wayland-restricted"' >/dev/null
@@ -1304,9 +1262,9 @@ jobs:
   # The other half of Linux. The job above runs on GNOME Wayland and proves what that session
   # refuses; this one runs on bginf-sp2, GNOME 46 on Xorg (DGX OS forces nvidia-drm modeset=0, so
   # Wayland is unavailable there by design), and proves what the backend actually does on X11:
-  # window capture without a portal, foreground keyboard delivery with proved activation, and the
-  # XRecord recorder end to end. The two jobs share their park and restore steps and nothing else,
-  # because every probe in between asserts the opposite fact on the other session.
+  # window capture without a portal and foreground keyboard delivery with proved activation. The two
+  # jobs share their park and restore steps and nothing else, because every probe in between asserts
+  # the opposite fact on the other session.
   linux-x11:
     name: Linux X11 live loop
     runs-on: [self-hosted, axon-live-linux-x11]
@@ -1328,9 +1286,8 @@ jobs:
       - name: Install build and probe dependencies
         run: |
           sudo apt-get update
-          # xdotool is the input source that is not the daemon: the recording step needs input the
-          # daemon's self-delivery ledger does not exclude, and every probe here reads which window
-          # holds the foreground through it. x11-utils carries xdpyinfo.
+          # Every probe here reads which window holds the foreground through xdotool. x11-utils
+          # carries xdpyinfo.
           sudo apt-get install -y libpipewire-0.3-dev libclang-dev clang xdotool x11-utils
           echo "BINDGEN_EXTRA_CLANG_ARGS=-I/usr/include -I$(gcc -print-file-name=include)" >> "$GITHUB_ENV"
 
@@ -1586,8 +1543,8 @@ jobs:
           # The same census the Wayland job asserts unusable, usable here -- read from the daemon
           # that is about to act, so the published document and the dispatch cannot disagree.
           health="$("$daemon" status --json)"
-          printf '%s' "$health" | jq -c '{session, capabilities: [.capabilities[] | select(.capability | IN("observeGlobalInput", "hitTest", "pointerInput", "keyboardInput", "screenshot")) | {capability, usable, reason}]}'
-          for capability in observeGlobalInput hitTest pointerInput keyboardInput screenshot; do
+          printf '%s' "$health" | jq -c '{session, capabilities: [.capabilities[] | select(.capability | IN("hitTest", "pointerInput", "keyboardInput", "screenshot")) | {capability, usable, reason}]}'
+          for capability in hitTest pointerInput keyboardInput screenshot; do
             printf '%s' "$health" | jq -e --arg c "$capability" '[.capabilities[] | select(.capability == $c)] | length == 1 and .[0].usable == true' >/dev/null \
               || { echo "::error::$capability is not usable in this X11 session"; exit 1; }
           done
@@ -1690,14 +1647,6 @@ jobs:
           fi
           echo 'Linux on X11 activated GNOME Calculator from the probe window, delivered 7 through XTEST, read 0 -> 07 back, and handed the foreground back'
 
-      # The recorder, end to end, with input from a separate process (xdotool) because the daemon
-      # deliberately keeps its own delivery out of what it records -- which the probe then proves
-      # too. The probe owns its daemon, its target window, and its cleanup; its header says why
-      # each assertion is shaped the way it is.
-      - name: Record, replay, and save on X11
-        working-directory: rust
-        run: ../scripts/linux-recording-probe --daemon "$PWD/target/debug/axon-linux" --target gtk3
-
       - name: Install, report status, shut down, and uninstall
         working-directory: rust
         run: |
@@ -1722,12 +1671,12 @@ jobs:
           printf '%s' "$status" | jq -e '.session.interactive and .session.graphical and .session.detail == "x11"' >/dev/null
           printf '%s' "$status" | jq -e --arg p "$daemon" '.registration.registered and .registration.path == $p' >/dev/null
           printf '%s' "$status" | jq -e --argjson pid "$main_pid" '.daemon.processId == $pid' >/dev/null
-          printf '%s' "$status" | jq -e '.capabilities | length == 15' >/dev/null
+          printf '%s' "$status" | jq -e '.capabilities | length == 13' >/dev/null
           printf '%s' "$status" | jq -e '[.capabilities[] | select(.usable == false and (.reason // "") == "")] | length == 0' >/dev/null
           # The installed service sees the same session the probes did: on X11 nothing withdraws
-          # synthetic input, capture, hit testing, or observation, and the document must say so
-          # rather than carry the Wayland job's refusals.
-          for capability in pointerInput keyboardInput screenshot hitTest observeGlobalInput; do
+          # synthetic input, capture, or hit testing, and the document must say so rather than carry
+          # the Wayland job's refusals.
+          for capability in pointerInput keyboardInput screenshot hitTest; do
             printf '%s' "$status" | jq -e --arg c "$capability" '[.capabilities[] | select(.capability == $c)][0] | .usable == true' >/dev/null \
               || { echo "::error::the installed service reports $capability unusable on X11"; printf '%s\n' "$status" | jq '.capabilities'; exit 1; }
           done
