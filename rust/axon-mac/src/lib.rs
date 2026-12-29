@@ -4984,11 +4984,25 @@ mod tests {
         #[test]
         fn change_checks_withhold_what_a_plain_look_withholds() {
             let mut fake = NativeFake::new();
-            fake.snapshot.app.windows[0].root.children[0].title = Some("API key".into());
+            // Phone numbers survive slugging, so these labels also reach the elements' names.
+            let (removed, renamed, added) = ("212-555-0187", "646-555-0134", "415-555-2671");
+            let button = |title| node("AXButton", Some(title), &[], rect(0.0, 0.0, 10.0, 10.0));
+            let children = &mut fake.snapshot.app.windows[0].root.children;
+            children[0].title = Some("API key".into());
+            children.extend(["One", "Two", "Three", renamed, removed].map(button));
             let mut router = router(fake);
             let look = json!({"app":"TextEdit","screenshot":false});
             let first = ok(&mut router, "look", look.clone());
-            router.backend.snapshot.app.windows[0].root.children[0].value = Some("hunter2".into());
+            let children = &mut router.backend.snapshot.app.windows[0].root.children;
+            children[0].value = Some("hunter2".into());
+            children[6].value = Some("ada@example.com".into());
+            children[7] = button(added);
+            let assert_withheld = |answer: &Value| {
+                let text = answer.to_string();
+                for secret in ["hunter2", "ada@example.com", removed, renamed, added] {
+                    assert!(!text.contains(secret), "{secret} in {text}");
+                }
+            };
 
             let answer = ok(
                 &mut router,
@@ -4999,7 +5013,13 @@ mod tests {
             assert_eq!(change["field"], "value");
             assert_eq!(change["from"], Value::Null);
             assert_eq!(change["to"], "<redacted: auth-credential>");
-            assert!(!answer.to_string().contains("hunter2"), "{answer}");
+            let phone = "<redacted: pii-identifier>";
+            assert_eq!(answer["diff"]["changed"][1]["name"], phone);
+            assert_eq!(answer["diff"]["changed"][1]["to"], phone);
+            assert_eq!(answer["diff"]["added"][0]["name"], phone);
+            assert_eq!(answer["diff"]["added"][0]["label"], phone);
+            assert_eq!(answer["diff"]["removed"], json!([phone]));
+            assert_withheld(&answer);
 
             router.observations.clear();
             let fallback = ok(
@@ -5008,7 +5028,7 @@ mod tests {
                 json!({"app":"TextEdit","since":answer["since"]}),
             );
             assert_eq!(fallback["note"], "baseline-expired");
-            assert!(!fallback.to_string().contains("hunter2"), "{fallback}");
+            assert_withheld(&fallback);
             let plain = ok(&mut router, "look", look);
             let value = "/app/windows/0/root/children/0/value";
             assert_eq!(
