@@ -3960,6 +3960,7 @@ mod tests {
         let mut router = Router::new(backend(
             vec![
                 field("API key", "Edit", "hunter2"),
+                // The secure-role rule is shared; no AT-SPI role name matches it today.
                 field("Entry", "SecureEdit", "correct-horse"),
                 field("Contact", "Edit", "ada@example.com"),
             ],
