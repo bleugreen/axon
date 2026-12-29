@@ -12,14 +12,13 @@ The public tools and their parameter schemas have one machine-readable source of
 truth: [`Sources/AxonCore/ToolSurfaceSpec.swift`](../Sources/AxonCore/ToolSurfaceSpec.swift).
 The generated signatures in [`tool-surface.md`](tool-surface.md) are checked
 against it. Implementations must expose the tools declared there: `look`, `find`,
-`permit`, `run`, `save`, `click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`,
+`permit`, `click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`,
 `wait_for_value`, and `wait_for_stability`.
 
 This document deliberately does not copy their signatures. A surface change
 starts in `ToolSurfaceSpec.swift`, updates its generated documentation, and then
 updates shared conformance fixtures. The behavioral descriptions in
-[`tool-surface.md`](tool-surface.md) and the file-format definition in
-[`axn.md`](axn.md) are normative alongside this document.
+[`tool-surface.md`](tool-surface.md) are normative alongside this document.
 
 ## Targets
 
@@ -31,8 +30,6 @@ points.
 - An **element target** is exactly `{app, name}`. The name is derived from the
   normalized observation vocabulary and is resolved within the named application.
   Snapshot handles are private cache keys and are never accepted on the wire.
-- A recording may attach locator evidence to `{app, name}` for replay. The
-  evidence is subordinate to the name and is invalid as a standalone target.
 - A **point** uses screen, window, or screenshot coordinates. It is an explicit
   escape hatch with no element identity or occlusion guarantee. A screenshot
   point names the observation whose image it was measured on, and is refused as
@@ -59,7 +56,7 @@ Locator *structure* is shared across platforms:
 - a list of native `actions` or supported interaction patterns;
 - first-class `window` scope;
 - ordered `ancestors` constraints;
-- `nearbyText`, which is a positive-only replay signal; and
+- `nearbyText`, which is a positive-only scoring signal; and
 - normalized `frame`, used only as a weak distance tie-breaker.
 
 A case-insensitive matcher applies the Unicode default lowercase mapping and then
@@ -69,10 +66,11 @@ must not use the process or user locale when resolving a locator.
 
 The distinction between filtering and scoring is part of the contract. Role,
 subrole, title, label, description, identifier, non-editable value, window scope,
-and ancestors are hard filters; a `description` with no `label` beside it is
-also satisfied by the element's label, for recordings made by the Swift daemon
-(see "Reading `description`" in `axn.md`). Actions, editable values, and nearby text are
-replay signals: a match may improve confidence and explain a candidate, but their
+and ancestors are hard filters. A `description` with no `label` beside it is also
+satisfied by the element's `label`, because a node's `label` holds the accessible
+name that macOS calls AXDescription, while its `description` holds help text; the
+element's own `description` is tried first, and the candidate's reasons say when
+the label matched. Actions, editable values, and nearby text are scoring signals: a match may improve confidence and explain a candidate, but their
 absence must not eliminate an otherwise stable candidate. Nearby text is never
 negative evidence. Frame proximity cannot overcome a semantic mismatch.
 
@@ -102,7 +100,7 @@ Semantic-name resolution returns exactly one status: `unique`, `ambiguous`, or
 summaries and reasons should make the outcome diagnosable; a backend must not
 silently pick the first native element returned by its API. Ambiguity responses
 carry the `{app, name}` query and candidate semantic names, normalized roles,
-human labels, scores, reasons, and recorded locator evidence; public candidate
+human labels, scores, reasons, and locator evidence; public candidate
 summaries never expose internal handles.
 
 Candidates are ranked by semantic score before the frame tie-breaker. The frame
@@ -123,8 +121,7 @@ when a sole candidate wins without any semantic criterion.
 
 Action results distinguish **dispatch success** from **goal success**. Posting a
 native action or input event proves only that dispatch occurred. `success` means
-the intended semantic result was verified, either by direct readback or by an
-explicit `expects` postcondition. A backend that cannot verify the effect reports
+the intended semantic result was verified by direct readback. A backend that cannot verify the effect reports
 that honestly rather than promoting dispatch to success.
 
 A rung's own conditions narrow that further and never substitute for it. The
@@ -152,7 +149,7 @@ every action result reports what the daemon actually did with it.
 The policy is per action and is never daemon state. It is decoded before the
 target is resolved and before any native call, so an unrecognized value is a
 JSON-RPC `invalid params` error rather than a dispatch. It is never inherited:
-an `.axn` step that permits foreground delivery says nothing about the next step.
+an action that permits foreground delivery says nothing about the next one.
 
 ### Rungs
 
@@ -212,8 +209,7 @@ provide. The frontmost clause has no such exemption, because delivered input can
 genuinely provoke an application into activating itself.
 
 Dispatch at the pixel rung is evidence, not goal success: event acceptance sets
-`dispatchSuccess`, while `success` still requires readback or an `expects`
-postcondition.
+`dispatchSuccess`, while `success` still requires readback.
 
 The result reports the rung's evidence under `backgroundDelivery`: the
 `targetProcessIdentifier` the events were bound to, `frontmostAppUnchanged`,
@@ -310,7 +306,7 @@ has established that the coordinate lies in that application's window. Such a
 point takes the foreground rung, where its coordinates mean what the caller
 measured, and refuses under `backgroundOnly`. This is fail-closed for a reason a
 click makes sharp: a targeted post is accepted by the window server whether or
-not the application acts on it, and a click has no postcondition to notice the
+not the application acts on it, and a click has no readback to notice the
 difference with, so a rung that cannot establish its aim would report delivery
 for an event that did nothing.
 
@@ -334,7 +330,7 @@ Restoration is reported evidence, not a condition on the action's `success`.
 The foreground rung promises proved activation and exactly one dispatch; action
 verification still decides goal success. A session handed back immaculately says
 nothing about whether the target acted on what was posted, so a foreground
-dispatch of an action with no postcondition reports `dispatchSuccess: true`
+dispatch of an action with no readback reports `dispatchSuccess: true`
 alongside `success: false`.
 
 The result reports that evidence under `foreground`: `priorApp`,
@@ -479,26 +475,6 @@ The daemon speaks JSON-RPC 2.0 over a local socket. Success responses use
 `error` member. The MCP facade forwards the socket result object as MCP
 `structuredContent`, accompanied by normalized text content and `isError`.
 
-The `run` method has one intentionally named public wrapper: its socket result is
-`{"batch": <run-result>}`. The MCP facade must therefore expose that same
-`batch` key inside `structuredContent`. The unwrapped run result contains the
-batch `success`, execution flags, and per-action `trace` described in
-[`axn.md`](axn.md). Renaming or flattening `batch` is a breaking wire change.
-
-## `.axn` files
-
-All implementations read and write the versioned, human-editable format defined
-in [`axn.md`](axn.md): arguments, ordered primitive actions, late-bound values,
-`requires`, `expects`, execution flags, and trace semantics are shared.
-
-The format is cross-platform; recordings are not. Version 2 `.axn` files address
-elements by `{app, name}` and may retain native locator evidence for replay.
-They contain native application identities, native locator vocabulary, and assumptions about a
-particular interface. A recording against Finder on macOS was never expected to
-replay against Explorer on Windows. Cross-platform workflows may be authored as
-separate platform artifacts while still using the same parser, runner, and
-result contract.
-
 ## Capability declaration and degradation
 
 Every backend must make unavailable or restricted operations discoverable before
@@ -510,8 +486,6 @@ a client relies on them. Capability reporting distinguishes at least:
    focus, and scrolling.
 3. **Pointer and keyboard fallback:** synthetic pointer/keyboard input,
    screenshots, and hit testing.
-4. **Recording:** Axon call-history serialization and, separately, global user
-   input observation.
 
 The declaration must say whether each operation is usable and explain platform,
 permission, or session restrictions. Unsupported operations fail before dispatch
@@ -529,18 +503,15 @@ emits on every platform. Backends report capabilities through the same structure
 rather than defining their own.
 
 This allows honest degradation. For example, a Wayland backend may provide
-AT-SPI capture, semantic actions, call-history serialization, and `save` while
-reporting pointer synthesis, screenshots, and global user-input observation as
-restricted or unavailable until the relevant portal or libei path is active.
-A backend that cannot retain call history may also report `save` unavailable,
-but Wayland's global-input restriction alone does not imply that limitation.
+AT-SPI capture and semantic actions while reporting pointer synthesis and
+screenshots as restricted or unavailable until the relevant portal or libei path
+is active.
 
 ## Conformance
 
 The shared contract will be encoded as implementation-neutral fixtures covering
 tool schemas, strict `{app, name}` target decoding, locator filtering/scoring outcomes, result
-envelopes, `.axn` parsing and traces, capability failures, and honest action
-results. Every implementation that produces or consumes a shape must run its
+envelopes, capability failures, and honest action results. Every implementation that produces or consumes a shape must run its
 fixtures in addition to backend-specific integration tests.
 
 The status contract already works this way: `schema/fixtures/health/` holds the
