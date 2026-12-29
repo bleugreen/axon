@@ -82,8 +82,6 @@ as a credential, financial detail, or personal data with a marker such as
 - `type` returns the text it read back from the field.
 - `find`, `wait_for_value`, and action results carry the title of the element they
   resolved, and of any other candidates.
-- An element's semantic name can be made from its value, so `name` can spell out a value
-  that the same observation withholds.
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
