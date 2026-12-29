@@ -101,9 +101,7 @@ pub enum ActivationPolicy {
     Prohibited,
 }
 
-/// One application as macOS registers it. `name` and `bundle_identifier` have the same meaning as
-/// the two fields of `RecordedAppIdentity`, drawn from the same source, so a recorded artifact
-/// calls an application what `look` calls it.
+/// One application as macOS registers it.
 #[derive(Clone, Debug)]
 pub struct RunningApplication {
     pub process_id: i32,
@@ -160,36 +158,13 @@ pub fn registered_applications() -> Vec<RunningApplication> {
         .collect()
 }
 
-/// The localized name and bundle identifier `NSRunningApplication` reports for a process.
-pub fn running_application_identity(pid: i32) -> (Option<String>, Option<String>) {
+/// The bundle identifier `NSRunningApplication` reports for a process.
+pub fn bundle_identifier(pid: i32) -> Option<String> {
     let app = running_application(pid);
     if app.is_null() {
-        return (None, None);
+        return None;
     }
-    unsafe {
-        (
-            string_property(app, c"localizedName"),
-            string_property(app, c"bundleIdentifier"),
-        )
-    }
-}
-
-/// How this backend names one running application: the display name a person would call it, and
-/// its bundle identifier.
-///
-/// Enumeration, capture, and the recorder all come through here, so a recorded artifact calls an
-/// application what `look` calls it. The localized name is what `AppResolver` in `Sources/AxonClient`
-/// both reports and resolves applications by; AXTitle names windows and elements there, never an
-/// application. `accessibility_name` is the `AXTitle` already read from the application element,
-/// used only as a fallback when `NSRunningApplication` has no localized name.
-pub fn application_identity(pid: i32, accessibility_name: String) -> (String, Option<String>) {
-    let (native_name, bundle_identifier) = running_application_identity(pid);
-    (
-        native_name
-            .filter(|value| !value.is_empty())
-            .unwrap_or(accessibility_name),
-        bundle_identifier,
-    )
+    unsafe { string_property(app, c"bundleIdentifier") }
 }
 
 /// The identity foreground delivery compares and activates: the bundle identifier, or `pid:<n>`

@@ -110,7 +110,7 @@ pub fn request(line: &str) -> io::Result<String> {
     });
     let timeout = if matches!(
         method.as_deref(),
-        Some("run" | "wait_for_value" | "wait_for_stability" | "automation.request")
+        Some("wait_for_value" | "wait_for_stability" | "automation.request")
     ) {
         LONG_REQUEST_TIMEOUT
     } else {
@@ -162,8 +162,7 @@ pub fn serve() -> io::Result<()> {
             return;
         };
         // The verbs run here, on the serialized worker, because `windows` cross-checks against an
-        // Accessibility capture and every answer belongs in the action history. They never
-        // prompt, so nothing here waits on a person.
+        // Accessibility capture. They never prompt, so nothing here waits on a person.
         let mut router =
             Router::new(backend).with_browser(Box::new(BrowserService::system(verb_consent)));
         for request in router_rx {
@@ -335,7 +334,7 @@ fn dispatch(
     match request.method.as_str() {
         // The menu shell's permission methods are answered here, on the connection thread, for
         // the same reason `health` is: the backend worker is serialized and may be owned by a
-        // replay for minutes, and `automation.request` blocks for as long as a consent dialog is
+        // wait for a minute, and `automation.request` blocks for as long as a consent dialog is
         // on screen. Neither touches backend state; the consent ledger has its own lock.
         "permit" => (
             reply(id, no_params(&request).map(|_| accessibility::permit())),
@@ -350,8 +349,8 @@ fn dispatch(
             false,
         ),
         "health" => {
-            // Health deliberately does not take the mutable router lock. A replay or wait may own
-            // backend state for minutes, but status must remain a truthful liveness probe.
+            // Health deliberately does not take the mutable router lock. A wait may own backend
+            // state for a minute, but status must remain a truthful liveness probe.
             //
             // The permissions are read once, directly, and used for both the permission block and
             // the capability census. Reading them back out of the census is what made a

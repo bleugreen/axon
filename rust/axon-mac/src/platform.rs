@@ -1,4 +1,3 @@
-use crate::global_input::MacGlobalInputObserver;
 use crate::{
     ApplicationDispatch, ApplicationProcess, BackgroundApplicationKeyboard,
     BackgroundDispatchError, NativeInput, PointerTargetVerifier, ReadableStateProvider,
@@ -16,9 +15,8 @@ mod window_capture;
 use axon_core::{
     ActionFailureKind, AppQuery, Application, BackendError, Capability, CapabilityInfo,
     CaptureBounds, ChildPageCapture, ChildPageRequest, FocusScope, FocusedInputState, InvokeEffect,
-    KeyboardIntent, Modifier, Node, Observation, PlatformBackend, RecordedFocusedEvidence,
-    RecordedPoint, RecordedSettleEvidence, RecordedTargetEvidence, RecordingEvidenceProvider, Rect,
-    Screenshot, Snapshot, SnapshotHandle, Window,
+    KeyboardIntent, Modifier, Node, Observation, PlatformBackend, Rect, Screenshot, Snapshot,
+    SnapshotHandle, Window,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -498,7 +496,7 @@ fn frontmost_process() -> Option<i32> {
 /// The identity a running process is compared and activated by: its bundle identifier, or
 /// `pid:<n>` when it has none.
 fn identity_for(pid: i32) -> String {
-    workspace::identity_of(pid, workspace::running_application_identity(pid).1)
+    workspace::identity_of(pid, workspace::bundle_identifier(pid))
 }
 
 /// The single live process an identity names.
@@ -725,8 +723,7 @@ impl RunningApplication {
     /// `Application::identifier`. An application without one cannot satisfy a query that names one.
     ///
     /// `name` is the single caller-facing `app` field, so it accepts either spelling: the display
-    /// name, or the bundle identifier. The recorder writes the bundle identifier into `app` because
-    /// it is the durable key, and the Swift daemon's `AppResolver` resolves it the same way.
+    /// name, or the bundle identifier, which is the durable key.
     fn matches(&self, query: &AppQuery) -> bool {
         query
             .process_id
@@ -747,8 +744,7 @@ impl RunningApplication {
 
 /// The refusal for a request whose Accessibility calls came back disabled.
 ///
-/// Reuses the observer path's `accessibility-denied` code rather than inventing a third token. The
-/// diagnostic reports what the call observed, not what it infers about the user's timeline.
+/// The diagnostic reports what the call observed, not what it infers about the user's timeline.
 fn accessibility_revoked(capability: Capability) -> BackendError {
     BackendError::CapabilityReason {
         capability,
@@ -812,7 +808,8 @@ const FIRST_READ_TIMEOUT_SECONDS: f32 = 2.0;
 /// The value a capture's first read returned, or what its failure says about the application.
 ///
 /// `running` is asked only after the read has failed: a process that exits in between must answer
-/// `ApplicationNotFound`, which is what sends a replay to the application's replacement process.
+/// `ApplicationNotFound`, which is what sends a semantic target to the application's
+/// replacement process.
 fn first_read<T>(
     process_id: i32,
     read: impl FnOnce() -> (Option<T>, i32),
@@ -834,37 +831,8 @@ fn first_read<T>(
     })
 }
 
-/// The query naming the application a recorded input event was observed in.
-///
-/// One key, not three, following the precedence `RecordedAppIdentity::matches_runtime` already
-/// defines: the process id, else the bundle identifier, else the name. A recorded identity is only
-/// as strong as its strongest key, so constraining the weaker fields alongside it cannot make the
-/// match more certain — it can only strand the evidence for an event that was genuinely observed
-/// the moment any one of them drifts. A deserialized artifact reaches the bundle rung on its own,
-/// because `process_id` is deliberately skipped by serde and never survives a session.
-fn recorded_app_query(app: &axon_core::RecordedAppIdentity) -> AppQuery {
-    match (app.process_id, &app.bundle_identifier) {
-        (Some(process_id), _) => AppQuery {
-            process_id: Some(process_id),
-            name: None,
-            identifier: None,
-        },
-        (None, Some(identifier)) => AppQuery {
-            process_id: None,
-            name: None,
-            identifier: Some(identifier.clone()),
-        },
-        (None, None) => AppQuery {
-            process_id: None,
-            name: Some(app.name.clone()),
-            identifier: None,
-        },
-    }
-}
-
 pub struct MacBackend {
     handles: HashMap<SnapshotHandle, Owned>,
-    global_input: MacGlobalInputObserver,
     /// What each activation call since the last take did, by primitive and return value.
     activation_evidence: Vec<String>,
     /// When this backend last brought an application forward. A pointer post waits out
@@ -885,7 +853,6 @@ impl MacBackend {
     pub fn new() -> Result<Self, BackendError> {
         Ok(Self {
             handles: HashMap::new(),
-            global_input: MacGlobalInputObserver::default(),
             activation_evidence: Vec::new(),
             last_activation: None,
         })
@@ -953,75 +920,7 @@ impl MacBackend {
     }
 }
 
-impl axon_core::GlobalInputObserver for MacBackend {
-    fn start(&mut self, scope: &axon_core::RecordingScope) -> Result<(), BackendError> {
-        axon_core::GlobalInputObserver::start(&mut self.global_input, scope)
-    }
-
-    fn poll(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<Vec<axon_core::RecordedInputEvent>, BackendError> {
-        axon_core::GlobalInputObserver::poll(&mut self.global_input, timeout)
-    }
-
-    fn stop(&mut self) -> Result<(), BackendError> {
-        axon_core::GlobalInputObserver::stop(&mut self.global_input)
-    }
-
-    fn is_recording(&self) -> bool {
-        axon_core::GlobalInputObserver::is_recording(&self.global_input)
-    }
-}
-
-impl RecordingEvidenceProvider for MacBackend {
-    fn read_focused(&mut self) -> Result<Option<RecordedFocusedEvidence>, BackendError> {
-        Ok(
-            crate::global_input::focused_evidence().map(|(app, element)| {
-                let value = element.value.clone();
-                RecordedFocusedEvidence {
-                    target: RecordedTargetEvidence {
-                        app,
-                        point: RecordedPoint::default(),
-                        candidates: vec![element],
-                    },
-                    value,
-                }
-            }),
-        )
-    }
-
-    fn capture_snapshot(
-        &mut self,
-        app: &axon_core::RecordedAppIdentity,
-    ) -> Result<Option<Snapshot>, BackendError> {
-        PlatformBackend::capture(self, &recorded_app_query(app)).map(Some)
-    }
-
-    fn settle(
-        &mut self,
-        _group_index: usize,
-        _tool: &str,
-    ) -> Result<RecordedSettleEvidence, BackendError> {
-        Ok(RecordedSettleEvidence::default())
-    }
-}
-
 impl PlatformBackend for MacBackend {
-    fn global_input_observer(
-        &mut self,
-    ) -> Result<&mut dyn axon_core::GlobalInputObserver, BackendError> {
-        if !self.global_input.available() {
-            return Err(BackendError::CapabilityReason {
-                capability: Capability::ObserveGlobalInput,
-                code: "accessibility-denied",
-                reason: "Accessibility permission is not granted".into(),
-                diagnostic: None,
-            });
-        }
-        Ok(&mut self.global_input)
-    }
-
     fn capabilities(&self) -> Result<Vec<CapabilityInfo>, BackendError> {
         Ok(capability_report(MacPermissions::read()))
     }
@@ -1722,8 +1621,8 @@ mod tests {
         }
     }
 
-    /// A recorded point fallback writes the bundle identifier into `app` (axn/208), and the single
-    /// `app` field resolves either spelling.
+    /// A caller may name an application by its bundle identifier (axn/208), and the single `app`
+    /// field resolves either spelling.
     #[test]
     fn an_app_string_resolves_by_display_name_or_bundle_identifier() {
         let listed = || {
@@ -1778,65 +1677,6 @@ mod tests {
             name: name.map(str::to_owned),
             identifier: identifier.map(str::to_owned),
         }
-    }
-
-    /// The recorder stamps every observed event with a name, a bundle identifier, and a pid, and
-    /// `capture_snapshot` turns all three into the query that gathers that event's evidence. When
-    /// the resolver read `identifier` as a process id rendered as a string, that query matched
-    /// nothing, so every macOS recording stopped with zero actions.
-    #[test]
-    fn a_recorded_app_identity_resolves_to_the_application_it_was_observed_in() {
-        let observed = axon_core::RecordedAppIdentity {
-            name: "TextEdit".into(),
-            bundle_identifier: Some("com.apple.TextEdit".into()),
-            process_id: Some(4242),
-        };
-        let resolved = resolve_listed(
-            vec![
-                running(4242, "TextEdit", Some("com.apple.TextEdit")),
-                running(5150, "Notes", Some("com.apple.Notes")),
-            ],
-            &recorded_app_query(&observed),
-        )
-        .expect("a recorded identity resolves to the application it was recorded from");
-        assert_eq!(resolved.process_id, 4242);
-        assert_eq!(
-            resolved.bundle_identifier.as_deref(),
-            Some("com.apple.TextEdit")
-        );
-    }
-
-    /// A recorded identity holds one key as strongly as it can. A display label that disagrees
-    /// between the recorder and the enumeration must not be able to strand the evidence for an
-    /// event that was genuinely observed — the failure that constraining all three fields caused.
-    #[test]
-    fn a_recorded_capture_resolves_on_its_strongest_key_despite_a_disagreeing_name() {
-        let observed = |process_id, bundle: Option<&str>| axon_core::RecordedAppIdentity {
-            name: "Wi-Fi".into(),
-            bundle_identifier: bundle.map(str::to_owned),
-            process_id,
-        };
-        let listed = || vec![running(4242, "WiFiAgent", Some("com.apple.wifi.WiFiAgent"))];
-
-        let by_pid = recorded_app_query(&observed(Some(4242), Some("com.apple.wifi.WiFiAgent")));
-        assert_eq!(
-            (by_pid.name.as_deref(), by_pid.identifier.as_deref()),
-            (None, None)
-        );
-        assert_eq!(resolve_listed(listed(), &by_pid).unwrap().process_id, 4242);
-
-        // A deserialized artifact carries no pid, so the bundle identifier is the strongest key.
-        let by_bundle = recorded_app_query(&observed(None, Some("com.apple.wifi.WiFiAgent")));
-        assert_eq!(by_bundle.name, None);
-        assert_eq!(
-            resolve_listed(listed(), &by_bundle).unwrap().process_id,
-            4242
-        );
-
-        // With neither, the name is all that is left to try.
-        let by_name = recorded_app_query(&observed(None, None));
-        assert_eq!(by_name.name.as_deref(), Some("Wi-Fi"));
-        assert_eq!(by_name.identifier, None);
     }
 
     #[test]
@@ -1978,9 +1818,9 @@ mod tests {
         );
     }
 
-    /// Replay falls back to an application's replacement process only on `ApplicationNotFound`, so
-    /// a process that was registered when it was resolved and exits during the first read must
-    /// answer that, however the read itself failed.
+    /// A semantic target falls back to an application's replacement process only on
+    /// `ApplicationNotFound`, so a process that was registered when it was resolved and exits during
+    /// the first read must answer that, however the read itself failed.
     #[test]
     fn a_process_that_exits_between_the_registry_walk_and_its_first_read_is_not_found() {
         for status in [
@@ -2053,6 +1893,23 @@ mod tests {
             diagnostic
                 .as_deref()
                 .is_some_and(|text| text.contains("kAXErrorAPIDisabled"))
+        );
+        // What a client receives for it.
+        assert_eq!(
+            serde_json::to_value(crate::backend_error(error)).unwrap(),
+            serde_json::json!({
+                "code": -32004,
+                "message": "capability capture is unavailable: Accessibility permission is not granted",
+                "data": {
+                    "kind": "capability-unavailable",
+                    "capability": "capture",
+                    "code": "accessibility-denied",
+                    "reason": "Accessibility permission is not granted",
+                    "diagnostic": "the Accessibility API answered kAXErrorAPIDisabled (-25211), so it \
+                                   is off for this process: the grant was never given or has been \
+                                   withdrawn",
+                },
+            })
         );
     }
 
