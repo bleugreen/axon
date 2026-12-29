@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn application_bstr_conversion_preserves_unicode_exactly() {
-        let title = "Axon Recording Probe\u{200b} - Microsoft\u{200b} Edge";
+        let title = "Axon Edge Ready\u{200b} - Microsoft\u{200b} Edge";
         let name = super::BSTR::from(title);
         assert_eq!(&*name, title.encode_utf16().collect::<Vec<_>>().as_slice());
         assert_eq!(name.to_string().as_bytes(), title.as_bytes());

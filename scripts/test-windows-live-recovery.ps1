@@ -318,7 +318,7 @@ function Reset-Machine {
         SchemaVersion = 'health-v1'
         Version = $ExpectedVersion
         Platform = 'windows'
-        CapabilityCount = 15
+        CapabilityCount = 13
         CapabilityWithoutReason = $false
         McpIsError = $false
         ScrollCalls = 0
@@ -1380,7 +1380,7 @@ Test-Scenario 'probe: a session-0 daemon is not evidence about a desktop' {
 
 Test-Scenario 'probe: an incomplete capability vocabulary fails the stage' {
     Set-ParkedMachine
-    $script:Machine.CapabilityCount = 14
+    $script:Machine.CapabilityCount = 12
     $result = Invoke-StageUnderTest -Name 'probe'
     Check 'the stage fails' $result.Failed
     Check 'it names the vocabulary' ($result.Error -match 'complete capability vocabulary') $result.Error
