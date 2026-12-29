@@ -83,15 +83,20 @@ case "$OS" in
     ;;
 esac
 
-# A release may ship no editor at all. One that does, in either place releases have put it, must
-# ship it executable.
+# Every release before 0.5.0 ships an editor, in one of two places, so an archive or install of one
+# without it is damaged. Later releases may have none. An editor that is there must be executable.
 macos_editor_usable() {
+  EDITOR_FOUND=0
   for RELATIVE_EDITOR in "$RELATIVE_EDITOR_NESTED" "$RELATIVE_EDITOR_SIBLING"; do
     EDITOR_APP="$1/${RELATIVE_EDITOR%/Contents/MacOS/AxonEditor}"
     if [ -e "$EDITOR_APP" ] || [ -L "$EDITOR_APP" ]; then
       [ -x "$1/$RELATIVE_EDITOR" ] || return 1
+      EDITOR_FOUND=1
     fi
   done
+  case "$VERSION" in
+    0.[0-4] | 0.[0-4].*) [ "$EDITOR_FOUND" -eq 1 ] ;;
+  esac
 }
 
 INSTALL_DIR="$HOME/.local/lib/axon/$VERSION"
@@ -170,7 +175,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   fi
   [ -x "$SOURCE_DIR/$RELATIVE_CLI" ] || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
   if [ "$OS" = macos ]; then
-    macos_editor_usable "$SOURCE_DIR" || fail "$ARCHIVE contained an Axon Editor.app without its executable"
+    macos_editor_usable "$SOURCE_DIR" || fail "$ARCHIVE did not contain a usable Axon Editor.app"
   fi
 
   STAGED_INSTALL="$INSTALL_DIR.installing"
