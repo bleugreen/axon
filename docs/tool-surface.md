@@ -419,9 +419,9 @@ the runtime allow. A failed semantic attempt may advance to pixel; under
 is a failed action, never a reason to send unrelated global input at the same
 coordinates, so `invoke` has one rung only. An action reported as **unsupported**
 is not a refusal: the element advertised a mechanism it does not implement, and
-nothing was ever asked to decide. `scroll` therefore advances from an unsupported
-action to its wheel rung, and stops where it stands on every other accessibility
-error.
+nothing was ever asked to decide. `scroll` does not advance in either case: its
+delta decides between `AXScrollToVisible` and a wheel before anything is sent, and
+an `AXScrollToVisible` that fails is an error.
 
 `foregroundPermitted` **raises the ceiling rather than choosing a rung**. An
 action still takes the quietest mechanism that works, so opting in costs nothing
@@ -685,44 +685,48 @@ reports `dispatchSuccess` with `verification.verified` false and leaves `success
 false. To learn whether it worked, observe the app again: wait
 for a specific value with `wait_for_value`, or `look` at the result.
 
-`scroll` chooses between two strategies by the kind of target it was given. A point
-target posts `CGEventScroll` wheel events at that point and never consults the
-accessibility tree, which is what makes surfaces that render their own contents —
-iPhone Mirroring, remote desktops, games, canvas views — scrollable at all. A semantic
-name or bare app resolves an offscreen descendant *that advertises*
-`AXScrollToVisible` and presses it. Advertising the action is part of being a candidate
-rather than something checked afterwards: most AppKit list rows expose no scrolling
-action at all, and choosing one on placement alone would commit the scroll to a
-mechanism that does not exist. Only a proved absence disqualifies a descendant: one whose
-action list could not be read at all is still attempted, because silence from the tree is
-not evidence that the element cannot scroll. When no descendant can carry the action — or
-when one is attempted and reports it unsupported — the scroll falls back to a wheel burst
-aimed at the center of the element or window the caller named, never at the ranked
-descendant.
-The reported `strategy` always names which one ran. `deltaX`/`deltaY` are pixels and negative `deltaY` scrolls down; only the wheel
-path honors the distance, because `AXScrollToVisible` lets the app decide how far to
-move. Both strategies report `dispatchSuccess` and leave
-`verification.verified` false: a dispatched wheel, or an app acknowledging the
-accessibility action, is not proof that the viewport moved, so `success` stays false.
-Look again to see what is on screen.
+`scroll` does one of two things, and the delta decides which. A nonzero `deltaX` or
+`deltaY` moves a viewport; negative `deltaY` scrolls down. A delta of zero on both
+axes brings a semantic target into view. `deltaY` defaults to -120, so bringing an
+element into view needs an explicit `deltaY: 0`. `dispatch.mechanism` names what ran.
 
-A wheel burst is global input whatever it is aimed at, so it rides the delivery ladder:
-it reaches a verified process in the background when the target carries one, and the
-shared devices only under `foregroundPermitted`. `scroll` never activates the app it was
-given, at either rung: a posted wheel is routed by the event's location to the window
-under that point whatever is frontmost, so raising the app would only take the user's
-focus. A point covered by another window therefore scrolls whatever is on top of it. A
-delta too small to round to a whole pixel of wheel movement is reported as a failure
-rather than as an empty dispatch.
+| | nonzero delta | zero delta |
+| --- | --- | --- |
+| macOS | a pixel wheel burst, at the `foreground` rung only | `AXScrollToVisible` on the named element, at the `semantic` rung |
+| Windows | UIA `ScrollPattern.Scroll`, at the `semantic` rung | UIA `ScrollItemPattern.ScrollIntoView`, at the `semantic` rung |
+| Linux | not available | not available |
 
-The Rust macOS daemon has no background rung for a wheel. A zero delta with a
-semantic target is `AXScrollToVisible`; any other delta is a pixel wheel burst
-posted to the HID tap at the target's point (an element's centre, a point, a text
-location, or the centre of `app`'s focused window), under `foregroundPermitted`
-only. Under `backgroundOnly` it refuses, and `alsoRefused` names why each quieter
-rung is missing: `AXScrollToVisible` cannot carry a delta, and a wheel event
-posted to a process arrives with window number 0 and reaches no window. The
-result reports `eventPath` with `units: "pixel"` and the steps actually posted.
+`success` is true only when the movement was read back. Windows reads the scroll
+position before and after a delta scroll, reports both under `verification`, and sets
+`success` when they differ; a viewport already at its end reports `dispatchSuccess:
+true` with `success: false`. Bringing an element into view on Windows, and every
+scroll on macOS, reads nothing back, so `success` stays false. Look again to see what
+is on screen.
+
+On macOS the wheel is aimed at the target's point: the centre of the visible part of a
+semantic element, a point, a text location, or the centre of `app`'s focused window
+when there is no target. Surfaces that render their own contents, such as iPhone
+Mirroring, remote desktops, games, and canvas views, can therefore be scrolled by
+point. Under `backgroundOnly` the wheel refuses, and `alsoRefused` names why each
+quieter rung is missing: `AXScrollToVisible` cannot carry a delta, and a wheel event
+posted to a process arrives with window number 0 and reaches no window. Under
+`foregroundPermitted` Axon activates the application the target names, checks that the
+point is still over that application, posts the burst, and restores the pointer and the
+previous application. A point that names no application activates nothing and must be
+over the frontmost one. A point covered by another application's window is refused as
+stale, not scrolled. The result reports `eventPath` with `units: "pixel"` and the steps
+actually posted. A delta too small to round to a whole pixel posts nothing, and today
+still reports `dispatchSuccess: true` with an empty `eventPath.steps` (axn/308).
+
+A zero delta on macOS sends `AXScrollToVisible` to the named element itself, and the
+application decides how far to move. An element that does not support the action
+returns an error; there is no wheel fallback. A point, a text location, or an app alone
+is invalid with a zero delta.
+
+On Windows `scroll` accepts only a semantic target, for either kind of scroll, and
+never needs the foreground. A delta scrolls the element, or its nearest ancestor that
+scrolls on every requested axis. When there is none, the call fails with a
+`capability-unavailable` error; it does not fall back to a wheel.
 
 `type` fills writable fields by setting `AXValue`; use it when the desired
 intent is "make this field contain this value." It reads the value

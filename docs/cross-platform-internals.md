@@ -630,7 +630,7 @@ rather than falling through to a louder mechanism.
 | --- | --- | --- | --- |
 | `invoke` | `semantic` (`AXUIElementPerformAction`, any named action) | `semantic` (UIA `InvokePattern` only) | `semantic` (AT-SPI `Action.DoAction`, any named action) |
 | `type` | `semantic` (`AXValue` + readback), then `pixel`, then `foreground` | `semantic` (UIA `ValuePattern` + readback) | `semantic` (AT-SPI `EditableText.SetTextContents` + readback) |
-| `scroll` | `semantic` (`AXScrollToVisible`); wheel bursts ride `pixel` then `foreground` | `semantic` (UIA `ScrollItemPattern`) | `semantic` (AT-SPI `Component.ScrollTo`) |
+| `scroll` | zero delta: `semantic` (`AXScrollToVisible`); nonzero delta: `foreground` (wheel burst) | `semantic` (zero delta: UIA `ScrollItemPattern`; nonzero delta: UIA `ScrollPattern` + readback) | not implemented |
 | `click` | `semantic` when the element advertises `AXPress`, else `pixel`, else `foreground` | `pixel` for a probe-verified window class, else refused | `pixel` for a Chromium-family target, else `foreground` on X11 with an EWMH window manager, else refused |
 | `keyboard` | `pixel` with `app`, else `foreground` | refused | `pixel` for a GTK 3 or Qt 6 target named by `app`, else `foreground` on X11 with an EWMH window manager, else refused |
 | `drag` | `pixel` with a semantic-name endpoint, else `foreground` | not implemented | not implemented |
@@ -794,10 +794,8 @@ running session can actually prove, not on what the build contains.
 What a dispatch at either rung is allowed to *claim* is shared in that same
 module. `goal_success` takes the action's verification and the carrying rung's
 activation proof and answers with the action's `success`; restoration stays in
-the cleanup evidence rather than in that condition. macOS reaches
-the same rule through a different shape: `PrimitiveActionResult.unverifiedDispatch`
-constructs the delivered-but-unproved result directly, rather than computing it
-at each call site.
+the cleanup evidence rather than in that condition. All three backends compute
+`success` through it.
 
 ### Windows session and integrity constraints
 

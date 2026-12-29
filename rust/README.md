@@ -76,7 +76,7 @@ a JSON-RPC `-32602` error and never reaches a native call.
 | --- | --- | --- |
 | `invoke` | `semantic` (UIA `InvokePattern`) | `semantic` (AT-SPI `Action.DoAction`) |
 | `type` | `semantic` (UIA `ValuePattern` + readback) | `semantic` (AT-SPI `EditableText.SetTextContents` + readback) |
-| `scroll` | `semantic` (UIA `ScrollItemPattern`) | `semantic` (AT-SPI `Component.ScrollTo`) |
+| `scroll` | `semantic` (zero delta: UIA `ScrollItemPattern`; nonzero delta: UIA `ScrollPattern` + readback) | not implemented |
 | `click` | `pixel` for a probe-verified window class, else refused | `foreground` (XTest) on X11 with an EWMH-capable window manager; refused on any other session |
 | `keyboard` | refused: the foreground rung is withheld | `foreground` (XTest) on X11 with an EWMH-capable window manager; refused on any other session |
 

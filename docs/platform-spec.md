@@ -84,9 +84,9 @@ Values inside the shared grammar remain native to the target platform:
 - Linux uses AT-SPI roles and action names. AT-SPI role names are emitted as
   providers expose them (for example, `push button`), and action names are exact
   provider strings such as `click` or `activate`. Editable controls are identified
-  by the AT-SPI EditableText interface, not by role inference. Linux semantic
-  scrolling is unavailable when the provider cannot express the requested delta;
-  it is never silently replaced with global wheel input.
+  by the AT-SPI EditableText interface, not by role inference. Linux does not
+  offer `scroll`, because AT-SPI has no portable delta-scroll operation; it is
+  never silently replaced with global wheel input.
 
 Axon does **not** define a normalized cross-platform role or action vocabulary.
 Normalization would hide distinctions exposed by each accessibility stack and
@@ -355,8 +355,8 @@ available, and a backend must not claim it before a live probe passes.
 | platform | semantic | pixel | application | foreground |
 | --- | --- | --- | --- | --- |
 | macOS | `AXPress` (only for an element whose live action list advertises it), `AXValue`, `AXScrollToVisible` | none: no mechanism binds pointer input to one window, and keyboard input has no window geometry | `CGEventPostToPid` for unmodified text and keys to a named application; chords, unaimed input, and every pointer action refuse by mechanism (`rust/axon-mac/src/background.rs`) | `CGEventPost(kCGHIDEventTap)` clicks, keystrokes, and pixel wheel bursts, transactional activate/dispatch/restore with the target re-verified by hit test after activation |
-| Windows | UIA `InvokePattern`, `ValuePattern`, `ScrollItemPattern`, none of which call `SetFocus` | Client-coordinate window messages to a leaf HWND bound through UIA ancestry, for window classes a live probe has verified; every other class refuses `backgroundPixelUnsupported` by name | none measured | `SendInput` after proved activation for clicks, text, named keys, and chords; the target remains frontmost after dispatch because Windows exposes no input-consumption boundary, while pointer restoration is still attempted and reported |
-| Linux | AT-SPI `Action.DoAction`, `EditableText.SetTextContents`, `Component.ScrollTo`, none of which take focus | `XSendEvent` to a window resolved from the target's own AT-SPI application, for toolkits a committed measurement recorded as acting on it: Chromium clicks, GTK 3 and Qt 6 keystrokes. Every other toolkit, and every version series nobody measured, refuses `backgroundPixelUnsupported` by name | none measured | `XTest` on an X11 session with an EWMH-capable window manager, transactional activate/dispatch/restore; withheld on every other session |
+| Windows | UIA `InvokePattern`, `ValuePattern`, `ScrollPattern`, `ScrollItemPattern`, none of which call `SetFocus` | Client-coordinate window messages to a leaf HWND bound through UIA ancestry, for window classes a live probe has verified; every other class refuses `backgroundPixelUnsupported` by name | none measured | `SendInput` after proved activation for clicks, text, named keys, and chords; the target remains frontmost after dispatch because Windows exposes no input-consumption boundary, while pointer restoration is still attempted and reported |
+| Linux | AT-SPI `Action.DoAction`, `EditableText.SetTextContents`, neither of which takes focus | `XSendEvent` to a window resolved from the target's own AT-SPI application, for toolkits a committed measurement recorded as acting on it: Chromium clicks, GTK 3 and Qt 6 keystrokes. Every other toolkit, and every version series nobody measured, refuses `backgroundPixelUnsupported` by name | none measured | `XTest` on an X11 session with an EWMH-capable window manager, transactional activate/dispatch/restore; withheld on every other session |
 
 On Linux the pixel rung's availability is a fact about the target's toolkit, and
 that fact is measured. `XSendEvent` against a window the backend resolved is the
