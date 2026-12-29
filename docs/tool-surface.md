@@ -711,8 +711,10 @@ point. Under `backgroundOnly` the wheel refuses, and `alsoRefused` names why eac
 quieter rung is missing: `AXScrollToVisible` cannot carry a delta, and a wheel event
 posted to a process arrives with window number 0 and reaches no window. Under
 `foregroundPermitted` Axon activates the application the target names, checks that the
-point is still over that application, posts the burst, and restores the pointer and the
-previous application. A point that names no application activates nothing and must be
+point is still over that application, posts the burst, and then attempts to restore the
+pointer and the previous application. Either can fail after the wheel was posted, and the
+scroll still reports its dispatch, so check `foreground.pointerRestored` and
+`foreground.restored` before relying on where the pointer or focus is. A point that names no application activates nothing and must be
 over the frontmost one. A point covered by another application's window is refused as
 stale, not scrolled. The result reports `eventPath` with `units: "pixel"` and the steps
 actually posted. A delta too small to round to a whole pixel posts nothing, and today
