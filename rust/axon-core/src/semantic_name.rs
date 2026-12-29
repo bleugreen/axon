@@ -63,28 +63,51 @@ struct Draft {
     lineage: Vec<String>,
     human: Vec<bool>,
     segments: Vec<String>,
+    /// Whether withheld text was left out of the name, so it gives way to names that lost nothing.
+    yields: bool,
     collision_free: bool,
     disambiguation: Option<String>,
     candidate_label: Option<String>,
 }
 
+/// The segments above an element, each with whether a person would recognise it.
+#[derive(Clone, Default)]
+struct Lineage {
+    segments: Vec<String>,
+    human: Vec<bool>,
+    /// Whether any segment stands in for withheld text.
+    yields: bool,
+}
+
+/// Derives names from the text a full look of the snapshot shows, never from text it withholds.
 pub struct SemanticNameDeriver;
 impl SemanticNameDeriver {
     pub fn derive(snapshot: &Snapshot) -> Vec<SemanticElementName> {
+        let redacted = crate::redact_snapshot(snapshot);
         let mut drafts = Vec::new();
         let mut index = 0;
-        for (root, _) in snapshot.app.roots() {
+        for ((root, _), (redacted_root, _)) in snapshot.app.roots().zip(redacted.app.roots()) {
             collect(
                 root,
+                redacted_root,
                 None,
-                &[],
-                &[],
-                &snapshot.app.name,
+                &Lineage::default(),
+                (&snapshot.app.name, &redacted.app.name),
                 &mut index,
                 &mut drafts,
             );
         }
-        disambiguate(&mut drafts);
+        // Names that lost withheld text are settled last and around the others, so that no other
+        // element is renamed to make room for them.
+        let (mut yielding, mut drafts): (Vec<_>, Vec<_>) =
+            drafts.into_iter().partition(|draft| draft.yields);
+        disambiguate(&mut drafts, &HashSet::new());
+        let taken = groups(&drafts).into_keys().collect();
+        disambiguate(&mut yielding, &taken);
+        number_collisions(&mut yielding, &taken);
+        drafts.append(&mut yielding);
+        drafts.sort_by_key(|draft| draft.index);
+        report_ambiguity(&mut drafts);
         drafts
             .into_iter()
             .map(|d| {
@@ -130,24 +153,20 @@ const LABEL_FIELDS: [fn(&crate::Node) -> Option<&str>; 4] = [
     |node| node.value.as_deref(),
     |node| node.description.as_deref(),
 ];
-/// The label the deriver gives `node`, read from `redacted`, the same element after redaction.
-///
-/// `node` decides which field the label comes from, because the deriver skips redacted text and
-/// would pick a different field from the redacted element.
-pub(crate) fn redacted_label<'a>(
-    node: &crate::Node,
-    redacted: &'a crate::Node,
-    redacted_app_name: &'a str,
-) -> Option<&'a str> {
+fn human_label(node: &crate::Node, app_name: &str) -> Option<String> {
     LABEL_FIELDS
         .iter()
-        .find(|field| meaningful(field(node)).is_some())
-        .and_then(|field| field(redacted))
+        .find_map(|field| meaningful(field(node)))
+        // Many status items carry no text of their own, only an image; the application they
+        // belong to is the name a person knows them by.
         .or_else(|| {
-            (status_item(node) && !redacted_app_name.trim().is_empty()).then_some(redacted_app_name)
+            status_item(node)
+                .then(|| meaningful(Some(app_name)))
+                .flatten()
         })
-        .or(redacted.identifier.as_deref())
-        .map(str::trim)
+}
+fn naming_identifier(node: &crate::Node) -> Option<String> {
+    meaningful(node.identifier.as_deref()).filter(|v| !generated(v))
 }
 fn generated(v: &str) -> bool {
     let b = v.as_bytes();
@@ -199,12 +218,14 @@ fn status_item(node: &crate::Node) -> bool {
     node.role == "AXMenuBarItem" && node.subrole.as_deref() == Some("AXMenuExtra")
 }
 
+/// Names `redacted` and everything beneath it. `node` is the same element before redaction, and
+/// only tells whether the text it would have been named from is withheld.
 fn collect(
     node: &crate::Node,
+    redacted: &crate::Node,
     parent_role: Option<&str>,
-    lineage: &[String],
-    human: &[bool],
-    app_name: &str,
+    above: &Lineage,
+    (app_name, redacted_app_name): (&str, &str),
     index: &mut usize,
     out: &mut Vec<Draft>,
 ) {
@@ -221,18 +242,22 @@ fn collect(
     let (lineage, human) = if on_status_bar {
         (vec!["status".to_owned()], vec![true])
     } else {
-        (lineage.to_vec(), human.to_vec())
+        (above.segments.clone(), above.human.clone())
     };
     let (lineage, human) = (lineage.as_slice(), human.as_slice());
-    let identifier = meaningful(node.identifier.as_deref()).filter(|v| !generated(v));
-    let human_label = LABEL_FIELDS
-        .iter()
-        .find_map(|field| meaningful(field(node)))
-        // Many status items carry no text of their own, only an image; the application they
-        // belong to is the name a person knows them by.
-        .or_else(|| status.then(|| meaningful(Some(app_name))).flatten());
-    let raw = human_label.clone().or_else(|| identifier.clone());
-    let leaf = raw.as_deref().and_then(|v| semantic_slug(v, 32));
+    let identifier = naming_identifier(redacted);
+    let human_label = human_label(redacted, redacted_app_name);
+    let shown = human_label.clone().or_else(|| identifier.clone());
+    let withheld = shown != self::human_label(node, app_name).or_else(|| naming_identifier(node));
+    let yields = withheld || (above.yields && !on_status_bar);
+    let slug = shown.as_deref().and_then(|v| semantic_slug(v, 32));
+    // An element that was named from withheld text and has no other text is named by its role, so
+    // that it can still be targeted.
+    let (raw, leaf) = if withheld && slug.is_none() {
+        (Some(role.clone()), semantic_slug(&role, 32))
+    } else {
+        (shown, slug)
+    };
     let landmark = matches!(
         role.as_str(),
         "menu" | "window" | "toolbar" | "list" | "web"
@@ -256,10 +281,10 @@ fn collect(
         .unwrap_or_else(|| human.to_vec());
     // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
     // whatever the root above it: the vocabulary the Swift daemon named menus with.
-    let (next, next_human) = if role == "AXMenuBar" {
-        (vec!["menu".to_owned()], vec![true])
-    } else {
+    let (next, next_human) = if role_keeps_lineage(&node.role) {
         (next, next_human)
+    } else {
+        (vec!["menu".to_owned()], vec![true])
     };
     // The namespace and the status item are two segments even when they are spelled alike: a
     // status item called "Status" must not fold into `status` and leave its items unqualified.
@@ -296,22 +321,32 @@ fn collect(
                 h
             },
             segments,
+            yields,
             collision_free: true,
             disambiguation: None,
             candidate_label: None,
         });
     }
-    for child in &node.children {
+    let below = Lineage {
+        segments: next,
+        human: next_human,
+        // A menu bar restarted the lineage, so nothing withheld above it is left out of it.
+        yields: yields && role_keeps_lineage(&node.role),
+    };
+    for (child, redacted_child) in node.children.iter().zip(&redacted.children) {
         collect(
             child,
+            redacted_child,
             Some(&node.role),
-            &next,
-            &next_human,
-            app_name,
+            &below,
+            (app_name, redacted_app_name),
             index,
             out,
         );
     }
+}
+fn role_keeps_lineage(role: &str) -> bool {
+    role != "AXMenuBar"
 }
 fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
     let mut g = HashMap::new();
@@ -322,9 +357,18 @@ fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
     }
     g
 }
-fn disambiguate(d: &mut [Draft]) {
-    let mut occupied: HashSet<String> = groups(d).into_keys().collect();
-    for ids in groups(d).into_values().filter(|v| v.len() > 1) {
+/// The drafts that share a name with each other or with one already `taken`, in tree order.
+fn collisions(d: &[Draft], taken: &HashSet<String>) -> Vec<Vec<usize>> {
+    groups(d)
+        .into_iter()
+        .filter(|(name, ids)| ids.len() > 1 || taken.contains(name))
+        .map(|(_, ids)| ids)
+        .collect()
+}
+/// Qualifies colliding names by ancestor, identifier or role, wherever one tells them apart.
+fn disambiguate(d: &mut [Draft], taken: &HashSet<String>) {
+    let mut occupied: HashSet<String> = groups(d).into_keys().chain(taken.iter().cloned()).collect();
+    for ids in collisions(d, taken) {
         let proposals: Vec<_> =
             ids.iter()
                 .map(|&i| {
@@ -352,16 +396,15 @@ fn disambiguate(d: &mut [Draft]) {
             }
         }
     }
-    qualify(d, &mut occupied, "identifier", |x| {
+    qualify(d, taken, &mut occupied, "identifier", |x| {
         x.identifier.as_deref().and_then(|v| semantic_slug(v, 24))
     });
-    let gs = groups(d);
-    for ids in gs.into_values().filter(|v| v.len() > 1) {
+    for ids in collisions(d, taken) {
         let counts = ids.iter().fold(HashMap::new(), |mut m, &i| {
             *m.entry(d[i].role.clone()).or_insert(0) += 1;
             m
         });
-        if counts.len() > 1 {
+        if counts.len() > 1 || ids.len() == 1 {
             for i in ids {
                 if counts[&d[i].role] == 1 {
                     reserve(d, i, d[i].role.clone(), "role", &mut occupied)
@@ -369,9 +412,21 @@ fn disambiguate(d: &mut [Draft]) {
             }
         }
     }
-    for ids in groups(d).into_values().filter(|v| v.len() > 1) {
-        let mut ids = ids;
-        ids.sort_by_key(|&i| d[i].index);
+}
+/// Numbers the names that still collide, in tree order.
+///
+/// Withheld text may have been all that told these elements apart, so reporting them ambiguous
+/// would leave them with no name to be targeted by.
+fn number_collisions(d: &mut [Draft], taken: &HashSet<String>) {
+    let mut occupied: HashSet<String> = groups(d).into_keys().chain(taken.iter().cloned()).collect();
+    for ids in collisions(d, taken) {
+        for (ord, i) in ids.into_iter().enumerate() {
+            reserve(d, i, (ord + 1).to_string(), "position", &mut occupied);
+        }
+    }
+}
+fn report_ambiguity(d: &mut [Draft]) {
+    for ids in collisions(d, &HashSet::new()) {
         for (ord, i) in ids.into_iter().enumerate() {
             d[i].collision_free = false;
             d[i].disambiguation = Some("ambiguous".into());
@@ -381,11 +436,12 @@ fn disambiguate(d: &mut [Draft]) {
 }
 fn qualify<F: Fn(&Draft) -> Option<String>>(
     d: &mut [Draft],
+    taken: &HashSet<String>,
     occupied: &mut HashSet<String>,
     kind: &str,
     f: F,
 ) {
-    for ids in groups(d).into_values().filter(|v| v.len() > 1) {
+    for ids in collisions(d, taken) {
         let vals: Vec<_> = ids.iter().map(|&i| f(&d[i])).collect();
         let mut counts = HashMap::new();
         for v in vals.iter().flatten() {
@@ -1299,6 +1355,213 @@ mod tests {
             identifier: id.map(str::to_owned),
             actions: vec!["invoke".into()],
             ..empty_node()
+        }
+    }
+
+    fn text(role: &str, value: &str) -> Node {
+        Node {
+            role: role.into(),
+            value: Some(value.into()),
+            ..empty_node()
+        }
+    }
+    fn described(description: &str, node: Node) -> Node {
+        Node {
+            description: Some(description.into()),
+            ..node
+        }
+    }
+    fn group(description: Option<&str>, children: Vec<Node>) -> Node {
+        Node {
+            role: "group".into(),
+            description: description.map(str::to_owned),
+            children,
+            ..empty_node()
+        }
+    }
+    /// Asserts the names of everything under the window, and that `secrets` appear nowhere in
+    /// what a look of the snapshot answers or in what the deriver returns.
+    fn assert_names(children: Vec<Node>, expected: &[&str], secrets: &[&str]) {
+        let observed = snapshot("withheld", children);
+        let names = SemanticNameDeriver::derive(&observed);
+        let actual: Vec<_> = names[1..].iter().map(|name| name.name.as_str()).collect();
+        assert_eq!(actual, expected);
+        let look = crate::redact_snapshot(&render_semantic_names(&observed, &names));
+        let printed = format!("{look:?}{names:?}").to_lowercase();
+        for secret in secrets {
+            let slug = semantic_slug(secret, 64).unwrap();
+            assert!(!printed.contains(&secret.to_lowercase()), "{secret}");
+            assert!(!printed.contains(&slug), "{slug}");
+        }
+    }
+
+    #[test]
+    fn withheld_values_never_name_an_element() {
+        // By label, by role, by pattern, and by what an ancestor is called.
+        assert_names(
+            vec![described("API key", text("AXTextField", "hunter2"))],
+            &["main/api-key"],
+            &["hunter2"],
+        );
+        assert_names(
+            vec![text("AXSecureTextField", "swordfish")],
+            &["main/axsecuretextfield"],
+            &["swordfish"],
+        );
+        assert_names(
+            vec![described("Contact", text("AXTextField", "ada@example.com"))],
+            &["main/contact"],
+            &["ada@example.com"],
+        );
+        assert_names(
+            vec![group(
+                Some("Recovery code"),
+                vec![text("AXStaticText", "alpha bravo")],
+            )],
+            &["main/recovery-code/axstatictext"],
+            &["alpha bravo"],
+        );
+    }
+
+    #[test]
+    fn withheld_titles_labels_descriptions_and_identifiers_never_name_an_element() {
+        let email = "ada@example.com";
+        let labelled = Node {
+            label: Some(email.into()),
+            ..button("", Some("account"))
+        };
+        assert_names(
+            vec![
+                button(email, None),
+                labelled,
+                described(email, text("AXImage", "")),
+                Node {
+                    role: "AXLink".into(),
+                    identifier: Some(email.into()),
+                    ..empty_node()
+                },
+            ],
+            &["main/button", "main/account", "main/aximage", "main/axlink"],
+            &[email],
+        );
+        // An identifier told these apart, and one of the two is withheld.
+        assert_names(
+            vec![button("Save", Some(email)), button("Save", Some("other"))],
+            &["main/save", "main/save-other"],
+            &[email],
+        );
+    }
+
+    #[test]
+    fn elements_beneath_withheld_text_do_not_repeat_it() {
+        let field = |value: &str| Node {
+            children: vec![button("Clear", None)],
+            ..text("AXSecureTextField", value)
+        };
+        assert_names(
+            vec![field("swordfish"), field("hunter2")],
+            &[
+                "main/axsecuretextfield-1",
+                "main/axsecuretextfield/clear-1",
+                "main/axsecuretextfield-2",
+                "main/axsecuretextfield/clear-2",
+            ],
+            &["swordfish", "hunter2"],
+        );
+    }
+
+    #[test]
+    fn names_built_from_shown_text_are_unchanged_beside_withheld_text() {
+        let ordinary = || {
+            vec![
+                Node {
+                    role: "group".into(),
+                    identifier: Some("StandardInputView".into()),
+                    children: vec![text("AXStaticText", "\u{200e}46")],
+                    ..empty_node()
+                },
+                Node {
+                    title: Some("API key".into()),
+                    ..text("AXStaticText", "")
+                },
+                Node {
+                    title: Some("Password".into()),
+                    ..text("AXSecureTextField", "swordfish")
+                },
+                button("Share", None),
+                button("Share", None),
+            ]
+        };
+        let expected = [
+            "main/standardinputview/46",
+            "main/api-key",
+            "main/password",
+            "main/share",
+            "main/share",
+        ];
+        assert_names(ordinary(), &expected, &["swordfish"]);
+
+        let mut children = ordinary();
+        children.push(described("API key", text("AXTextField", "hunter2")));
+        children.push(described("Share", text("button", "ada@example.com")));
+        let mut beside = expected.to_vec();
+        beside.extend(["main/api-key-axtextfield", "main/share-button"]);
+        assert_names(
+            children.clone(),
+            &beside,
+            &["swordfish", "hunter2", "ada@example.com"],
+        );
+        let names = SemanticNameDeriver::derive(&snapshot("beside", children));
+        assert_eq!(
+            names
+                .iter()
+                .map(|name| name.collision_free)
+                .collect::<Vec<_>>(),
+            [true, true, true, true, false, false, true, true]
+        );
+    }
+
+    #[test]
+    fn names_issued_for_withheld_text_resolve_against_a_fresh_capture() {
+        let field = |value: &str, y: f64| Node {
+            editable: true,
+            frame: Some(crate::Rect {
+                x: 0.0,
+                y,
+                width: 100.0,
+                height: 20.0,
+            }),
+            ..text("AXSecureTextField", value)
+        };
+        let capture = |id: &str, first: &str, second: &str| {
+            snapshot(
+                id,
+                vec![
+                    field(first, 0.0),
+                    field(second, 40.0),
+                    described("API key", field(first, 80.0)),
+                    button("ada@example.com", None),
+                ],
+            )
+        };
+        let mut registry = SemanticNameRegistry::default();
+        let names = registry.register(
+            &capture("old", "swordfish", "hunter2"),
+            SemanticRegistrationCoverage::Complete,
+        );
+        assert_eq!(names.len(), 5);
+        for live in [
+            capture("same", "swordfish", "hunter2"),
+            capture("retyped", "correct horse", "battery staple"),
+        ] {
+            for name in &names[1..] {
+                match registry.resolve(&target("App", name.name.clone()), &live) {
+                    SemanticLookup::Unique { handle, .. } => {
+                        assert_eq!(handle, live.handle(name.source_index), "{}", name.name)
+                    }
+                    _ => panic!("{} did not resolve", name.name),
+                }
+            }
         }
     }
 

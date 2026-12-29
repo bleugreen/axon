@@ -6,7 +6,7 @@
 
 use crate::{
     Node, SemanticElementName, SemanticNameResolution, Snapshot, redact_snapshot,
-    render_semantic_names, semantic_name::redacted_label,
+    render_semantic_names,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -158,9 +158,7 @@ pub fn classify_semantic_diff(
                 AddedElement {
                     name: rendered_name(redacted),
                     role: redacted.role.clone(),
-                    label: redacted_label(entry.node, redacted, &fresh_redacted.app.name)
-                        .unwrap_or_default()
-                        .to_owned(),
+                    label: entry.semantic.label.clone(),
                 }
             })
             .collect(),
@@ -536,12 +534,13 @@ mod tests {
             snapshot(id, vec![contact, node("AXButton", Some("Save"))])
         };
         let before = tree("s1", "ada@example.com");
-        let after = tree("s2", "ada example com");
+        let after = tree("s2", "bob@example.com");
         let changed = diff(&before, &after).changed;
         assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].name, "main/contact");
         assert_eq!(changed[0].field, "label");
         assert_eq!(changed[0].from, PII);
-        assert_eq!(changed[0].to, "ada example com");
+        assert_eq!(changed[0].to, PII);
     }
 
     #[test]
@@ -553,23 +552,23 @@ mod tests {
         };
         let without = snapshot("s1", others());
 
-        // With no title or label, the element's label is its value.
+        // With its value withheld, only the element's role is left to call it by.
         let mut secret = node("AXSecureTextField", None);
         secret.value = Some("swordfish".into());
         let mut children = others();
         children.push(secret);
         let added = diff(&without, &snapshot("s2", children)).added;
         assert_eq!(added.len(), 1);
-        assert_eq!(added[0].label, CREDENTIAL);
+        assert_eq!(added[0].label, "AXSecureTextField");
+        assert_eq!(added[0].name, "main/axsecuretextfield");
 
-        // A phone number survives slugging, so a plain look withholds the name too.
         let mut children = others();
         children.push(node("AXButton", Some("415-555-2671")));
         let with = snapshot("s3", children);
         let added = diff(&without, &with).added;
-        assert_eq!(added[0].label, PII);
-        assert_eq!(added[0].name, PII);
-        assert_eq!(diff(&with, &without).removed, [PII]);
+        assert_eq!(added[0].label, "AXButton");
+        assert_eq!(added[0].name, "main/axbutton");
+        assert_eq!(diff(&with, &without).removed, ["main/axbutton"]);
     }
 
     #[test]
