@@ -141,10 +141,9 @@ impl SemanticNameDeriver {
                 .filter(|draft| !draft.name_holds_placeholder())
                 .map(|draft| (draft.index, (draft.segments, draft.disambiguation)))
                 .collect();
-            let (kept, mut renamed): (Vec<_>, Vec<_>) =
-                self::drafts(redacted, Withheld::Omitted)
-                    .into_iter()
-                    .partition(|draft| settled.contains_key(&draft.index));
+            let (kept, mut renamed): (Vec<_>, Vec<_>) = self::drafts(redacted, Withheld::Omitted)
+                .into_iter()
+                .partition(|draft| settled.contains_key(&draft.index));
             drafts = kept;
             for draft in &mut drafts {
                 (draft.segments, draft.disambiguation) = settled
