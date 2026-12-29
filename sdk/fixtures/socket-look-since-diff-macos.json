@@ -1,0 +1,23 @@
+{
+  "app": "Calculator",
+  "diff": {
+    "added": [
+      {
+        "label": "‎7",
+        "name": "calculatorkeypadview/edit-field/7",
+        "role": "AXStaticText"
+      },
+      {
+        "label": "Clear",
+        "name": "main-sidebarnavigationsplitview/calculatorkeypadview/clear",
+        "role": "AXButton"
+      }
+    ],
+    "changed": [],
+    "removed": [
+      "calculatorkeypadview/edit-field/0",
+      "main-sidebarnavigationsplitview/calculatorkeypadview/all-clear"
+    ]
+  },
+  "since": "obs-636f6d2e6170706c652e63616c63756c61746f72.7335.1014528053121599073"
+}

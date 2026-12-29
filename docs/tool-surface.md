@@ -266,10 +266,27 @@ string, which the CLI rendered as an empty line.
 descendants so callers can page children by semantic name. Narrower captures and
 child pages follow the [semantic-name lifetime contract](#semantic-name-lifetime).
 
-`look(since: snapshot)` recaptures the app for a retained snapshot and reports
-whether the coarse app/window surface changed by comparing a fresh summary with
-the retained one. The macOS daemon has no Accessibility event observer to add
-hints, which is why health reports `observeChanges` as not implemented there.
+A full app observation names its process in `app.processIdentifier` when the backend
+knows it. Pass that number back as `app` to keep addressing the same process.
+
+`look(app, since: token)` recaptures the app and compares it with the observation the
+token came from. It is macOS only: there every full app observation and every change
+check carries a fresh `since` token, while Windows and Linux issue none and refuse the
+parameter ([axn/311](cairn://p/axn/311)). The answer carries one of:
+
+- `unchanged: true`;
+- `diff`, with `added`, `removed` and `changed` elements, each change giving `name`,
+  `field`, `from` and `to`;
+- `observation`, the whole app, with `note: "diff-exceeded-threshold"` when more than half
+  of the elements differ or `note: "baseline-expired"` when the daemon no longer holds the
+  earlier observation.
+
+The comparison covers every element in the app's windows: role, subrole, label, value,
+description, identifier, actions, editability, child count and truncation. Frames, focus,
+enabled state and menu bars are left out. A baseline taken with `childDepth` holds fewer
+elements than a change check without it, and so usually exceeds the threshold. The macOS
+daemon has no Accessibility event observer behind this, which is why health reports
+`observeChanges` as not implemented there.
 
 `find(app, locator)` resolves an AX locator against a fresh app snapshot and
 returns `unique`, `ambiguous`, or `missing` with candidate summaries.
@@ -339,7 +356,7 @@ whose user-facing label is exposed as `AXDescription` can be waited on honestly.
 Timeouts return `success: false` with elapsed milliseconds and either the last
 observed readable state (`predicate_timeout`) or the last missing/ambiguous
 locator resolution (`target_unresolved_timeout`). This is a settled-state wait;
-`look(since:)` remains the coarse app/window change check.
+`look(since:)` checks the whole app once and does not wait.
 
 `wait_for_stability(app, condition)` polls full app observations rather than a
 single element value. The default `stable` condition succeeds after the tree and

@@ -155,7 +155,7 @@ export interface LookParams {
    */
   screenshot?: boolean;
   /**
-   * Snapshot id from a prior look response. Returns a coarse change check instead of a tree.
+   * The since token from a prior look response. Returns what changed in the app's windows since then instead of a tree. macOS only.
    */
   since?: string;
   /**

@@ -34,11 +34,11 @@ import { Axon } from "axon-cmd";
 const axon = await Axon.connect();          // health handshake; throws if the daemon is not ready
 const app = axon.app("Safari");
 
-await app.look();                           // remembers the snapshot id and the process it named
+await app.look();                           // remembers its since token and the process it named
 await app.click("checkout/submit");         // semantic names come from look
 await app.type("form/email", "ada@example.com");
 await app.waitForValue("status", { contains: "Done" });
-console.log(await app.changedSince());      // no argument: the handle knows its own snapshot
+console.log(await app.changedSince());      // macOS only; no argument: the handle has the token
 ```
 
 `Axon.connect` calls `health` first, so a script fails at connect with a clear reason rather than
@@ -53,10 +53,11 @@ an install whose daemon never answered.
 
 ## What the client holds, and what it does not
 
-An `App` handle holds exactly two pieces of state: the newest snapshot id that app produced, and
-the process id that snapshot named. The snapshot id is what makes `app.changedSince()` need no
-argument. The process id is what keeps a script bound to the app instance it observed, rather than
-re-resolving a name that may now match a different window or a relaunched process.
+An `App` handle holds exactly two pieces of state: the newest `since` token that app produced, and
+the process id its look named. The token is what makes `app.changedSince()` need no argument; read
+it as `app.lastSince`. The process id is what keeps a script bound to the app instance it observed,
+rather than re-resolving a name that may now match a different window or a relaunched process. If the
+app is relaunched, calls through the old handle fail; make a new one with `axon.app(...)`.
 
 Everything else belongs to the daemon:
 
@@ -64,12 +65,36 @@ Everything else belongs to the daemon:
   that the daemon polls behind. There is no retry loop in this package.
 - **Results are the daemon's.** `look` returns the raw structured snapshot; this client does not
   render the observation DSL that MCP and the CLI produce. `changedSince` likewise returns the
-  daemon's verdict unaltered, and that verdict currently compares only top-level window
-  signatures — a value change reports `changed: false`. Use `waitForValue` when you are waiting on
-  a specific element's value.
+  daemon's answer unaltered; see [What changed](#what-changed).
 - **A refusal is not an error.** A JSON-RPC error throws `AxonRpcError`, because the request never
   reached its tool. An action that was refused resolves normally with `refusal` on the result;
   deciding what to do about a policy refusal is the caller's job.
+- **Check `dispatchSuccess` after a click, not `success`.** `dispatchSuccess` says the action was
+  delivered. `success` also needs the daemon to have confirmed the effect, which it never can for a
+  click, so a click that worked still reports `success: false`. To learn what it did, use
+  `waitForValue`, or look again.
+
+### What changed
+
+`changedSince()` compares the app's windows now with the last `look()` or `changedSince()` on the
+same handle. The answer has one of these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `unchanged` | `true`: nothing compared is different |
+| `diff` | `added`, `removed` and `changed` elements; each change gives the element's `name`, the `field`, and its `from` and `to` |
+| `observation` | The whole app again, without a diff. `note` says why: `diff-exceeded-threshold` when more than half of the elements differ, `baseline-expired` when the daemon no longer has the earlier look, for example after it restarted |
+
+It compares every element's role, label, value, description, identifier, actions, editability and
+child count. It does not compare menu bars, focus, enabled state or frames. An element named after
+its own text, such as a display, can appear as one removed and one added rather than as changed.
+
+It always captures the whole app, so compare with a `look()` that did not set `childDepth`.
+To wait for a change instead of checking once, use `waitForValue` or
+`waitForStability({ condition: "changed" })`.
+
+Only the macOS daemon can do this. On Windows and Linux `look` returns no `since` token, and
+`changedSince()` throws.
 
 `axon.supports("navigate")` answers from the generated availability map, without a round trip, so a
 script can tell that a tool is absent on the connected platform before calling it. The daemon

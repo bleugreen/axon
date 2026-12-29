@@ -1,0 +1,34 @@
+{
+  "delivery": null,
+  "deliveryPolicy": "backgroundOnly",
+  "dispatch": {
+    "mechanism": null,
+    "success": false
+  },
+  "dispatchSuccess": false,
+  "message": "CGEventPost(kCGHIDEventTap) requires foreground delivery, which backgroundOnly forbids; retry this action with deliveryPolicy foregroundPermitted to allow it",
+  "refusal": {
+    "alsoRefused": [
+      {
+        "message": "macOS has no mechanism that delivers pointer input to one window without the window server's hit testing, so there is no verified window to bind it to",
+        "reason": "backgroundPixelUnsupported",
+        "rung": "pixel"
+      },
+      {
+        "message": "macOS delivers no window-bound mouse event to a process: CGEventPostToPid bypasses window-server hit testing, so a posted click or wheel event arrives with window number 0 and no window receives it (measured refused on safari-click-2026-08-16, chrome-click-2026-08-16, electron-click-2026-08-16, AxonAcceptanceTarget-click-2026-08-16, and AxonAcceptanceWebView-click-2026-08-16)",
+        "reason": "backgroundPixelUnsupported",
+        "rung": "application"
+      }
+    ],
+    "capability": "globalInput",
+    "message": "CGEventPost(kCGHIDEventTap) requires foreground delivery, which backgroundOnly forbids; retry this action with deliveryPolicy foregroundPermitted to allow it",
+    "reason": "foregroundNotPermitted",
+    "requiredRung": "foreground"
+  },
+  "strategy": "refused",
+  "success": false,
+  "verification": {
+    "reason": "CGEventPost(kCGHIDEventTap) requires foreground delivery, which backgroundOnly forbids; retry this action with deliveryPolicy foregroundPermitted to allow it",
+    "verified": false
+  }
+}

@@ -117,7 +117,7 @@ const app = axon.app("Safari");
 await app.look();
 await app.click("checkout/submit");
 await app.waitForValue("status", { contains: "Done" });
-console.log(await app.changedSince());
+console.log(await app.changedSince());      // macOS only
 ```
 
 ```python
@@ -129,7 +129,7 @@ app = axon.app("Safari")
 app.look()
 app.click("checkout/submit")
 app.wait_for_value("status", contains="Done")
-print(app.changed_since())
+print(app.changed_since())                  # macOS only
 ```
 
 A script like this is how a workflow repeats. It can branch, retry, and be reviewed like any other
