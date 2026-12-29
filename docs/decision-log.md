@@ -179,6 +179,16 @@ on its bar restarts the lineage at `status` instead: `status/stream-deck/prefere
 what they were. A status item with no text of its own falls back to the application's name, because
 that is what a person calls an image-only status item.
 
+## Recording and Replay (2026-12-28)
+
+Decision: Axon is a daemon and the `axon-cmd` SDK for agents driving unattended computers, and a repeatable workflow is a script against the SDK. The daemon does not record, replay, heal, or store actions, and there is no `.axn` format or editor. This replaces the decision under "Action Batches and `.axn` Files" above, and ships as the breaking 0.5.0.
+
+The product's user is an agent on a machine with nobody at it. Recording presumes a person demonstrating with the mouse, which is the case the product is not for, and the project's owner had never successfully recorded and replayed anything. A script can branch, retry, and be reviewed; a recorded artifact cannot. The global keyboard and mouse observers on macOS, Windows, and X11 existed only for recording, so they go with it.
+
+Three smaller changes were ruled out. Making the editor cross-platform is a large UI project for a feature its owner never used. Deleting only the editor and freezing the rest leaves a half-feature that still costs tests, tool-surface entries, and a privacy-sensitive input hook. Keeping replay for hand-written files is a second way to express a workflow beside the SDK.
+
+The cost is accepted: a person can no longer demonstrate a task and have it captured, and tools that 0.4.0 published are gone. Revisit this if a real user, human or agent, needs demonstration capture that a script cannot express, with a concrete case in hand.
+
 ## Deferred Design Notes
 
 These are not blocking questions. They are details that should be decided when implementation reaches the relevant layer.

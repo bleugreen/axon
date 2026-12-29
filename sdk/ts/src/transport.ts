@@ -37,7 +37,7 @@ export interface SocketTransportOptions {
  * or is in trouble.
  */
 export const longRunningMethods: ReadonlySet<string> =
-  new Set(["run", "wait_for_value", "wait_for_stability"]);
+  new Set(["wait_for_value", "wait_for_stability"]);
 
 export const defaultSocketPath = (): string => {
   if (process.env.AXON_SOCKET_PATH) return process.env.AXON_SOCKET_PATH;

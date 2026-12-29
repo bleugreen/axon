@@ -735,7 +735,7 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    /// The service produces exactly the shapes shell-v1 pins, from the scenarios they describe.
+    /// The service produces exactly the shapes shell-v2 pins, from the scenarios they describe.
     #[test]
     fn the_service_answers_with_the_pinned_shell_fixtures() {
         let undetermined = Fake {

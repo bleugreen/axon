@@ -62,12 +62,9 @@ For source-checkout development against `.build/debug/axon`, TCC trust can be in
 
 ## Stability Contracts
 
-Two shapes are intended as durable contracts. Changes to either need a deliberate decision, ideally captured in [docs/decision-log.md](docs/decision-log.md):
+**The JSON-RPC socket protocol** is intended as a durable contract: method names, parameter shapes, and error envelopes. The CLI, the MCP facade, and the `axon-cmd` SDKs are all clients of this protocol; downstream tools may be too. Changes to it need a deliberate decision, ideally captured in [docs/decision-log.md](docs/decision-log.md).
 
-- **The JSON-RPC socket protocol.** Method names, parameter shapes, and error envelopes. The CLI and MCP facade are both clients of this protocol; downstream tools may be too.
-- **The `.axn` file format.** A `.axn` file is a saved axn artifact — `{ version, actions: [{ tool, ...args }] }`. New tools must keep their axn file arguments backward compatible with existing recorded files; removing or renaming a tool breaks playback.
-
-Implementation details below those two surfaces — the snapshot internals, locator scoring, the observer layer — are free to evolve.
+Implementation details below that surface — the snapshot internals, locator scoring, the observer layer — are free to evolve.
 
 ## Tests
 
@@ -75,7 +72,7 @@ Implementation details below those two surfaces — the snapshot internals, loca
 - Integration tests exercise real AX behavior against fixture apps where possible.
 - Manual smoke tests against Finder, System Settings, and a browser are useful for verifying observer and screenshot behavior.
 
-Add tests with the change. New tools, locator features, and axn run behavior should ship with unit coverage against fixture trees.
+Add tests with the change. New tools and locator features should ship with unit coverage against fixture trees.
 
 ## Reporting Issues
 
@@ -83,7 +80,7 @@ File bugs at the GitHub repo. Useful info:
 
 - `axon status` output
 - macOS version and target app (bundle id helps a lot)
-- The minimal sequence of tool calls or `.axn` file that reproduces the issue
+- The minimal sequence of tool calls, or an `axon-cmd` script, that reproduces the issue
 - If applicable, a redacted snapshot from `axon snapshot <app>` showing what the tree looked like
 
 Accessibility behavior varies enormously by app, so a concrete reproduction is often the difference between a one-line fix and a wild goose chase.
@@ -95,6 +92,6 @@ Before proposing a substantial new feature, skim [docs/design.md](docs/design.md
 - AX-native primitives over event-faking
 - Honest dispatch-vs-goal results over optimistic success
 - Composing existing tools over inventing new control-flow surfaces
-- Recordable, human-readable artifacts over opaque session state
+- Workflows as readable `axon-cmd` scripts over state stored in the daemon
 
 When in doubt, the existing tool surface is usually the right place to land new capability rather than a parallel layer above it.

@@ -7,9 +7,6 @@ use crate::{
     screencast::{CaptureError, INTERACTIVE_TIMEOUT, ScreenCapture, ScreenCastActor},
     x11::{X11Session, coordinate},
 };
-
-#[path = "global_input.rs"]
-mod global_input;
 use atspi::{
     CoordType, ObjectRefOwned, State,
     proxy::{
@@ -26,11 +23,8 @@ use atspi::{
 };
 use axon_core::{
     AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, GlobalInputObserver, KeyboardIntent, Node, Observation,
-    ObserverQuiescence, PlatformBackend, RecordedAppIdentity, RecordedElementEvidence,
-    RecordedFocusedEvidence, RecordedInputEvent, RecordedPoint, RecordedSettleEvidence,
-    RecordedTargetEvidence, RecordingEvidenceProvider, RecordingScope, Rect, Screenshot, Snapshot,
-    SnapshotHandle, Window, reason,
+    ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation, PlatformBackend, Rect,
+    Screenshot, Snapshot, SnapshotHandle, Window, reason,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -97,25 +91,12 @@ const NO_WINDOW_MANAGER: &str = "this X11 session has no EWMH-capable window man
      foreground application can be neither read nor activated";
 const NO_XTEST: &str = "this X server does not provide the XTEST extension, so there is no way to \
      post synthetic input to it";
-const NO_RECORD: &str = "this X server does not provide the RECORD extension, so there is no way \
-     to observe input this daemon did not send";
-const WAYLAND_OBSERVATION: &str = "this is a Wayland session: the compositor delivers input only \
-     to the surface it is aimed at, and there is no listen-only global input protocol to ask it \
-     for the rest -- by design rather than by omission";
-
-/// How far out from a recorded event this backend looks for something worth naming.
-///
-/// Much shallower than a capture walk, and deliberately so: this runs once per pointer event, at
-/// event time, against providers answering across D-Bus at up to [`CALL_TIMEOUT`] each. Shared core
-/// only needs the actionable ancestry near the hit; it re-resolves whatever it is given against a
-/// full snapshot afterwards.
-const RECORDED_ANCESTRY: usize = 6;
 
 /// How far a descent through the accessibility tree towards a point may go.
 ///
 /// `GetAccessibleAtPoint` answers with a direct child rather than the deepest hit, so reaching a
 /// leaf means asking repeatedly. A provider that answers with itself, or with a cycle, would
-/// otherwise loop here at event time.
+/// otherwise loop here without end.
 const MAX_POINT_DESCENT: usize = MAX_DEPTH;
 
 type Reply<T> = mpsc::Sender<Result<T, BackendError>>;
@@ -132,22 +113,11 @@ enum Command {
     Set(SnapshotHandle, String, Reply<()>),
     Focus(SnapshotHandle, Reply<()>),
     Toolkit(String, Reply<Option<pixel::Toolkit>>),
-    /// Recording evidence: what the interface looked like at one screen point.
-    ///
-    /// Answered on this actor rather than on an accessibility-bus connection of the observer's
-    /// own, because one native worker per process is the discipline this crate is built on. The
-    /// observer holds a clone of this channel and asks at event time, which is the only time the
-    /// answer is true.
+    /// The deepest element at a screen point, for `hitTest`.
     ///
     /// The process comes with the point because AT-SPI cannot supply it: the bus exposes no
     /// stacking order, so choosing between two applications whose windows both cover a point would
-    /// be a guess here. X11 answers it as a fact, and the observer asks X11 first.
-    PointEvidence(u32, (f64, f64), Reply<Option<RecordedTargetEvidence>>),
-    /// Recording evidence: the focused element and the complete value `setValue` authoring needs.
-    FocusedEvidence(u32, Reply<Option<RecordedFocusedEvidence>>),
-    /// Recording evidence: the application a process owns, named as `enumerate` names it.
-    RecordedIdentity(u32, Reply<Option<RecordedAppIdentity>>),
-    /// The deepest element at a screen point, for `hitTest`.
+    /// be a guess here. X11 answers it as a fact, and [`LinuxBackend::process_at`] asks X11 first.
     Hit(u32, (f64, f64), Reply<Option<Node>>),
     Extents(SnapshotHandle, Reply<Option<Rect>>),
 }
@@ -280,7 +250,6 @@ struct SessionFacts {
     window_manager: bool,
     screenshot_windows: bool,
     xtest: bool,
-    record: bool,
 }
 
 /// Why global input cannot be delivered in this session, or `None` when it can.
@@ -307,34 +276,6 @@ fn input_restriction(facts: SessionFacts) -> Option<&'static str> {
     }
     if !facts.xtest {
         return Some(NO_XTEST);
-    }
-    None
-}
-
-/// Why this session cannot observe global input, or `None` when it can.
-///
-/// Pure, and separated from the probing, for the same reason [`input_restriction`] is: a server
-/// without RECORD is something no ordinary desktop and no CI lane produces by accident, and the
-/// decision has to be tested somewhere it can be arranged.
-///
-/// Wayland outranks everything, and it is not redundant with the rest. Mutter under Wayland runs
-/// XWayland, which answers as a complete X server and does provide RECORD -- and records only what
-/// reaches XWayland's own clients. A Wayland-native application's input never appears there at all,
-/// so an observer that trusted the extension check would record a session that looks empty while
-/// the user works.
-///
-/// A window manager is deliberately *not* required. Without one a recording still captures
-/// keystrokes and clicks; what it loses is the ability to name the application under a point, which
-/// costs the click its semantic target and not the recording its existence.
-fn observation_restriction(facts: SessionFacts) -> Option<(&'static str, &'static str)> {
-    if facts.wayland {
-        return Some((reason::WAYLAND_RESTRICTED, WAYLAND_OBSERVATION));
-    }
-    if !facts.x_display {
-        return Some((reason::NO_X_DISPLAY, NO_X_DISPLAY));
-    }
-    if !facts.record {
-        return Some((reason::NO_RECORD_EXTENSION, NO_RECORD));
     }
     None
 }
@@ -383,7 +324,6 @@ fn session_facts() -> SessionFacts {
             .as_ref()
             .is_some_and(X11Session::supports_screenshot_capture),
         xtest: x11.as_ref().is_some_and(X11Session::supports_xtest),
-        record: x11.as_ref().is_some_and(X11Session::supports_record),
     }
 }
 
@@ -424,14 +364,6 @@ fn screenshot_provider(facts: SessionFacts) -> ScreenshotProvider {
 }
 
 pub struct LinuxBackend {
-    /// The recording seam. Held for the process's lifetime rather than built per session, because
-    /// it owns a clone of the AT-SPI actor's command channel and that channel is what lets it read
-    /// evidence at event time without opening a second accessibility-bus connection.
-    ///
-    /// Declared before `tx`, and that ordering is the whole reason it is an `Option`: fields drop
-    /// in declaration order, so this releases its threads and its clone of the channel while the
-    /// actor is still there to answer, rather than after the channel has closed underneath it.
-    global_input: Option<global_input::LinuxGlobalInputObserver>,
     tx: mpsc::Sender<Command>,
     input: InputSession,
     screenshot: ScreenshotProvider,
@@ -443,10 +375,6 @@ pub struct LinuxBackend {
     /// and still refuse synthetic input, so borrowing the delivery provider's connection would
     /// refuse a hit test for a reason that has nothing to do with hit testing.
     lookup: Option<Box<X11Session>>,
-    /// Why this session cannot observe global input, or `None` when it can. Decided once from the
-    /// same facts every other provider is chosen from, so the capability census, the preflight,
-    /// and a `recording.start` that reached the observer cannot disagree.
-    observation: Option<(&'static str, &'static str)>,
     /// Why a screen point cannot be resolved to an element, or `None` when it can.
     point_lookup: Option<(&'static str, &'static str)>,
     /// AT-SPI identity to process id, read on demand and refreshed when stale or missed.
@@ -454,20 +382,11 @@ pub struct LinuxBackend {
     identities_read: Option<Instant>,
 }
 
-/// The typed refusal a caller is owed when this session cannot observe global input.
+/// The typed refusal a caller is owed when this session cannot name what is under a point.
 ///
 /// A `CapabilityReason` rather than a bare `Capability`, so the specific reason survives to the
-/// wire as `data.code`: a caller that only learned "unavailable" could not tell a Wayland session,
-/// where the answer is permanent, from an X server started without RECORD, where it is an option.
-fn observation_refusal(code: &'static str, reason: &'static str) -> BackendError {
-    BackendError::CapabilityReason {
-        capability: Capability::ObserveGlobalInput,
-        code,
-        reason: reason.into(),
-        diagnostic: None,
-    }
-}
-
+/// wire as `data.code`: a caller that only learned "unavailable" could not tell a Wayland session
+/// from one with no X display.
 fn point_lookup_refusal(code: &'static str, reason: &'static str) -> BackendError {
     BackendError::CapabilityReason {
         capability: Capability::HitTest,
@@ -513,13 +432,11 @@ impl LinuxBackend {
         let facts = session_facts();
         let point_lookup = point_lookup_restriction(facts);
         Ok(Self {
-            global_input: Some(global_input::LinuxGlobalInputObserver::new(tx.clone())),
             lookup: point_lookup
                 .is_none()
                 .then(X11Session::connect)
                 .flatten()
                 .map(Box::new),
-            observation: observation_restriction(facts),
             point_lookup,
             tx,
             input: input_session(facts),
@@ -585,12 +502,6 @@ impl LinuxBackend {
         }
     }
 
-    fn observer(&mut self) -> &mut global_input::LinuxGlobalInputObserver {
-        self.global_input
-            .as_mut()
-            .expect("the global input observer lives as long as the backend")
-    }
-
     /// Which process owns whatever is under a screen point, or the reason this session cannot say.
     pub(crate) fn process_at(&self, point: (f64, f64)) -> Result<Option<u32>, BackendError> {
         if let Some((code, reason)) = self.point_lookup {
@@ -643,7 +554,6 @@ impl PlatformBackend for LinuxBackend {
             Capability::ReadValue,
             Capability::SetValue,
             Capability::Focus,
-            Capability::SerializeHistory,
         ];
         let unavailable = [(
             Capability::ObserveChanges,
@@ -657,18 +567,13 @@ impl PlatformBackend for LinuxBackend {
             usable: false,
             restriction: Some("AT-SPI has no portable delta-scroll operation".into()),
         };
-        // These two are facts about the running session, like synthetic input below, and each is
-        // asked separately because they are separate questions: observing input needs RECORD,
-        // naming what is under a point needs a display, and neither needs the other.
-        let session_dependent = [
-            (Capability::ObserveGlobalInput, self.observation),
-            (Capability::HitTest, self.point_lookup),
-        ]
-        .map(|(capability, restriction)| CapabilityInfo {
-            capability,
-            usable: restriction.is_none(),
-            restriction: restriction.map(|(_, reason)| reason.to_string()),
-        });
+        // A fact about the running session, like synthetic input below, and asked separately from
+        // it: naming what is under a point needs a display and nothing to post with.
+        let hit_test = CapabilityInfo {
+            capability: Capability::HitTest,
+            usable: self.point_lookup.is_none(),
+            restriction: self.point_lookup.map(|(_, reason)| reason.to_string()),
+        };
         // Synthetic input is the one pair whose availability is a fact about the running session
         // rather than about this build, and the same answer decides both the health document and
         // the dispatch ladder.
@@ -698,8 +603,7 @@ impl PlatformBackend for LinuxBackend {
                     }),
             )
             .chain(input)
-            .chain(session_dependent)
-            .chain([scroll, screenshot])
+            .chain([hit_test, scroll, screenshot])
             .collect())
     }
     fn enumerate_applications(&self) -> Result<Vec<Application>, BackendError> {
@@ -808,12 +712,6 @@ impl PlatformBackend for LinuxBackend {
             ScreenshotProvider::Unavailable(_) => unreachable!(),
         }
     }
-    fn global_input_observer(&mut self) -> Result<&mut dyn GlobalInputObserver, BackendError> {
-        match self.observation {
-            Some((code, reason)) => Err(observation_refusal(code, reason)),
-            None => Ok(self),
-        }
-    }
     fn hit_test(&mut self, point: (f64, f64)) -> Result<Option<Node>, BackendError> {
         let Some(pid) = self.process_at(point)? else {
             return Ok(None);
@@ -865,88 +763,6 @@ impl PlatformBackend for LinuxBackend {
     fn move_pointer(&mut self, to: (f64, f64)) -> Result<bool, BackendError> {
         self.x11(Capability::PointerInput)?.warp_pointer(to)?;
         Ok(true)
-    }
-}
-impl GlobalInputObserver for LinuxBackend {
-    fn start(&mut self, scope: &RecordingScope) -> Result<(), BackendError> {
-        // Refused here as well as at the route's preflight, because shared core's
-        // `UserActionRecorder::start_with_redaction` calls this method directly and a session that
-        // cannot observe must not get as far as opening a recording it would have to abandon.
-        if let Some((code, reason)) = self.observation {
-            return Err(observation_refusal(code, reason));
-        }
-        // Read here, on the backend, because it already holds a connection to the display. The
-        // observer would otherwise open one of its own beside the two RECORD needs.
-        let keyboard = self
-            .lookup
-            .as_ref()
-            .ok_or_else(|| observation_refusal(reason::NO_X_DISPLAY, NO_X_DISPLAY))?
-            .keyboard_layout()?;
-        self.observer().start(scope, keyboard)
-    }
-
-    fn poll(&mut self, timeout: Duration) -> Result<Vec<RecordedInputEvent>, BackendError> {
-        self.observer().poll(timeout)
-    }
-
-    fn stop(&mut self) -> Result<(), BackendError> {
-        self.observer().stop()
-    }
-
-    fn is_recording(&self) -> bool {
-        self.global_input
-            .as_ref()
-            .is_some_and(global_input::LinuxGlobalInputObserver::is_recording)
-    }
-}
-
-impl ObserverQuiescence for LinuxBackend {
-    fn quiesce_global_input(&mut self) {
-        self.observer().quiesce();
-    }
-}
-
-/// How a recorded application is asked for again, when core needs a fresh capture of it.
-///
-/// The process id leads because it is the only identity that cannot go ambiguous mid-session, and
-/// `select` matches on it alone when it is present. The name follows for the case where no pid was
-/// read, and matches applications the way `look` matches them.
-fn recorded_app_query(app: &RecordedAppIdentity) -> AppQuery {
-    AppQuery {
-        process_id: app.process_id,
-        name: (!app.name.is_empty()).then(|| app.name.clone()),
-        identifier: None,
-    }
-}
-
-impl RecordingEvidenceProvider for LinuxBackend {
-    fn read_focused(&mut self) -> Result<Option<RecordedFocusedEvidence>, BackendError> {
-        let Some(pid) = self
-            .lookup
-            .as_ref()
-            .and_then(|session| session.active_window_pid().ok().flatten())
-        else {
-            return Ok(None);
-        };
-        self.ask(|r| Command::FocusedEvidence(pid, r))
-    }
-
-    fn capture_snapshot(
-        &mut self,
-        app: &RecordedAppIdentity,
-    ) -> Result<Option<Snapshot>, BackendError> {
-        // A capture that fails is not a recording that fails. By the time shared core resolves a
-        // click, the window it landed in may be gone -- a menu that closed, a dialog that was
-        // dismissed -- and `None` is the seam that says so: the action is kept and authored
-        // against its point rather than taking the whole session down with it.
-        Ok(PlatformBackend::capture(self, &recorded_app_query(app)).ok())
-    }
-
-    fn settle(&mut self, _: usize, _: &str) -> Result<RecordedSettleEvidence, BackendError> {
-        // A no-op, exactly as it is on macOS and Windows. Shared core calls this to preserve
-        // ordering around an appended group; inventing a per-platform settle observation is a
-        // separate decision from making a platform record at all, and this issue does not take it.
-        Ok(RecordedSettleEvidence::default())
     }
 }
 
@@ -1460,15 +1276,6 @@ impl Actor {
                 Command::Extents(h, r) => {
                     let _ = r.send(self.extents(&h).await);
                 }
-                Command::PointEvidence(pid, point, r) => {
-                    let _ = r.send(self.point_evidence(pid, point).await);
-                }
-                Command::FocusedEvidence(pid, r) => {
-                    let _ = r.send(self.focused_evidence(pid).await);
-                }
-                Command::RecordedIdentity(pid, r) => {
-                    let _ = r.send(self.recorded_identity(pid).await);
-                }
                 Command::Hit(pid, point, r) => {
                     let _ = r.send(self.hit(pid, point).await);
                 }
@@ -1558,7 +1365,7 @@ impl Actor {
     /// process query compares process identities first and reads the name of the match alone; a
     /// name query skips an unreadable application and reports the failure only when nothing else
     /// matched exactly, since the unreadable one might then have been the answer. Failing the whole
-    /// lookup on the first slow provider made every recorded click while it was slow disappear.
+    /// lookup on the first slow provider would hide the application that was asked for.
     async fn select(&self, q: &AppQuery) -> Result<Option<(ObjectRefOwned, String)>, BackendError> {
         let identities = if q.process_id.is_some() {
             self.identities().await?
@@ -1896,17 +1703,17 @@ impl Actor {
                         .await?,
                 );
             }
-            // The naming fields come from the same mapping recording evidence is built from, so a
-            // recorded target is matched against a capture that describes the element in the same
-            // words.
-            let described = crate::recording::ElementDescription {
-                role,
-                name,
-                description,
-                identifier: identity(&object),
-                actions,
-            };
             Ok(Node {
+                role,
+                subrole: None,
+                // AT-SPI publishes one name where this project has both a title and a label.
+                name: name.clone(),
+                title: None,
+                label: name,
+                description,
+                identifier: Some(identity(&object)),
+                actions,
+                checked: None,
                 value,
                 frame,
                 editable,
@@ -1919,7 +1726,6 @@ impl Actor {
                     depth_limit_reached,
                     dropped > 0,
                 ),
-                ..described.into_node()
             })
         })
     }
@@ -2068,45 +1874,19 @@ impl Actor {
         }
     }
 
-    // -- recording evidence and point lookup ---------------------------------------------------
+    // -- point lookup --------------------------------------------------------------------------
 
-    /// The application a process owns, together with the identity a recording names it by.
-    ///
-    /// The name and not a bus address, because `UserActionRecorder::target` writes
-    /// `bundle_identifier.unwrap_or(name)` into the artifact's `app` field and replay resolves an
-    /// `AppQuery` against it. A recorded action has to call an application what `look` calls it;
-    /// axn/207 was exactly this divergence on macOS, where capture handed a resolver comparing
-    /// process ids a bundle identifier and every recording came back with nothing in it.
-    ///
-    /// `bundle_identifier` stays `None`, and that is a statement rather than an omission: this
-    /// backend has no durable application identity to put there. It spells one as an AT-SPI
-    /// identity, which is a unique bus name and a per-session object path, and names one by
-    /// whatever the toolkit publishes as the application name. Minting a third here would produce
-    /// artifacts that resolve against nothing else in the daemon.
-    async fn recorded_application(
+    /// The root object of the application a process owns.
+    async fn application_of_process(
         &self,
         pid: u32,
-    ) -> Result<Option<(ObjectRefOwned, RecordedAppIdentity)>, BackendError> {
+    ) -> Result<Option<ObjectRefOwned>, BackendError> {
         let query = AppQuery {
             process_id: Some(pid),
             name: None,
             identifier: None,
         };
-        Ok(self.select(&query).await?.map(|(object, name)| {
-            let app = RecordedAppIdentity {
-                name,
-                bundle_identifier: None,
-                process_id: Some(pid),
-            };
-            (object, app)
-        }))
-    }
-
-    async fn recorded_identity(
-        &self,
-        pid: u32,
-    ) -> Result<Option<RecordedAppIdentity>, BackendError> {
-        Ok(self.recorded_application(pid).await?.map(|(_, app)| app))
+        Ok(self.select(&query).await?.map(|(object, _)| object))
     }
 
     async fn state_of(&self, object: &ObjectRefOwned) -> Option<atspi::StateSet> {
@@ -2117,144 +1897,6 @@ impl Actor {
         .await
         .ok()?;
         timeout("state", proxy.get_state()).await.ok()
-    }
-
-    async fn name_of(&self, object: &ObjectRefOwned) -> Option<String> {
-        let proxy = timeout(
-            "accessible proxy",
-            object.as_accessible_proxy(&self.connection),
-        )
-        .await
-        .ok()?;
-        timeout("name", proxy.name())
-            .await
-            .ok()
-            .filter(|name| !name.is_empty())
-    }
-
-    /// The centre of an element on screen, for the point a recording falls back to.
-    async fn centre_of(&self, object: &ObjectRefOwned) -> Option<RecordedPoint> {
-        let proxy = timeout(
-            "accessible proxy",
-            object.as_accessible_proxy(&self.connection),
-        )
-        .await
-        .ok()?;
-        let component = timeout(
-            "component interface",
-            timeout("interfaces", proxy.proxies())
-                .await
-                .ok()?
-                .component(),
-        )
-        .await
-        .ok()?;
-        let (x, y, width, height) = timeout("extents", component.get_extents(CoordType::Screen))
-            .await
-            .ok()?;
-        (width > 0 && height > 0).then(|| RecordedPoint {
-            x: f64::from(x) + f64::from(width) / 2.0,
-            y: f64::from(y) + f64::from(height) / 2.0,
-        })
-    }
-
-    /// One element, described in the portable terms a recording is made of.
-    ///
-    /// Native references never cross this boundary: everything here is a string a fresh capture of
-    /// the same interface could be matched against, which is what lets a recorded target be
-    /// re-resolved later against a tree this one knows nothing about.
-    async fn element_evidence(
-        &self,
-        object: &ObjectRefOwned,
-        window_title: Option<&str>,
-    ) -> RecordedElementEvidence {
-        self.describe(object).await.into_evidence(window_title)
-    }
-
-    /// The properties an element is identified by, read the way `node` reads them.
-    ///
-    /// Never its value: see [`crate::recording::ElementDescription::into_evidence`] for why a
-    /// candidate does not carry one, and [`Self::focused_value`] for where the value a recording
-    /// does need is read. A provider that will not answer leaves only the identifier, which is
-    /// still enough for an evidence record that authors as a point.
-    async fn describe(&self, object: &ObjectRefOwned) -> crate::recording::ElementDescription {
-        let mut described = crate::recording::ElementDescription {
-            identifier: identity(object),
-            ..Default::default()
-        };
-        let Ok(proxy) = timeout(
-            "accessible proxy",
-            object.as_accessible_proxy(&self.connection),
-        )
-        .await
-        else {
-            return described;
-        };
-        described.role = timeout("role", proxy.get_role_name())
-            .await
-            .unwrap_or_default();
-        described.name = timeout("name", proxy.name())
-            .await
-            .ok()
-            .filter(|name| !name.is_empty());
-        described.description = timeout("description", proxy.description())
-            .await
-            .ok()
-            .filter(|description| !description.is_empty());
-        if let Ok(proxies) = timeout("interfaces", proxy.proxies()).await
-            && let Ok(action) = timeout("action interface", proxies.action()).await
-        {
-            described.actions = timeout("actions", action.get_actions())
-                .await
-                .map(|actions| actions.into_iter().map(|action| action.name).collect())
-                .unwrap_or_default();
-        }
-        described
-    }
-
-    /// The complete text of the focused element, which is what a `setValue` is authored from, or
-    /// `None` to have the burst authored as keystrokes.
-    ///
-    /// Read when a typed burst is flushed, the same moment shared core captures the snapshot that
-    /// burst's target is resolved against. Through the Text interface, as `node` reads a value --
-    /// but only from an element exposing `EditableText`, the interface [`Self::set`] writes through,
-    /// for the reason [`crate::recording::authors_value`] gives.
-    ///
-    /// Never read from a sensitive element. The rule the observer sensitivity contract states is
-    /// that a credential is never *read*, not that it is read and then dropped -- see
-    /// `axon_core::evidence_value`, which states the same rule where the read is synchronous.
-    async fn focused_value(&self, object: &ObjectRefOwned, sensitive: bool) -> Option<String> {
-        if sensitive {
-            return None;
-        }
-        let proxy = timeout(
-            "accessible proxy",
-            object.as_accessible_proxy(&self.connection),
-        )
-        .await
-        .ok()?;
-        let proxies = timeout("interfaces", proxy.proxies()).await.ok()?;
-        let editable = timeout("editable text interface", proxies.editable_text())
-            .await
-            .is_ok();
-        if !crate::recording::authors_value(sensitive, editable) {
-            return None;
-        }
-        let text = timeout("text interface", proxies.text()).await.ok()?;
-        timeout("text", text.get_text(0, -1)).await.ok()
-    }
-
-    /// The ancestry a recording carries, nearest first, capped at [`RECORDED_ANCESTRY`].
-    async fn ancestry_evidence(
-        &self,
-        chain: &[ObjectRefOwned],
-        window_title: Option<&str>,
-    ) -> Vec<RecordedElementEvidence> {
-        let mut candidates = Vec::new();
-        for object in chain.iter().rev().take(RECORDED_ANCESTRY) {
-            candidates.push(self.element_evidence(object, window_title).await);
-        }
-        candidates
     }
 
     /// The application's top-level windows, the one that says it is active first.
@@ -2281,12 +1923,11 @@ impl Actor {
 
     /// The chain from a top-level window down to the deepest element at a screen point.
     ///
-    /// Window first and leaf last, because shared core resolves the nearest *actionable* ancestor
-    /// and needs what is above the leaf to do it.
+    /// Window first and leaf last.
     ///
     /// `GetAccessibleAtPoint` answers with a direct child rather than the deepest hit, so reaching
     /// a leaf means asking repeatedly until the provider stops descending. Screen coordinates are
-    /// asked for first because that is the frame the event arrived in; a provider that answers only
+    /// asked for first because that is the frame the point arrived in; a provider that answers only
     /// in window coordinates -- the AT-SPI proxies' own documentation warns that some do -- is
     /// asked again relative to the window it is in rather than being written off.
     async fn point_chain(&self, root: &ObjectRefOwned, point: (f64, f64)) -> Vec<ObjectRefOwned> {
@@ -2358,121 +1999,8 @@ impl Actor {
         .filter(|child| !child.is_null())
     }
 
-    /// The chain from a top-level window down to whatever holds focus, window first.
-    ///
-    /// **AT-SPI has no query for the focused element.** There is no equivalent of macOS's
-    /// `AXFocusedUIElement` or of UI Automation's `GetFocusedElement`; the only mechanisms the bus
-    /// offers are the focus *event* an assistive technology subscribes to, which this backend's
-    /// actor cannot service while it is answering commands, and asking objects whether they say
-    /// they are focused. So this searches, depth first, from the active window outwards.
-    ///
-    /// Bounded by the same node and depth limits a capture walk uses, because it is the same kind
-    /// of walk over the same trees, and pruned by what a provider says is on screen: a subtree
-    /// nobody can see holds nothing the user just typed into.
-    async fn focus_chain(&self, root: &ObjectRefOwned) -> Vec<ObjectRefOwned> {
-        let mut budget = MAX_NODES;
-        let mut stack: Vec<Vec<ObjectRefOwned>> = self
-            .frames(root)
-            .await
-            .into_iter()
-            .rev()
-            .map(|frame| vec![frame])
-            .collect();
-        while let Some(chain) = stack.pop() {
-            if budget == 0 {
-                break;
-            }
-            budget -= 1;
-            let Some(object) = chain.last() else { continue };
-            let state = self.state_of(object).await;
-            if state
-                .as_ref()
-                .is_some_and(|state| state.contains(State::Focused))
-            {
-                return chain;
-            }
-            // Pruned only on a positive statement that this subtree is off screen. A provider that
-            // answered nothing at all is descended into rather than written off, because losing a
-            // subtree here means transcribing a password as plain text further up.
-            if state.as_ref().is_some_and(|state| {
-                !state.contains(State::Showing) && !state.contains(State::Visible)
-            }) {
-                continue;
-            }
-            if chain.len() >= MAX_DEPTH {
-                continue;
-            }
-            let (children, _) = published(self.children(object).await.unwrap_or_default());
-            for child in children.into_iter().rev() {
-                let mut next = chain.clone();
-                next.push(child);
-                stack.push(next);
-            }
-        }
-        Vec::new()
-    }
-
-    async fn point_evidence(
-        &self,
-        pid: u32,
-        point: (f64, f64),
-    ) -> Result<Option<RecordedTargetEvidence>, BackendError> {
-        let Some((root, app)) = self.recorded_application(pid).await? else {
-            return Ok(None);
-        };
-        let chain = self.point_chain(&root, point).await;
-        let window_title = match chain.first() {
-            Some(frame) => self.name_of(frame).await,
-            None => None,
-        };
-        // A lookup that found nothing is not a failed recording. The event still happened, and an
-        // evidence record carrying only its application and point still authors as a point target,
-        // which is what shared core falls back to anyway when no candidate resolves.
-        Ok(Some(RecordedTargetEvidence {
-            candidates: self
-                .ancestry_evidence(&chain, window_title.as_deref())
-                .await,
-            app,
-            point: RecordedPoint {
-                x: point.0,
-                y: point.1,
-            },
-        }))
-    }
-
-    async fn focused_evidence(
-        &self,
-        pid: u32,
-    ) -> Result<Option<RecordedFocusedEvidence>, BackendError> {
-        let Some((root, app)) = self.recorded_application(pid).await? else {
-            return Ok(None);
-        };
-        let chain = self.focus_chain(&root).await;
-        let Some(focused) = chain.last().cloned() else {
-            return Ok(None);
-        };
-        let window_title = match chain.first() {
-            Some(frame) => self.name_of(frame).await,
-            None => None,
-        };
-        let candidates = self
-            .ancestry_evidence(&chain, window_title.as_deref())
-            .await;
-        let sensitive = candidates.first().is_some_and(|nearest| nearest.sensitive);
-        Ok(Some(RecordedFocusedEvidence {
-            value: self.focused_value(&focused, sensitive).await,
-            target: RecordedTargetEvidence {
-                app,
-                // The centre of the focused element, so the point fallback a sensitive or
-                // unresolvable field lands on is somewhere a replay could actually click.
-                point: self.centre_of(&focused).await.unwrap_or_default(),
-                candidates,
-            },
-        }))
-    }
-
     async fn hit(&self, pid: u32, point: (f64, f64)) -> Result<Option<Node>, BackendError> {
-        let Some((root, _)) = self.recorded_application(pid).await? else {
+        let Some(root) = self.application_of_process(pid).await? else {
             return Ok(None);
         };
         let chain = self.point_chain(&root, point).await;
@@ -2817,7 +2345,6 @@ mod tests {
     }
 
     const USABLE: SessionFacts = SessionFacts {
-        record: true,
         wayland: false,
         x_display: true,
         window_manager: true,
@@ -2895,64 +2422,6 @@ mod tests {
         );
     }
 
-    /// Observation asks for different facts than delivery does, and the difference is not cosmetic:
-    /// a session with no window manager and no XTEST can still record everything the user types.
-    #[test]
-    fn observation_needs_a_display_and_record_and_nothing_else_x11_offers() {
-        assert_eq!(observation_restriction(USABLE), None);
-        assert_eq!(
-            observation_restriction(SessionFacts {
-                window_manager: false,
-                xtest: false,
-                ..USABLE
-            }),
-            None,
-            "a session that cannot post input can still watch it"
-        );
-        assert_eq!(
-            observation_restriction(SessionFacts {
-                x_display: false,
-                ..USABLE
-            }),
-            Some((reason::NO_X_DISPLAY, NO_X_DISPLAY))
-        );
-        // The Xvfb lane checks this against a real server rather than trusting the read; here the
-        // decision itself is pinned, because a build of X without RECORD is something no ordinary
-        // desktop produces by accident.
-        assert_eq!(
-            observation_restriction(SessionFacts {
-                record: false,
-                ..USABLE
-            }),
-            Some((reason::NO_RECORD_EXTENSION, NO_RECORD))
-        );
-    }
-
-    /// Wayland outranks every X11 fact, and for observation it is not the same refusal as for
-    /// delivery: XWayland provides RECORD and records only its own clients, so a session that
-    /// checked the extension alone would record a desktop that looks empty while the user works.
-    #[test]
-    fn wayland_withholds_observation_however_complete_the_x11_session_looks() {
-        let (code, restriction) = observation_restriction(SessionFacts {
-            wayland: true,
-            ..USABLE
-        })
-        .expect("a Wayland session cannot observe global input");
-        assert_eq!(code, reason::WAYLAND_RESTRICTED);
-        assert!(restriction.contains("listen-only"), "{restriction}");
-
-        // And the wire shape a caller actually receives, which is the half axn/220 exists for: the
-        // specific code survives rather than flattening into "unavailable".
-        let BackendError::CapabilityReason {
-            capability, code, ..
-        } = observation_refusal(code, restriction)
-        else {
-            panic!("a refusal from this seam is always typed")
-        };
-        assert_eq!(capability, Capability::ObserveGlobalInput);
-        assert_eq!(code, reason::WAYLAND_RESTRICTED);
-    }
-
     /// Naming what is under a point needs a display and nothing else. It reads the client's own
     /// `_NET_WM_PID`, not the window manager's client list, so a bare X session can still answer.
     #[test]
@@ -2991,20 +2460,12 @@ mod tests {
     #[test]
     fn every_session_restriction_classifies_as_the_code_it_is_published_with() {
         let restrictions = [
-            observation_restriction(SessionFacts {
+            point_lookup_restriction(SessionFacts {
                 wayland: true,
-                ..USABLE
-            }),
-            observation_restriction(SessionFacts {
-                x_display: false,
-                ..USABLE
-            }),
-            observation_restriction(SessionFacts {
-                record: false,
                 ..USABLE
             }),
             point_lookup_restriction(SessionFacts {
-                wayland: true,
+                x_display: false,
                 ..USABLE
             }),
         ];

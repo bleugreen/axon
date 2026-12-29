@@ -18,8 +18,6 @@ AVAILABILITY: Final[Mapping[str, Mapping[str, bool]]] = {
     "wait_for_value": {"linux": True, "mac": True, "swift": True, "windows": True},
     "wait_for_stability": {"linux": True, "mac": True, "swift": True, "windows": True},
     "permit": {"linux": False, "mac": True, "swift": True, "windows": False},
-    "run": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "save": {"linux": True, "mac": True, "swift": True, "windows": True},
     "click": {"linux": True, "mac": True, "swift": True, "windows": True},
     "type": {"linux": True, "mac": True, "swift": True, "windows": True},
     "keyboard": {"linux": True, "mac": True, "swift": True, "windows": True},
@@ -155,42 +153,6 @@ class WaitForStabilityParams(TypedDict, total=False):
 
 class PermitParams(TypedDict, total=False):
     """Ask macOS to show the Accessibility permission prompt for the running Axon daemon identity."""
-
-
-class RunParams(TypedDict, total=False):
-    """Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended."""
-
-    # Ordered action objects, each with a tool field and that tool's normal arguments.
-    actions: NotRequired[list[dict[str, Any]]]
-    # Caller-supplied .axn argument values keyed by declared arg name. Valid only for args without a declared source.
-    argValues: NotRequired[dict[str, Any]]
-    # Continue after an action fails. Defaults to false.
-    continueOnError: NotRequired[bool]
-    # Trace the run without dispatching actions.
-    dryRun: NotRequired[bool]
-    # Write a revised copy of the .axn to this path when replay resolves through drifted locator evidence. The source file is never modified.
-    healedPath: NotRequired[str]
-    # Local .axn file path for the Axon daemon to read.
-    path: NotRequired[str]
-
-
-# Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true.
-SaveParams = TypedDict(
-    "SaveParams",
-    {
-        # Optional starting call id, inclusive.
-        "from": NotRequired[str],
-        # Include read/context tools such as look and find. Defaults to false.
-        "includeReads": NotRequired[bool],
-        # Optional local path to write the .axn file.
-        "path": NotRequired[str],
-        # History session to export. Defaults to the daemon's default session.
-        "sessionId": NotRequired[str],
-        # Optional ending call id, inclusive.
-        "to": NotRequired[str],
-    },
-    total=False,
-)
 
 
 class ClickParamsTarget1(TypedDict, total=False):
@@ -641,8 +603,6 @@ DragParams = TypedDict(
         "deliveryPolicy": NotRequired[str],
         # Optional drag duration in milliseconds. The pointer path still emits threshold and intermediate drag events.
         "durationMs": NotRequired[int],
-        # Optional post-action facts used by run to verify semantic success. Direct drag calls without a verified postcondition report an unverified semantic outcome.
-        "expects": NotRequired[list[dict[str, Any]]],
         # Starting semantic name, point, or text location.
         "from": Required[DragParamsFrom1 | DragParamsFrom2 | DragParamsFrom3 | DragParamsFrom4],
         # Ending semantic name, point, or text location.
@@ -709,14 +669,6 @@ class RawClient(Protocol):
 
     def permit(self, params: PermitParams | None = None) -> dict[str, Any]:
         """Ask macOS to show the Accessibility permission prompt for the running Axon daemon identity."""
-        ...
-
-    def run(self, params: RunParams | None = None) -> dict[str, Any]:
-        """Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended."""
-        ...
-
-    def save(self, params: SaveParams | None = None) -> dict[str, Any]:
-        """Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true."""
         ...
 
     def click(self, params: ClickParams) -> dict[str, Any]:

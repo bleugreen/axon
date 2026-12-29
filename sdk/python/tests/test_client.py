@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +13,7 @@ from axon_cmd._generated import SCHEMA_PRODUCT_VERSION
 from axon_cmd.client import RawAxonClient
 
 from .daemon import (
+    SCHEMA_FIXTURES,
     FakeDaemon,
     ReceivedRequest,
     ok,
@@ -39,6 +41,11 @@ def connect_to(
         transport=SocketTransport(daemon.path), warn=warn or (lambda _: None)
     )
 
+
+def test_the_recorded_health_lists_exactly_the_capabilities_the_schema_knows() -> None:
+    schema = json.loads((SCHEMA_FIXTURES.parent / "health-v1.schema.json").read_text(encoding="utf-8"))
+    recorded = [entry["capability"] for entry in socket_health()["capabilities"]]
+    assert recorded == schema["$defs"]["knownCapabilities"]["enum"]
 
 
 class TestConnect:
@@ -204,42 +211,6 @@ class TestErrorsAndRefusals:
             daemon.stop()
 
 
-class TestSessions:
-    def test_tags_every_call_with_the_session_name(self) -> None:
-        daemon, axon = connect_to(socket_health(), lambda _: {})
-        try:
-            session = axon.session("calc-demo")
-            session.app("Calculator").click("button:7")
-            assert daemon.last("click").params["_session"] == "calc-demo"
-            # The handshake happened before the session existed and stays untagged.
-            assert "_session" not in daemon.last("health").params
-        finally:
-            daemon.stop()
-
-    def test_save_exports_the_session_it_was_taken_from(self) -> None:
-        recorded = socket_fixture("socket-save-calculator-macos.json")
-        daemon, axon = connect_to(socket_health(), lambda _: recorded)
-        try:
-            result = axon.session("calc-demo").save(path="/tmp/calc.axn")
-            saved = daemon.last("save").params
-            assert saved["sessionId"] == "calc-demo"
-            assert saved["path"] == "/tmp/calc.axn"
-            assert saved["_session"] == "calc-demo"
-            # The daemon writes the file and hands back the script; this package has no serializer.
-            assert result["script"].startswith("version: 2")
-            assert result["actionCount"] == 8
-        finally:
-            daemon.stop()
-
-    def test_rejects_an_empty_session_name(self) -> None:
-        daemon, axon = connect_to(socket_health())
-        try:
-            with pytest.raises(AxonError, match="must not be empty"):
-                axon.session("")
-        finally:
-            daemon.stop()
-
-
 class TestAppHandle:
     def test_chains_the_snapshot_id_through_a_recorded_change_check(self) -> None:
         look = socket_fixture("socket-look-calculator-macos.json")
@@ -351,13 +322,5 @@ class TestAppHandle:
                 "app": "Safari",
                 "target": {"app": "Safari", "name": "list:Results"},
             }
-        finally:
-            daemon.stop()
-
-    def test_the_debug_family_reaches_the_daemons_dotted_methods(self) -> None:
-        daemon, axon = connect_to(socket_health(), lambda _: {})
-        try:
-            axon.raw.debug("step", {"sessionId": "replay-1"})
-            assert daemon.last("debug.step").params == {"sessionId": "replay-1"}
         finally:
             daemon.stop()

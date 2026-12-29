@@ -227,9 +227,9 @@ instead of being silently replaced by it.
 ### `axon refresh-secrets` was retired
 
 Releases before 0.4.0 could redact values found in a 1Password-backed index that
-`axon refresh-secrets` built. 0.4.0 removes that capability: Axon now redacts only secrets bound to
-a run's arguments and values matching its deterministic credential patterns. `axon refresh-secrets`
-exits with an error that says so.
+`axon refresh-secrets` built. 0.4.0 removes that capability: Axon now redacts only values matching its built-in patterns for
+credentials, financial data, and personal data. `axon refresh-secrets` exits with an error that says
+so.
 
 The first `daemon install` of 0.4.0 deletes the old index at
 `~/Library/Application Support/Axon/active-credential-index.json` and prints that it did. An in-app

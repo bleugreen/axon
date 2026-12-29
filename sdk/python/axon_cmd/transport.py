@@ -43,7 +43,7 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 WINDOWS_PIPE = r"\\.\pipe\axon-v1"
 
-LONG_RUNNING_METHODS: frozenset[str] = frozenset({"run", "wait_for_value", "wait_for_stability"})
+LONG_RUNNING_METHODS: frozenset[str] = frozenset({"wait_for_value", "wait_for_stability"})
 """
 The methods that wait on the desktop rather than on themselves, which the reference Swift client
 (``Sources/AxonCore/CommandHandling.swift``) gives the long bound. Anything else answers promptly

@@ -115,7 +115,7 @@ export const socketFixture = <T = Record<string, unknown>>(name: string): T =>
   JSON.parse(readFileSync(resolve(socketFixtures, name), "utf8")) as T;
 
 /**
- * A healthy macOS daemon's answer to `health`, recorded from a live 0.3.6 daemon over the socket.
+ * A healthy macOS daemon's answer to `health`, recorded from a live daemon over the socket.
  *
  * The socket returns `DaemonReport` (`Sources/AxonClient/HealthStatus.swift`), which is flat. It is
  * not the `health-v1` document under `schema/fixtures/health/`: that one is what the CLI's

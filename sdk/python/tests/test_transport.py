@@ -46,12 +46,12 @@ def test_raises_when_the_daemon_answers_nothing_before_the_bound() -> None:
 
 
 def test_gives_the_methods_that_wait_on_the_desktop_the_long_bound() -> None:
-    # The short bound is what would fire first if `run` were treated as a prompt method.
-    assert LONG_RUNNING_METHODS == frozenset({"run", "wait_for_value", "wait_for_stability"})
+    # The short bound is what would fire first if `wait_for_value` were treated as a prompt method.
+    assert LONG_RUNNING_METHODS == frozenset({"wait_for_value", "wait_for_stability"})
     with FakeDaemon.start(lambda _: None) as daemon:
         transport = SocketTransport(daemon.path, timeout_s=30.0, long_timeout_s=0.1)
         with pytest.raises(AxonTimeoutError, match="timed out after 0.1s"):
-            transport.send(request("run"))
+            transport.send(request("wait_for_value"))
 
 
 def test_refuses_a_response_past_the_size_cap() -> None:

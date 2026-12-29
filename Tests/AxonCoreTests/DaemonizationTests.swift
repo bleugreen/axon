@@ -97,7 +97,7 @@ private func makeAppBundle(at url: URL, identifier: String, version: String, exe
 }
 
 @Test func socketClientAllowsLongerBatchRunsThanSingleRequests() {
-    #expect(SocketClient.defaultRunResponseTimeoutSeconds > SocketClient.defaultResponseTimeoutSeconds)
+    #expect(SocketClient.defaultWaitResponseTimeoutSeconds > SocketClient.defaultResponseTimeoutSeconds)
 }
 
 /// Builds the shipped release layout: one `.app` holding the daemon app at `Contents/MacOS/Axon`

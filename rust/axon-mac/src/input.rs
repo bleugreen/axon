@@ -31,8 +31,7 @@ pub struct Stroke {
     pub code: u16,
     pub flags: u64,
     /// The character a character key types. An unmodified or Shift-only stroke carries it as the
-    /// key events' Unicode payload; a shortcut carries none ([`keyboard_events`]), and a consumer
-    /// that reads its characters (the recorder among them) recovers the key from its code.
+    /// key events' Unicode payload; a shortcut carries none ([`keyboard_events`]).
     pub character: Option<char>,
 }
 
@@ -96,19 +95,10 @@ pub fn ansi_key_code(character: char) -> Option<u16> {
     })
 }
 
-/// The character a US-ANSI key code types, unshifted: [`ansi_key_code`] run backwards, for a
-/// keystroke that arrives without a Unicode payload.
-pub fn ansi_character(code: u16) -> Option<char> {
-    "abcdefghijklmnopqrstuvwxyz0123456789=-][';\\,./`"
-        .chars()
-        .find(|character| ansi_key_code(*character) == Some(code))
-}
-
 /// The virtual key code of a named key.
 ///
-/// `Delete` is forward delete (117), which is what it means on Windows and Linux and what the
-/// recorder writes for that key; `Backspace` is 51. The Swift daemon (until 0.4.0) aliased `delete`
-/// to 51, so a `delete` in a Swift-made recording replays here as forward delete.
+/// `Delete` is forward delete (117), which is what it means on Windows and Linux;
+/// `Backspace` is 51.
 pub fn named_key_code(key: NamedKey) -> Result<u16, String> {
     Ok(match key {
         NamedKey::Return => 36,
@@ -728,14 +718,15 @@ mod tests {
     }
 
     #[test]
-    fn every_ansi_key_code_reads_back_to_the_character_that_produces_it() {
-        for character in "abcdefghijklmnopqrstuvwxyz0123456789=-][';\\,./`".chars() {
-            let code = ansi_key_code(character).unwrap();
-            assert_eq!(ansi_character(code), Some(character), "{character}");
-        }
-        assert_eq!(
-            ansi_character(36),
-            None,
+    fn every_ansi_key_code_belongs_to_one_character() {
+        let characters = "abcdefghijklmnopqrstuvwxyz0123456789=-][';\\,./`";
+        let codes: std::collections::HashSet<u16> = characters
+            .chars()
+            .map(|character| ansi_key_code(character).unwrap())
+            .collect();
+        assert_eq!(codes.len(), characters.chars().count());
+        assert!(
+            !codes.contains(&36),
             "Return is a named key, not a character"
         );
     }

@@ -1,17 +1,16 @@
 //! macOS Accessibility backend and v1 JSON-RPC tool router.
 
 use axon_core::{
-    AppQuery, AxnRunner, Capability, DeliveryCandidate, DeliveryCapability, DeliveryOutcome,
-    DeliveryPolicy, DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection,
-    DiffPolicy, DispatchOutcome, ExpectedFact, FocusScope, ForegroundTarget, JsonRpcError,
-    JsonRpcId, JsonRpcRequest, JsonRpcResponse, KeyboardIntent, PlatformBackend, PointSpace,
-    PointTarget, PointerContract, PostedInput, ResolutionStatus, RunEnvelope, ScreenshotGeometry,
-    SemanticElementName, SemanticNameRegistry, SemanticRegistrationCoverage, SemanticSelection,
-    SinceToken, Snapshot, SnapshotHandle, TextLocationResolver, TextLocationSource,
-    TextLocationTarget, TextRecognitionProvider, ToolDispatcher, WINDOW_IDENTITY_TOLERANCE,
-    WindowContentSignature, classify_semantic_diff, dispatch_in_foreground, goal_success,
-    look_since_response, pointer_target_is_point, prepare_run, read_input_baseline,
-    select_delivery, settle_posted_input, window_depicted_by,
+    AppQuery, Capability, DeliveryCandidate, DeliveryCapability, DeliveryOutcome, DeliveryPolicy,
+    DeliveryRefusal, DeliveryRefusalReason, DeliveryRung, DeliverySelection, DiffPolicy,
+    FocusScope, ForegroundTarget, JsonRpcError, JsonRpcId, JsonRpcRequest, JsonRpcResponse,
+    KeyboardIntent, PlatformBackend, PointSpace, PointTarget, PointerContract, PostedInput,
+    ResolutionStatus, ScreenshotGeometry, SemanticElementName, SemanticNameRegistry,
+    SemanticRegistrationCoverage, SemanticSelection, SinceToken, Snapshot, SnapshotHandle,
+    TextLocationResolver, TextLocationSource, TextLocationTarget, TextRecognitionProvider,
+    WINDOW_IDENTITY_TOLERANCE, WindowContentSignature, classify_semantic_diff,
+    dispatch_in_foreground, goal_success, look_since_response, pointer_target_is_point,
+    read_input_baseline, select_delivery, settle_posted_input, window_depicted_by,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -42,8 +41,6 @@ mod background;
 mod browser;
 #[cfg(target_os = "macos")]
 mod core_foundation;
-#[cfg(target_os = "macos")]
-mod global_input;
 mod input;
 #[cfg(target_os = "macos")]
 mod platform;
@@ -57,18 +54,7 @@ pub use platform::MacBackend;
 
 /// Tools this backend does not implement at all. These are not delivery decisions: the request
 /// names something the macOS daemon has no code path for, which stays a JSON-RPC error.
-const EXCLUDED: &[(&str, &str)] = &[
-    ("drag", "PointerDrag"),
-    ("debug.create", "DebugSession"),
-    ("debug.start", "DebugSession"),
-    ("debug.step", "DebugSession"),
-    ("debug.retry", "DebugSession"),
-    ("debug.continue", "DebugSession"),
-    ("debug.resume", "DebugSession"),
-    ("debug.runTo", "DebugSession"),
-    ("debug.setBreakpoints", "DebugSession"),
-    ("debug.stop", "DebugSession"),
-];
+const EXCLUDED: &[(&str, &str)] = &[("drag", "PointerDrag")];
 
 /// The pixel rung's mechanism, which macOS has for no action. Named so a refusal says what is
 /// missing rather than only which rung.
@@ -108,15 +94,10 @@ const NO_FOREGROUND_TRANSACTION: &str = "this backend cannot capture the foregro
 pub struct Router<B> {
     backend: B,
     snapshot: Option<Snapshot>,
-    replay_resolution: Option<axon_core::TargetResolution>,
-    tracing_dispatch: bool,
     semantic_names: SemanticNameRegistry,
     /// Every app observation this daemon returned, by the `since` token it returned with it.
     observations: HashMap<String, RetainedObservation>,
     observation_sequence: u64,
-    observation_redaction: axon_core::ObservationRedactionContext,
-    daemon: axon_core::NativeDaemonState,
-    recorder: Option<axon_core::UserActionRecorder>,
     /// The browser verbs. Absent, they refuse as an unavailable capability: the daemon installs
     /// the service, and a router built without one has no browser to talk to.
     browser: Option<Box<dyn browser::BrowserVerbs>>,
@@ -194,35 +175,6 @@ fn application_enumeration<T: serde::Serialize>(apps: Vec<T>) -> Value {
     json!({"apps": apps})
 }
 
-/// Replay targets may carry recording-only locator evidence. Native tool decoding receives only
-/// the primitive semantic target; the shared runner remains responsible for registering the
-/// attached locator before crossing this boundary.
-fn attach_target_resolution(result: &mut Value, resolution: &axon_core::TargetResolution) {
-    let Some(object) = result.as_object_mut() else {
-        return;
-    };
-    object.remove("resolution");
-    object.insert(
-        "targetResolution".into(),
-        serde_json::to_value(resolution).expect("target resolution serializes"),
-    );
-}
-
-fn primitive_dispatch_params(params: &Map<String, Value>) -> Map<String, Value> {
-    let mut params = params.clone();
-    for key in ["target", "from", "to"] {
-        let Some(Value::Object(target)) = params.get_mut(key) else {
-            continue;
-        };
-        if target.get("app").and_then(Value::as_str).is_some()
-            && target.get("name").and_then(Value::as_str).is_some()
-        {
-            target.retain(|field, _| field == "app" || field == "name");
-        }
-    }
-
-    params
-}
 pub trait ReadableStateProvider {
     fn readable_state(
         &self,
@@ -524,8 +476,7 @@ impl<
         + VisualObservationProvider
         + ReadableStateProvider
         + NativeInput
-        + BackgroundApplicationKeyboard
-        + axon_core::RecordingEvidenceProvider,
+        + BackgroundApplicationKeyboard,
 > Router<B>
 {
     /// What the backend can do, for health documents.
@@ -540,14 +491,9 @@ impl<
         Self {
             backend,
             snapshot: None,
-            replay_resolution: None,
-            tracing_dispatch: false,
             semantic_names: SemanticNameRegistry::default(),
             observations: HashMap::new(),
             observation_sequence: axon_core::observation_sequence_origin(),
-            observation_redaction: Default::default(),
-            daemon: Default::default(),
-            recorder: None,
             browser: None,
         }
     }
@@ -1081,149 +1027,16 @@ impl<
             }))
     }
 
-    fn pump_recording(&mut self) -> Result<(), JsonRpcError> {
-        let Some(recorder) = self.recorder.as_mut() else {
-            return Ok(());
-        };
-        recorder
-            .poll(&mut self.backend, Duration::ZERO)
-            .map_err(backend_error)?;
-        for group in recorder.take_groups() {
-            self.daemon.recording.push_group(group)?;
-        }
-        Ok(())
-    }
-
-    fn dispatch_recording(
-        &mut self,
-        method: &str,
-        params: &Map<String, Value>,
-    ) -> Option<Result<Value, JsonRpcError>> {
-        Some(match method {
-            "recording.start" | "editor.recordFromHere" => {
-                // Refuse on capability before the daemon opens a session. The observer seam is the
-                // one place that knows whether this process can actually watch input, and asking
-                // it first means a denied start never creates a recording it has to abandon.
-                if let Err(error) = self.backend.global_input_observer() {
-                    return Some(Err(backend_error(error)));
-                }
-                let started = self.daemon.dispatch(method, params)?;
-                match started {
-                    Ok(value) => {
-                        let scope = self
-                            .daemon
-                            .recording
-                            .status()
-                            .scope
-                            .expect("active recording has scope");
-                        match axon_core::UserActionRecorder::start_with_redaction(
-                            &mut self.backend,
-                            scope,
-                            self.observation_redaction.clone(),
-                        ) {
-                            Ok(recorder) => {
-                                self.recorder = Some(recorder);
-                                Ok(value)
-                            }
-                            Err(error) => {
-                                self.daemon.recording.abandon();
-                                Err(backend_error(error))
-                            }
-                        }
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            "recording.status" => self.pump_recording().and_then(|_| {
-                self.daemon
-                    .dispatch(method, params)
-                    .expect("recording route")
-            }),
-            "recording.stop" => {
-                if !params.is_empty() {
-                    return Some(
-                        self.daemon
-                            .dispatch(method, params)
-                            .expect("recording route"),
-                    );
-                }
-                if let Err(error) = self.pump_recording() {
-                    let _ = axon_core::GlobalInputObserver::stop(&mut self.backend);
-                    self.recorder = None;
-                    self.daemon.recording.abandon();
-                    Err(error)
-                } else if let Some(recorder) = self.recorder.take() {
-                    match recorder.finish(&mut self.backend) {
-                        Ok(groups) => groups
-                            .into_iter()
-                            .try_for_each(|group| self.daemon.recording.push_group(group))
-                            .and_then(|_| {
-                                self.daemon
-                                    .dispatch(method, params)
-                                    .expect("recording route")
-                            }),
-                        Err(error) => {
-                            self.daemon.recording.abandon();
-                            Err(backend_error(error))
-                        }
-                    }
-                } else {
-                    self.daemon
-                        .dispatch(method, params)
-                        .expect("recording route")
-                }
-            }
-            _ => return None,
-        })
-    }
-
     pub fn request(&mut self, request: JsonRpcRequest) -> Option<JsonRpcResponse> {
-        let id = request.id.clone()?;
-        let context = self.daemon.history.context(&request);
-        if matches!(
-            context.request.method.as_str(),
-            "save"
-                | "recording.start"
-                | "recording.status"
-                | "recording.stop"
-                | "editor.recordFromHere"
-        ) && context
-            .request
-            .params
-            .as_ref()
-            .is_some_and(|params| !params.is_object())
-        {
-            return Some(JsonRpcResponse::failure(
-                id,
-                JsonRpcError {
-                    code: -32602,
-                    message: "Invalid params: expected object".into(),
-                    data: Some(json!({"path":"params","reason":"expected object"})),
-                },
-            ));
-        }
-        let params = context
-            .request
-            .params
-            .as_ref()
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        let outcome = self
-            .dispatch_recording(&context.request.method, &params)
-            .or_else(|| self.daemon.dispatch(&context.request.method, &params))
-            .unwrap_or_else(|| self.dispatch_tool(&context.request.method, &params));
-        let response = match outcome {
+        let id = request.id?;
+        let params = match request.params {
+            Some(Value::Object(params)) => params,
+            _ => Map::new(),
+        };
+        Some(match self.dispatch_tool(&request.method, &params) {
             Ok(result) => JsonRpcResponse::success(id, result),
             Err(error) => JsonRpcResponse::failure(id, error),
-        };
-        self.daemon.history.record_redacted_with_locator(
-            &context.request,
-            &response,
-            &context.session_id,
-            |app, name| self.semantic_names.durable_locator(app, name),
-            &self.observation_redaction,
-        );
-        Some(response)
+        })
     }
 
     fn dispatch_tool(
@@ -1480,7 +1293,6 @@ impl<
                     DeliveryRung::Semantic,
                 ))
             }
-            "run" => self.run_axn(params),
             _ => Err(rpc_error(-32601, format!("unknown method {method}"))),
         }
     }
@@ -2009,11 +1821,7 @@ impl<
                 .expect("snapshots serialize as objects")
                 .insert(
                     "screenText".into(),
-                    axon_core::format_screen_text(
-                        &screen_text,
-                        request.display.frames,
-                        &self.observation_redaction,
-                    ),
+                    axon_core::format_screen_text(&screen_text, request.display.frames),
                 );
         }
         if let Some(unavailable) = screenshot_unavailable {
@@ -2217,7 +2025,6 @@ impl<
         &mut self,
         params: &Map<String, Value>,
     ) -> Result<(SnapshotHandle, axon_core::Resolution), JsonRpcError> {
-        self.replay_resolution = None;
         let target: axon_core::WireElementTarget =
             serde_json::from_value(params.get("target").cloned().unwrap_or(Value::Null))
                 .map_err(|_| rpc_error(-32602, axon_core::SEMANTIC_TARGET_GUIDANCE))?;
@@ -2275,158 +2082,9 @@ impl<
             Err(error) => return Err(backend_error(error)),
         };
         let resolved_context = replacement.as_ref().unwrap_or(&context);
-        if self.tracing_dispatch {
-            self.replay_resolution =
-                axon_core::replay_target_resolution_for_context(resolved_context, &live);
-        }
         let lookup = resolved_context.resolve(&live).into_rpc_result();
-        if let Some(replacement) = &replacement
-            && lookup.is_ok()
-        {
-            self.semantic_names
-                .replace_replay_binding(&context, replacement);
-        }
         self.snapshot = Some(live);
         lookup
-    }
-
-    fn run_axn(&mut self, params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
-        let prepared = prepare_run(params).map_err(|e| rpc_error(-32602, e.to_string()))?;
-        let mut runner = AxnRunner::new(self);
-        if let Some(healed_path) = prepared.healed_path {
-            runner = runner.with_healed_output(prepared.source_path.clone(), healed_path);
-        }
-        let result = runner.run(&prepared.document, &prepared.arg_values, prepared.options);
-        drop(runner);
-        self.semantic_names.clear_replay_locators();
-        let result = result.map_err(|e| rpc_error(-32602, e.to_string()))?;
-        serde_json::to_value(RunEnvelope { batch: result }).map_err(internal_error)
-    }
-}
-
-impl<
-    B: PointerTargetVerifier
-        + TextRecognitionProvider
-        + VisualObservationProvider
-        + ReadableStateProvider
-        + NativeInput
-        + BackgroundApplicationKeyboard
-        + axon_core::RecordingEvidenceProvider,
-> ToolDispatcher for Router<B>
-{
-    fn set_observation_redaction_context(
-        &mut self,
-        context: axon_core::ObservationRedactionContext,
-    ) {
-        self.daemon.recording.set_redaction_context(context.clone());
-        self.observation_redaction = context;
-    }
-
-    fn register_replay_target(
-        &mut self,
-        app: &str,
-        name: &str,
-        locator: &axon_core::Locator,
-    ) -> Result<(), String> {
-        let target = axon_core::WireElementTarget {
-            app: app.into(),
-            name: name.into(),
-        };
-        let process_id =
-            query_for_app(app)
-                .process_id
-                .or_else(|| match self.semantic_names.select(&target) {
-                    SemanticSelection::Selected(context) => context.process_id(),
-                    _ => None,
-                });
-        self.semantic_names.register_replay_locator_for_process(
-            target,
-            locator.clone(),
-            process_id,
-        );
-        Ok(())
-    }
-
-    fn dispatch(&mut self, tool: &str, params: &Map<String, Value>) -> DispatchOutcome {
-        let primitive_params = primitive_dispatch_params(params);
-        self.tracing_dispatch = true;
-        let result = self.dispatch_tool(tool, &primitive_params);
-        self.tracing_dispatch = false;
-        let resolution = self.replay_resolution.take();
-        match result {
-            Ok(mut result) => {
-                let dispatched_without_semantic_verification =
-                    result.get("dispatchSuccess").and_then(Value::as_bool) == Some(true)
-                        && result.get("success").and_then(Value::as_bool) == Some(false);
-                if let Some(resolution) = &resolution {
-                    attach_target_resolution(&mut result, resolution);
-                }
-                DispatchOutcome {
-                    success: result
-                        .get("success")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true),
-                    dispatched_without_semantic_verification,
-                    resolution,
-                    result,
-                    error: None,
-                }
-            }
-            Err(error) => DispatchOutcome {
-                success: false,
-                dispatched_without_semantic_verification: false,
-                resolution,
-                result: Value::Null,
-                error: Some(error.message),
-            },
-        }
-    }
-    fn verify(&mut self, fact: &ExpectedFact) -> Result<(), String> {
-        let (app, locator) = axon_core::expected_fact_target(fact)?;
-        let snapshot = self
-            .backend
-            .capture(&AppQuery {
-                process_id: None,
-                name: Some(app),
-                identifier: None,
-            })
-            .map_err(|error| error.to_string())?;
-        let resolution = axon_core::LocatorResolver::resolve(&locator, &snapshot);
-        let candidate = axon_core::unique_expected_fact_candidate(fact, &resolution)?;
-        let handle = snapshot.handle(candidate.index);
-        let node = snapshot
-            .node(candidate.index)
-            .ok_or_else(|| format!("fact {} resolved outside snapshot", fact.id))?;
-        let mut observed = serde_json::to_value(node)
-            .map_err(|error| error.to_string())?
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        observed.insert("exists".into(), Value::Bool(true));
-        if matches!(axon_core::expected_fact_kind(fact)?, "value" | "selected")
-            && let Some(value) = self
-                .backend
-                .read_value(&handle)
-                .map_err(|error| error.to_string())?
-        {
-            observed.insert(
-                axon_core::expected_fact_kind(fact)?.into(),
-                Value::String(value),
-            );
-        }
-        axon_core::verify_expected_fact_state(fact, &observed)
-    }
-    fn capture_changed_baseline(&mut self, fact: &ExpectedFact) -> Result<Value, String> {
-        let app = axon_core::expected_fact_app(fact)?;
-        let snapshot = self
-            .backend
-            .capture(&AppQuery {
-                process_id: None,
-                name: Some(app),
-                identifier: None,
-            })
-            .map_err(|error| error.to_string())?;
-        axon_core::changed_snapshot_baseline(&snapshot)
     }
 }
 
@@ -2471,8 +2129,8 @@ fn app_query(params: &Map<String, Value>) -> AppQuery {
 }
 
 /// The query one `app` string makes: a process id when it is one (bare or as `pid:<n>`), and
-/// otherwise a name the backend matches against both display names and bundle identifiers, which
-/// is what lets a recorded `{app: "com.apple.TextEdit", point}` replay.
+/// otherwise a name the backend matches against both display names and bundle identifiers, so a
+/// point target may name its application either way.
 fn query_for_app(app: &str) -> AppQuery {
     let process_id = app.strip_prefix("pid:").unwrap_or(app).parse().ok();
     AppQuery {
@@ -2750,8 +2408,8 @@ const MENU_OPENED_REASON: &str = "the menu is open and the application is tracki
      without opening the menu.";
 
 /// An element action that did not complete, as an ordinary failed result rather than a transport
-/// error, the way a refused click is, so `run` and `.axn` replay see one failed step. A disabled
-/// element was never dispatched to; the other kinds were dispatched on the semantic rung.
+/// error, the way a refused click is. A disabled element was never dispatched to; the other kinds
+/// were dispatched on the semantic rung.
 fn action_failed(
     kind: axon_core::ActionFailureKind,
     message: &str,
@@ -2897,12 +2555,11 @@ mod tests {
         assert_eq!(screen_text_unavailable.unwrap()["code"], "ocr-failed");
     }
 
-    /// The fake this module routes against: it enumerates nothing and records synthetic events.
-    ///
-    /// `global_input` is what the observer seam answers with, so one fake covers both a backend
-    /// that can record and a backend whose Accessibility grant is denied.
+    /// The fake this module routes against: it enumerates nothing, and a capture answers with the
+    /// window titles it was given.
     struct EnumerationBackend {
-        global_input: bool,
+        /// Whether a capture refuses the way `MacBackend` does without the Accessibility grant.
+        accessibility_denied: bool,
         /// The window titles a capture reports, for the browser cross-check. A capture of a
         /// backend without them is a test asking for more than it set up.
         window_titles: Option<Vec<String>>,
@@ -2911,20 +2568,20 @@ mod tests {
     impl EnumerationBackend {
         fn new() -> Self {
             Self {
-                global_input: true,
+                accessibility_denied: false,
                 window_titles: None,
             }
         }
-        fn without_global_input() -> Self {
+        fn without_accessibility() -> Self {
             Self {
-                global_input: false,
-                window_titles: None,
+                accessibility_denied: true,
+                ..Self::new()
             }
         }
         fn with_windows(titles: &[&str]) -> Self {
             Self {
-                global_input: true,
                 window_titles: Some(titles.iter().map(|title| (*title).to_owned()).collect()),
+                ..Self::new()
             }
         }
     }
@@ -2933,28 +2590,20 @@ mod tests {
         fn capabilities(&self) -> Result<Vec<axon_core::CapabilityInfo>, axon_core::BackendError> {
             Ok(vec![])
         }
-        /// This fake records, so by default it must claim the observer seam. Without the override
-        /// it would inherit the core default that refuses, and `recording.start`'s capability
-        /// preflight would turn every recording test here into a capability refusal.
-        fn global_input_observer(
-            &mut self,
-        ) -> Result<&mut dyn axon_core::GlobalInputObserver, axon_core::BackendError> {
-            if !self.global_input {
-                return Err(axon_core::BackendError::CapabilityReason {
-                    capability: Capability::ObserveGlobalInput,
-                    code: "accessibility-denied",
-                    reason: "Accessibility permission is not granted".into(),
-                    diagnostic: None,
-                });
-            }
-            Ok(self)
-        }
         fn enumerate_applications(
             &self,
         ) -> Result<Vec<axon_core::Application>, axon_core::BackendError> {
             Ok(vec![])
         }
         fn capture(&mut self, _: &AppQuery) -> Result<Snapshot, axon_core::BackendError> {
+            if self.accessibility_denied {
+                return Err(axon_core::BackendError::CapabilityReason {
+                    capability: Capability::Capture,
+                    code: "accessibility-denied",
+                    reason: "Accessibility permission is not granted".into(),
+                    diagnostic: None,
+                });
+            }
             let titles = self.window_titles.clone().expect("no capture was set up");
             Ok(Snapshot::new(axon_core::Application {
                 name: "Safari".into(),
@@ -3147,102 +2796,37 @@ mod tests {
         }
     }
 
-    impl axon_core::GlobalInputObserver for EnumerationBackend {
-        fn start(&mut self, _: &axon_core::RecordingScope) -> Result<(), axon_core::BackendError> {
-            Ok(())
-        }
-        fn poll(
-            &mut self,
-            _: Duration,
-        ) -> Result<Vec<axon_core::RecordedInputEvent>, axon_core::BackendError> {
-            Ok(vec![axon_core::RecordedInputEvent::KeyDown {
-                app: axon_core::RecordedAppIdentity {
-                    name: "Notes".into(),
-                    bundle_identifier: Some("com.example.Notes".into()),
-                    process_id: None,
-                },
-                keystroke: axon_core::RecordedKeystroke::Key {
-                    key: "Return".into(),
-                },
-                timestamp_ms: 1,
-            }])
-        }
-        fn stop(&mut self) -> Result<(), axon_core::BackendError> {
-            Ok(())
-        }
-        fn is_recording(&self) -> bool {
-            true
-        }
-    }
-
-    impl axon_core::RecordingEvidenceProvider for EnumerationBackend {
-        fn read_focused(
-            &mut self,
-        ) -> Result<Option<axon_core::RecordedFocusedEvidence>, axon_core::BackendError> {
-            Ok(None)
-        }
-        fn capture_snapshot(
-            &mut self,
-            _: &axon_core::RecordedAppIdentity,
-        ) -> Result<Option<Snapshot>, axon_core::BackendError> {
-            Ok(None)
-        }
-        fn settle(
-            &mut self,
-            _: usize,
-            _: &str,
-        ) -> Result<axon_core::RecordedSettleEvidence, axon_core::BackendError> {
-            Ok(Default::default())
-        }
-    }
-
-    /// A backend that cannot observe global input refuses `recording.start` before any session
-    /// exists, and the refusal keeps its typed shape all the way to the wire.
-    ///
-    /// Both halves are the bug. The refusal used to surface from inside
-    /// `UserActionRecorder::start_with_redaction`, after the daemon had already opened a recording
-    /// it then had to abandon; and `backend_error` had no arm for the typed variant, so a caller
-    /// saw `-32000 operation observeGlobalInput failed` with nothing to key on.
+    /// A backend without the Accessibility grant refuses a request that needs it, and the refusal
+    /// keeps its typed shape all the way to the wire. Clients key on that whole shape, which is
+    /// shell-v1 contract; `backend_error` once had no arm for the typed variant, so a caller saw an
+    /// untyped `-32000` instead.
     #[test]
-    fn recording_start_refuses_typed_when_global_input_is_unavailable() {
-        let mut router = Router::new(EnumerationBackend::without_global_input());
-        let response = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(1)),
-                "recording.start",
-                Some(json!({"scope":{"scope":"allApplications"}})),
-            ))
-            .unwrap();
-        let JsonRpcResponse::Failure(failure) = response else {
-            panic!("a backend without a usable observer must refuse recording.start")
-        };
-        assert_eq!(failure.error.code, -32004);
-        let data = failure
-            .error
-            .data
-            .clone()
-            .expect("a typed refusal carries data");
-        assert_eq!(data["kind"], "capability-unavailable");
-        assert_eq!(data["capability"], "observeGlobalInput");
-        assert_eq!(data["code"], "accessibility-denied");
-
-        // Refused before dispatch: nothing was started, so nothing had to be abandoned.
-        assert!(router.recorder.is_none());
-        assert!(!router.daemon.recording.status().recording);
-
-        // The menu shell keys its "request Accessibility" alert on exactly this error, so its
-        // whole shape is shell-v1 contract (`schema/fixtures/shell`).
-        let pinned: Value = serde_json::from_str(include_str!(
-            "../../../schema/fixtures/shell/error-accessibility-denied.json"
-        ))
-        .unwrap();
-        assert_eq!(serde_json::to_value(&failure.error).unwrap(), pinned);
+    fn a_look_without_accessibility_refuses_typed_through_the_router() {
+        let error = router_error(
+            &mut Router::new(EnumerationBackend::without_accessibility()),
+            "look",
+            Map::from_iter([("app".to_owned(), json!("TextEdit"))]),
+        );
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            json!({
+                "code": -32004,
+                "message": "capability capture is unavailable: Accessibility permission is not granted",
+                "data": {
+                    "kind": "capability-unavailable",
+                    "capability": "capture",
+                    "code": "accessibility-denied",
+                    "reason": "Accessibility permission is not granted",
+                    "diagnostic": null,
+                },
+            })
+        );
     }
 
     #[test]
     fn a_typed_capability_refusal_reaches_the_wire_with_its_code() {
         let error = backend_error(axon_core::BackendError::CapabilityReason {
-            capability: Capability::ObserveGlobalInput,
+            capability: Capability::Capture,
             code: "accessibility-denied",
             reason: "Accessibility permission is not granted".into(),
             diagnostic: Some("kAXErrorAPIDisabled (-25211)".into()),
@@ -3250,13 +2834,13 @@ mod tests {
         assert_eq!(error.code, -32004);
         assert_eq!(
             error.message,
-            "capability observeGlobalInput is unavailable: Accessibility permission is not granted"
+            "capability capture is unavailable: Accessibility permission is not granted"
         );
         assert_eq!(
             error.data.unwrap(),
             json!({
                 "kind": "capability-unavailable",
-                "capability": "observeGlobalInput",
+                "capability": "capture",
                 "code": "accessibility-denied",
                 "reason": "Accessibility permission is not granted",
                 "diagnostic": "kAXErrorAPIDisabled (-25211)",
@@ -3277,77 +2861,6 @@ mod tests {
             error.data.unwrap(),
             json!({"kind": "application-not-answering", "processId": 91213})
         );
-    }
-
-    #[test]
-    fn recording_routes_ingest_native_events_before_stop() {
-        let mut router = Router::new(EnumerationBackend::new());
-        let start = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(1)),
-                "recording.start",
-                Some(json!({"scope":{"scope":"allApplications"}})),
-            ))
-            .unwrap();
-        assert!(matches!(start, JsonRpcResponse::Success(_)));
-
-        let status = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(2)),
-                "recording.status",
-                Some(json!({})),
-            ))
-            .unwrap();
-        assert!(matches!(status, JsonRpcResponse::Success(_)));
-
-        let stop = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(3)),
-                "recording.stop",
-                Some(json!({})),
-            ))
-            .unwrap();
-        let JsonRpcResponse::Success(stop) = stop else {
-            panic!("recording.stop must author the drained native events")
-        };
-        assert!(stop.result["actionCount"].as_u64().unwrap() > 0);
-        assert!(stop.result["script"].as_str().unwrap().contains("Return"));
-    }
-
-    #[test]
-    fn invalid_recording_stop_preserves_native_and_daemon_session_state() {
-        let mut router = Router::new(EnumerationBackend::new());
-        let start = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(1)),
-                "recording.start",
-                Some(json!({"scope":{"scope":"allApplications"}})),
-            ))
-            .unwrap();
-        assert!(matches!(start, JsonRpcResponse::Success(_)));
-
-        let invalid = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(2)),
-                "recording.stop",
-                Some(json!({"extra":true})),
-            ))
-            .unwrap();
-        assert!(matches!(invalid, JsonRpcResponse::Failure(_)));
-        assert!(router.recorder.is_some());
-        assert!(router.daemon.recording.status().recording);
-
-        let stop = router
-            .request(JsonRpcRequest::new(
-                Some(JsonRpcId::Integer(3)),
-                "recording.stop",
-                Some(json!({})),
-            ))
-            .unwrap();
-        let JsonRpcResponse::Success(stop) = stop else {
-            panic!("valid stop must still drain and author native events")
-        };
-        assert!(stop.result["actionCount"].as_u64().unwrap() > 0);
     }
 
     #[test]
@@ -3372,35 +2885,6 @@ mod tests {
             serde_json::to_string(&mcp["structuredContent"]).unwrap(),
             expected
         );
-    }
-
-    #[test]
-    fn native_result_uses_structured_target_resolution() {
-        let mut result = json!({"resolution":{"status":"unique"}});
-        let resolution: axon_core::TargetResolution = serde_json::from_value(json!({
-            "status":"missing","confidence":"none","path":"fullSnapshot","context":"complete"
-        }))
-        .unwrap();
-        attach_target_resolution(&mut result, &resolution);
-        assert!(result.get("resolution").is_none());
-        assert_eq!(result["targetResolution"]["status"], "missing");
-    }
-
-    #[test]
-    fn replay_metadata_is_stripped_from_semantic_targets_before_native_dispatch() {
-        let params = json!({
-            "target": {"app":"Notes", "name":"save", "locator":{"role":"button"}, "recordedAt":12},
-            "from": {"x":1, "y":2, "recordedAt":12},
-            "value": "draft"
-        })
-        .as_object()
-        .unwrap()
-        .clone();
-
-        let primitive = primitive_dispatch_params(&params);
-        assert_eq!(primitive["target"], json!({"app":"Notes", "name":"save"}));
-        assert_eq!(primitive["from"], params["from"]);
-        assert_eq!(primitive["value"], "draft");
     }
 
     fn validated_params(tool: &str, arguments: Value) -> Map<String, Value> {
@@ -3471,6 +2955,17 @@ mod tests {
             assert_eq!(data["code"], "capability-unavailable", "{tool}");
             assert_eq!(data["capability"], *capability, "{tool}");
         }
+    }
+
+    #[test]
+    fn a_method_the_router_does_not_know_is_unknown() {
+        let error = router_error(
+            &mut Router::new(EnumerationBackend::new()),
+            "no.such.method",
+            Map::new(),
+        );
+        assert_eq!(error.code, -32601);
+        assert_eq!(error.message, "unknown method no.such.method");
     }
 
     /// The tool surface and the exclusion list are two declarations of one fact, so a tool the
@@ -4016,15 +3511,6 @@ mod tests {
                 snapshot.app.identifier = Some(bundle.into());
                 snapshot.id =
                     axon_core::SnapshotId(format!("mac-capture-{}", self.capture_sequence));
-                if let Some(save) = snapshot
-                    .app
-                    .windows
-                    .first_mut()
-                    .and_then(|window| window.root.children.get_mut(1))
-                    && save.value.as_deref() == Some("mark-capture")
-                {
-                    save.value = Some(snapshot.id.0.clone());
-                }
                 if self.deep_paging {
                     let boundary = &mut snapshot.app.windows[0].root.children[1];
                     boundary.children.clear();
@@ -4433,48 +3919,6 @@ mod tests {
                 })
             }
         }
-        impl axon_core::GlobalInputObserver for NativeFake {
-            fn start(
-                &mut self,
-                _: &axon_core::RecordingScope,
-            ) -> Result<(), axon_core::BackendError> {
-                unreachable!()
-            }
-            fn poll(
-                &mut self,
-                _: Duration,
-            ) -> Result<Vec<axon_core::RecordedInputEvent>, axon_core::BackendError> {
-                unreachable!()
-            }
-            fn stop(&mut self) -> Result<(), axon_core::BackendError> {
-                Ok(())
-            }
-            fn is_recording(&self) -> bool {
-                false
-            }
-        }
-        impl axon_core::RecordingEvidenceProvider for NativeFake {
-            fn read_focused(
-                &mut self,
-            ) -> Result<Option<axon_core::RecordedFocusedEvidence>, axon_core::BackendError>
-            {
-                Ok(None)
-            }
-            fn capture_snapshot(
-                &mut self,
-                _: &axon_core::RecordedAppIdentity,
-            ) -> Result<Option<Snapshot>, axon_core::BackendError> {
-                Ok(None)
-            }
-            fn settle(
-                &mut self,
-                _: usize,
-                _: &str,
-            ) -> Result<axon_core::RecordedSettleEvidence, axon_core::BackendError> {
-                Ok(Default::default())
-            }
-        }
-
         fn router(backend: NativeFake) -> Router<NativeFake> {
             Router::new(backend)
         }
@@ -4587,34 +4031,18 @@ mod tests {
         }
 
         #[test]
-        fn direct_calls_and_a_run_wait_at_the_same_barrier() {
-            let mut direct = form_router();
-            let mut direct_statuses = Vec::new();
+        fn every_step_of_a_form_waits_for_its_own_effect_before_the_next_is_posted() {
+            let mut router = form_router();
+            let mut statuses = Vec::new();
             for (tool, arguments) in form_steps() {
-                let result = ok(&mut direct, tool, arguments);
-                direct_statuses.push(result["inputSettlement"]["status"].clone());
+                let result = ok(&mut router, tool, arguments);
+                statuses.push(result["inputSettlement"]["status"].clone());
             }
 
-            let mut replayed = form_router();
-            let actions: Vec<Value> = form_steps()
-                .into_iter()
-                .map(|(tool, mut arguments)| {
-                    arguments["tool"] = json!(tool);
-                    arguments
-                })
-                .collect();
-            let run = ok(&mut replayed, "run", json!({"actions": actions}));
-            let trace = run["batch"]["trace"].as_array().expect("a trace");
-            let replayed_statuses: Vec<Value> = trace
-                .iter()
-                .map(|step| step["result"]["inputSettlement"]["status"].clone())
-                .collect();
-
-            assert_eq!(direct_statuses, replayed_statuses);
             // Keys and text observe their effect; a click has no prediction and settles once
-            // still, so how many reads it takes depends on the clock rather than the path.
+            // still, so how many reads it takes depends on the clock.
             assert_eq!(
-                direct_statuses,
+                statuses,
                 [
                     "quiescent",
                     "effectObserved",
@@ -4625,15 +4053,28 @@ mod tests {
                     "effectObserved",
                 ]
             );
-            assert_eq!(direct.backend.dispatches, replayed.backend.dispatches);
-            for reads in [&direct.backend.focus_reads, &replayed.backend.focus_reads] {
-                assert!(reads.iter().all(|scope| *scope == FocusScope::Frontmost));
-            }
-            for router in [&direct, &replayed] {
-                let fields = &router.backend.fields.as_ref().unwrap().fields;
-                assert_eq!(fields[0].1, "57 - ASTM No. 57 Stone");
-                assert_eq!(fields[1].1, "57000");
-            }
+            assert_eq!(
+                router.backend.dispatches,
+                [
+                    "click 150,120",
+                    "hid cmd+a",
+                    "hid 57 - ASTM No. 57 Stone",
+                    "click 150,170",
+                    "hid cmd+a",
+                    "hid 57000",
+                    "hid Tab",
+                ]
+            );
+            assert!(
+                router
+                    .backend
+                    .focus_reads
+                    .iter()
+                    .all(|scope| *scope == FocusScope::Frontmost)
+            );
+            let fields = &router.backend.fields.as_ref().unwrap().fields;
+            assert_eq!(fields[0].1, "57 - ASTM No. 57 Stone");
+            assert_eq!(fields[1].1, "57000");
         }
 
         /// The semantic target for one element of the fake's snapshot, registered the way a
@@ -5163,7 +4604,7 @@ mod tests {
         }
 
         #[test]
-        fn semantic_relaunch_refusals_do_not_dispatch_or_trace_a_retained_snapshot() {
+        fn semantic_relaunch_refusals_do_not_dispatch() {
             for case in ["bare", "prefixed", "missing", "ambiguous", "denied"] {
                 let mut router = router(NativeFake::new());
                 let mut target = observed_save(&mut router);
@@ -5182,15 +4623,28 @@ mod tests {
                     _ => unreachable!(),
                 }
                 let before = router.backend.capture_queries.len();
-                let outcome = ToolDispatcher::dispatch(
+                let error = call(
                     &mut router,
                     "invoke",
-                    json!({"target":target,"name":"AXPress"})
-                        .as_object()
-                        .unwrap(),
+                    json!({"target":target,"name":"AXPress"}),
+                )
+                .unwrap_err();
+                let (code, message) = match case {
+                    "denied" => (
+                        -32004,
+                        "capability capture is unavailable: Accessibility permission was withdrawn",
+                    ),
+                    "ambiguous" => (
+                        -32000,
+                        "operation capture failed: application query is ambiguous",
+                    ),
+                    _ => (-32000, "operation capture failed: application not found"),
+                };
+                assert_eq!(
+                    (error.code, error.message.as_str()),
+                    (code, message),
+                    "{case}"
                 );
-                assert!(!outcome.success, "{case}");
-                assert!(outcome.resolution.is_none(), "{case}");
                 assert!(router.backend.invokes.is_empty(), "{case}");
                 let attempts = &router.backend.capture_queries[before..];
                 assert_eq!(
@@ -5207,89 +4661,48 @@ mod tests {
         }
 
         #[test]
-        fn semantic_relaunch_replay_rebinds_repeated_targets_and_removes_the_overlay() {
+        fn semantic_relaunch_repeated_invokes_each_resolve_against_a_fresh_replacement_capture() {
             let mut router = router(NativeFake::new());
             router.backend.snapshot.app.windows[0].root.children[2].actions =
                 vec!["AXPress".into()];
             let target = observed_save(&mut router);
-            let wire: axon_core::WireElementTarget =
-                serde_json::from_value(target.clone()).unwrap();
-            let locator = router
-                .semantic_names
-                .durable_locator(&wire.app, &wire.name)
-                .unwrap();
-            let mut recorded_target = target.clone();
-            recorded_target["locator"] = json!(locator);
-            let action = json!({"tool":"invoke","target":recorded_target,"name":"AXPress"});
+            let invoke = json!({"target":target,"name":"AXPress"});
             relaunch(&mut router.backend);
-            router.backend.snapshot.app.windows[0].root.children[1].value =
-                Some("mark-capture".into());
 
-            for _ in 0..2 {
+            for index in 0..4 {
                 let before = router.backend.capture_queries.len();
-                let invoked_before = router.backend.invokes.len();
-                let capture_before = router.backend.capture_sequence;
-                let result = ok(&mut router, "run", json!({"actions":[action,action]}));
-                assert_eq!(result["batch"]["success"], true, "{result}");
-                let trace = result["batch"]["trace"].as_array().unwrap();
-                assert_eq!(trace.len(), 2);
-                for (index, step) in trace.iter().enumerate() {
-                    let capture = format!("mac-capture-{}", capture_before + index + 1);
-                    assert_eq!(step["success"], true);
-                    assert_eq!(step["targetResolution"]["status"], "unique");
-                    assert_eq!(
-                        step["targetResolution"]["observedLocator"]["value"]["exact"],
-                        capture
-                    );
-                    assert_eq!(
-                        router.backend.invoked_handles[invoked_before + index],
-                        SnapshotHandle(format!("{capture}:{BUTTON}"))
-                    );
-                }
-                assert_eq!(
-                    &router.backend.invoked_pids[invoked_before..],
-                    [Some(REPLACEMENT_PID as u32); 2]
-                );
-                let handles = &router.backend.invoked_handles[invoked_before..];
-                assert_ne!(handles[0], handles[1]);
+                let capture = format!("mac-capture-{}", router.backend.capture_sequence + 1);
+                let result = ok(&mut router, "invoke", invoke.clone());
+                assert_eq!(result["dispatchSuccess"], true, "{result}");
+                assert_eq!(result["resolution"]["status"], "unique");
+                assert_eq!(result["resolution"]["snapshotId"], json!(capture));
+                let handle = &router.backend.invoked_handles[index];
+                assert_eq!(*handle, SnapshotHandle(format!("{capture}:{BUTTON}")));
                 assert!(
                     router
                         .snapshot
                         .as_ref()
                         .unwrap()
-                        .index_for_handle(&handles[1])
+                        .index_for_handle(handle)
                         .is_ok()
                 );
+                // The name still belongs to the process that issued it, so each call asks for that
+                // process before it falls back to the application's identifier.
                 let queries = &router.backend.capture_queries[before..];
-                assert_eq!(queries.len(), 3);
+                assert_eq!(queries.len(), 2);
                 assert_eq!(queries[0].process_id, Some(TEXTEDIT as u32));
                 assert_eq!(queries[1].identifier.as_deref(), Some("com.apple.TextEdit"));
-                assert_eq!(queries[2].process_id, Some(REPLACEMENT_PID as u32));
-                assert!(router.semantic_names.replay_locator(&wire).is_none());
             }
+            assert_eq!(
+                router.backend.invoked_pids,
+                [Some(REPLACEMENT_PID as u32); 4]
+            );
 
             router.backend.capture_denied = true;
-            let failed = ok(&mut router, "run", json!({"actions":[action]}));
-            assert_eq!(failed["batch"]["success"], false, "{failed}");
-            assert!(
-                failed["batch"]["trace"][0]
-                    .get("targetResolution")
-                    .is_none()
-            );
-            assert!(router.semantic_names.replay_locator(&wire).is_none());
+            let error = call(&mut router, "invoke", invoke).unwrap_err();
+            assert_eq!(error.code, -32004);
             assert_eq!(router.backend.invokes.len(), 4);
             router.backend.capture_denied = false;
-
-            let invalid = json!({"tool":"type","value":"{{undeclared}}"});
-            let err = call(
-                &mut router,
-                "run",
-                json!({"dryRun":true,"actions":[action,invalid]}),
-            )
-            .unwrap_err();
-            assert!(err.message.contains("undeclared arg reference"));
-            assert!(router.semantic_names.replay_locator(&wire).is_none());
-            router.backend.snapshot.app.windows[0].root.children[1].value = None;
 
             let look = ok(
                 &mut router,
@@ -5312,36 +4725,6 @@ mod tests {
                 router.backend.invoked_pids,
                 [Some(REPLACEMENT_PID as u32); 6]
             );
-        }
-
-        #[test]
-        fn semantic_relaunch_replay_keeps_a_pid_address_strict_without_retained_names() {
-            let mut router = router(NativeFake::new());
-            relaunch(&mut router.backend);
-            for app in [TEXTEDIT.to_string(), format!("pid:{TEXTEDIT}")] {
-                let result = ok(
-                    &mut router,
-                    "run",
-                    json!({"actions":[{
-                        "tool":"invoke","name":"AXPress",
-                        "target":{"app":app,"name":"save","locator":{"role":"AXButton"}}
-                    }]}),
-                );
-                assert_eq!(result["batch"]["success"], false, "{result}");
-                assert_eq!(
-                    result["batch"]["trace"][0]["error"],
-                    "operation capture failed: application not found"
-                );
-            }
-            assert_eq!(router.backend.capture_queries.len(), 2);
-            assert!(
-                router
-                    .backend
-                    .capture_queries
-                    .iter()
-                    .all(|query| query.process_id == Some(TEXTEDIT as u32))
-            );
-            assert!(router.backend.invokes.is_empty());
         }
 
         #[test]
@@ -5374,18 +4757,14 @@ mod tests {
             relaunch(&mut router.backend);
             let children = &mut router.backend.snapshot.app.windows[0].root.children;
             children.push(children[1].clone());
-            let outcome = ToolDispatcher::dispatch(
+            let error = call(
                 &mut router,
                 "invoke",
-                json!({"target":target,"name":"AXPress"})
-                    .as_object()
-                    .unwrap(),
-            );
-            assert!(!outcome.success);
-            assert_eq!(
-                outcome.resolution.unwrap().status,
-                axon_core::ResolutionStatus::Ambiguous
-            );
+                json!({"target":target,"name":"AXPress"}),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, -32002);
+            assert_eq!(error.data.unwrap()["status"], "ambiguous");
             assert!(router.backend.invokes.is_empty());
         }
 
@@ -5822,6 +5201,7 @@ mod tests {
 
             assert_eq!(result["delivery"], Value::Null);
             assert_eq!(result["dispatchSuccess"], json!(false));
+            assert_eq!(result["success"], json!(false));
             assert_eq!(result["refusal"]["reason"], "foregroundNotPermitted");
             let obstacles = also_refused(&result);
             assert!(
@@ -5830,13 +5210,6 @@ mod tests {
             );
             assert!(obstacles.contains("\"application\""), "{obstacles}");
             assert!(router.backend.dispatches.is_empty());
-
-            // Replay scores a refusal as never dispatched, so it fails and halts the run.
-            let params = json!({"app": "TextEdit", "text": "hi"});
-            let outcome =
-                ToolDispatcher::dispatch(&mut router, "keyboard", params.as_object().unwrap());
-            assert!(!outcome.success);
-            assert!(!outcome.dispatched_without_semantic_verification);
         }
 
         #[test]
@@ -5983,8 +5356,8 @@ mod tests {
         /// background click to Firefox's process and answered `dispatchSuccess:true`,
         /// `refusal:null`, and an unverified outcome for events that arrive with window number 0
         /// and land nowhere. Under `backgroundOnly` every pointer form must instead refuse before
-        /// anything is posted, say how to opt in, and score as undispatched in replay; the same
-        /// request opted in activates once, posts once, and still claims no verified outcome.
+        /// anything is posted and say how to opt in; the same request opted in activates once, posts
+        /// once, and still claims no verified outcome.
         #[test]
         fn a_background_click_refuses_instead_of_reporting_a_dispatch_that_cannot_land() {
             let mut router = router(NativeFake::new());
@@ -5994,8 +5367,8 @@ mod tests {
                 text_area,
                 json!({"location": {"app": "TextEdit", "text": "Save"}}),
             ] {
-                let background = json!({"target": target});
-                let refused = ok(&mut router, "click", background.clone());
+                let refused = ok(&mut router, "click", json!({"target": target}));
+                assert_eq!(refused["success"], false, "{target}");
                 assert_eq!(refused["dispatchSuccess"], false, "{target}");
                 assert_eq!(refused["delivery"], Value::Null, "{target}");
                 assert_eq!(refused["strategy"], "refused", "{target}");
@@ -6014,13 +5387,6 @@ mod tests {
                 ] {
                     assert!(obstacles.contains(fact), "{target}: {obstacles}");
                 }
-                let outcome =
-                    ToolDispatcher::dispatch(&mut router, "click", background.as_object().unwrap());
-                assert!(!outcome.success, "{target}");
-                assert!(
-                    !outcome.dispatched_without_semantic_verification,
-                    "{target}"
-                );
                 assert!(router.backend.dispatches.is_empty(), "{target}");
                 assert!(router.backend.activations.is_empty(), "{target}");
                 assert!(router.backend.invokes.is_empty(), "{target}");
@@ -6054,7 +5420,7 @@ mod tests {
         }
 
         #[test]
-        fn a_recorded_point_fallback_resolves_its_bundle_identifier_and_restores_the_pointer() {
+        fn a_point_target_resolves_its_bundle_identifier_and_restores_the_pointer() {
             let mut router = router(NativeFake::new());
             let result = ok(
                 &mut router,

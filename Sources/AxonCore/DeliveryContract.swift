@@ -4,7 +4,7 @@ import Foundation
 /// What a single mutating action is allowed to do to the user's session.
 ///
 /// The policy is per action and never daemon state: it is decoded from the request that carries it
-/// and is not inherited by anything that runs later, including later steps of the same .axn run.
+/// and is not inherited by anything that runs later.
 public enum DeliveryPolicy: String, Codable, Equatable, Sendable, CaseIterable {
     /// Forbids application activation, system-focus changes, movement of the real pointer, global
     /// keyboard input, and clipboard access. This is what a caller gets when it says nothing.

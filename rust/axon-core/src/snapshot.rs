@@ -49,7 +49,7 @@ pub struct SnapshotHandle(pub String);
 /// The only public element identity accepted by the cross-platform wire contract.
 ///
 /// Snapshot handles remain an internal backend cache key. Locator evidence may be retained beside
-/// a semantic name by a recorder or resolver, but neither handles nor standalone locators decode as
+/// a semantic name by a resolver, but neither handles nor standalone locators decode as
 /// an interactive element target.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

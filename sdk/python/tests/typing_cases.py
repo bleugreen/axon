@@ -9,7 +9,7 @@ requirement survived into Python, not a suppression of one.
 
 from __future__ import annotations
 
-from axon_cmd._generated import ClickParams, KeyboardParams, NavigateParams, SaveParams
+from axon_cmd._generated import ClickParams, DragParams, KeyboardParams, NavigateParams
 
 # keyboard is one object whose oneOf demands either text or key.
 text: KeyboardParams = {"text": "hello"}
@@ -26,6 +26,9 @@ point: ClickParams = {"target": {"x": 12.0, "y": 40.0, "coordinateSpace": "scree
 nameless: ClickParams = {"target": {"app": "Calculator"}}  # type: ignore
 unknown_space: ClickParams = {"target": {"x": 1.0, "y": 2.0, "coordinateSpace": "desk"}}  # type: ignore
 
-# A reserved word survives as a key because save is declared through TypedDict's functional form.
-save: SaveParams = {"from": "call-1", "to": "call-9", "sessionId": "checkout"}
-mistyped_save: SaveParams = {"includeReads": "yes"}  # type: ignore
+# A reserved word survives as a key because drag is declared through TypedDict's functional form.
+row_1: DragParams = {
+    "from": {"app": "Notes", "name": "row:1"},
+    "to": {"app": "Notes", "name": "row:4"},
+}
+no_destination: DragParams = {"from": {"app": "Notes", "name": "row:1"}}  # type: ignore

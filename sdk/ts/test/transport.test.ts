@@ -73,7 +73,7 @@ describe("limits", () => {
     }
   });
 
-  test("gives waiting and replay methods the long timeout", async () => {
+  test("gives waiting methods the long timeout", async () => {
     const daemon = await FakeDaemon.start(() => undefined);
     try {
       const transport = new SocketTransport({
@@ -98,7 +98,7 @@ describe("timeout table", () => {
     // Sources/AxonCore/CommandHandling.swift decides this set; the SDK mirrors it rather than
     // inventing its own bounds.
     expect([...longRunningMethods].sort())
-      .toEqual(["run", "wait_for_stability", "wait_for_value"]);
+      .toEqual(["wait_for_stability", "wait_for_value"]);
   });
 });
 

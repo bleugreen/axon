@@ -18,7 +18,6 @@ from ._generated import AVAILABILITY, SCHEMA_PRODUCT_VERSION, RawClient
 from .client import (
     App,
     Axon,
-    DebugMethod,
     Facade,
     Health,
     HealthCapability,
@@ -26,7 +25,6 @@ from .client import (
     HealthSession,
     Platform,
     RawAxonClient,
-    Session,
 )
 from .errors import (
     AxonError,
@@ -62,7 +60,6 @@ __all__ = [
     "AxonTimeoutError",
     "AxonTransportError",
     "AxonWarning",
-    "DebugMethod",
     "Facade",
     "Health",
     "HealthCapability",
@@ -74,7 +71,6 @@ __all__ = [
     "Platform",
     "RawAxonClient",
     "RawClient",
-    "Session",
     "SocketTransport",
     "Transport",
     "default_socket_path",

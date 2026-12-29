@@ -53,14 +53,6 @@
     {
       "capability": "hitTest",
       "usable": true
-    },
-    {
-      "capability": "serializeHistory",
-      "usable": true
-    },
-    {
-      "capability": "observeGlobalInput",
-      "usable": true
     }
   ],
   "daemon": {
@@ -74,7 +66,7 @@
     },
     "ready": true,
     "running": true,
-    "shellContract": 1
+    "shellContract": 2
   },
   "permissions": [
     {

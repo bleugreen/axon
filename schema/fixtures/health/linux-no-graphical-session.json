@@ -92,16 +92,6 @@
       "capability": "hitTest",
       "usable": false,
       "reason": "daemon-not-running"
-    },
-    {
-      "capability": "serializeHistory",
-      "usable": false,
-      "reason": "daemon-not-running"
-    },
-    {
-      "capability": "observeGlobalInput",
-      "usable": false,
-      "reason": "daemon-not-running"
     }
   ]
 }

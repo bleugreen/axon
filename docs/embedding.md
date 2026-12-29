@@ -112,31 +112,28 @@ install (see [Install Axon](install.md)) and has to be running, which is exactly
 import { Axon } from "axon-cmd";
 
 const axon = await Axon.connect();
-const session = axon.session("checkout");
-const app = session.app("Safari");
+const app = axon.app("Safari");
 
 await app.look();
 await app.click("checkout/submit");
 await app.waitForValue("status", { contains: "Done" });
 console.log(await app.changedSince());
-
-await session.save({ path: "checkout.axn" });
 ```
 
 ```python
 from axon_cmd import Axon
 
 axon = Axon.connect()
-session = axon.session("checkout")
-app = session.app("Safari")
+app = axon.app("Safari")
 
 app.look()
 app.click("checkout/submit")
 app.wait_for_value("status", contains="Done")
 print(app.changed_since())
-
-session.save(path="checkout.axn")
 ```
+
+A script like this is how a workflow repeats. It can branch, retry, and be reviewed like any other
+code, and the daemon stores none of it.
 
 The Python client is synchronous: every call is one blocking round trip, which an asyncio program
 wraps in `asyncio.to_thread`.
@@ -154,12 +151,6 @@ malfunction. And `look` over the socket returns the raw structured snapshot with
 semantic names, not the compact observation the MCP facade and the CLI render; the DSL is a
 presentation the daemon owns, and a client that reimplemented it would be a second implementation
 of exactly the thing this section rules out.
-
-Any request may carry a `_session` string, which records the call under a named history session
-that `save` exports as a [`.axn` file](axn.md). That is how a script authors a replayable recording
-of what it just did. A screenshot-point action is the one exception: it names an observation that
-only the issuing daemon holds, so `save` refuses a range containing one and names the record,
-rather than writing a step that can never replay.
 
 Everything else in this document is lifecycle and status. Those use local CLI-to-daemon IPC only:
 a mode-0600 Unix socket on macOS and Linux, and a DACL'd named pipe restricted to the current
@@ -428,12 +419,12 @@ that consumes `status --json` should read `health-v1`.
 ```json
 {
   "schemaVersion": "health-v1",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "platform": "macos",
   "daemon": {
     "running": true, "ready": true, "endpoint": "/tmp/axon.sock", "processId": 4210,
-    "provenance": { "backend": "rust-axon-mac", "executablePath": "/Applications/Axon.app/Contents/MacOS/Axon", "processId": 4210, "version": "0.4.0" },
-    "shellContract": 1
+    "provenance": { "backend": "rust-axon-mac", "executablePath": "/Applications/Axon.app/Contents/MacOS/Axon", "processId": 4210, "version": "0.5.0" },
+    "shellContract": 2
   },
   "registration": {
     "registered": true, "mechanism": "launchd", "path": "/Applications/Axon.app/Contents/MacOS/Axon",
@@ -528,8 +519,7 @@ events with the do-not-prompt flag, so an event whose consent the check did not 
 ### Capability vocabulary
 
 `enumerate`, `capture`, `retainedHandles`, `observeChanges`, `invoke`, `readValue`, `setValue`,
-`focus`, `scroll`, `pointerInput`, `keyboardInput`, `screenshot`, `hitTest`, `serializeHistory`,
-`observeGlobalInput`.
+`focus`, `scroll`, `pointerInput`, `keyboardInput`, `screenshot`, `hitTest`.
 
 The list is published as `$defs/knownCapabilities` in the schema and grows additively. It is not
 closed; a consumer must tolerate a capability key it has never seen.
@@ -548,11 +538,10 @@ expect to see in production.
   every capability is unusable for the same reason, and permissions the CLI cannot confirm without
   the daemon are reported ungranted with that reason rather than guessed at.
 - **macOS Accessibility denied.** The daemon answers but is not ready, with reason
-  `daemon-not-ready`, and `accessibility` is ungranted. Every capability that drives the
-  Accessibility APIs is unusable, and that includes listing applications and screenshots, because
-  the macOS daemon names an application, and the window to capture, through the Accessibility API.
-  Serializing call history survives. Screen Recording is reported from its own TCC row and can read
-  granted at the same time.
+  `daemon-not-ready`, and `accessibility` is ungranted. No capability is usable, and that includes
+  listing applications and screenshots, because the macOS daemon names an application, and the
+  window to capture, through the Accessibility API. Screen Recording is reported from its own TCC
+  row and can read granted at the same time.
 - **Windows service session.** `session.interactive` is false with reason
   `not-interactive-session`. This is what a remote-shell install looks like, and it is why
   registration alone is not evidence that automation will work.
@@ -567,7 +556,7 @@ expect to see in production.
   or browser-less desktop as an Axon fault should read this field first. Switching it on does not
   reach an application that is already running, so the fix is to enable accessibility for the
   session and restart the applications; Axon reports the state and does not change it.
-- **Linux under Wayland.** The daemon is ready, but `pointerInput` and `keyboardInput` are unusable with reason `wayland-restricted`. App-scoped screenshot health remains unusable with `portal-authorization-required`; an authorized ScreenCast stream cannot prove it belongs to an application and never changes that global fact. The separate Linux-only `capture_screen` operation captures a user-selected WINDOW source without app or tree fields. It may prompt on first use or stale restoration, but never at daemon startup or during health. `observeGlobalInput` remains unusable with reason `not-implemented`, because that is a build gap rather than something the compositor withholds.
+- **Linux under Wayland.** The daemon is ready, but `pointerInput` and `keyboardInput` are unusable with reason `wayland-restricted`. App-scoped screenshot health remains unusable with `portal-authorization-required`; an authorized ScreenCast stream cannot prove it belongs to an application and never changes that global fact. The separate Linux-only `capture_screen` operation captures a user-selected WINDOW source without app or tree fields. It may prompt on first use or stale restoration, but never at daemon startup or during health.
 
 ### Compatibility
 
@@ -583,16 +572,15 @@ implementations do exactly that and reject an unknown major rather than parsing 
 
 ## Tools unavailable on macOS
 
-Two parts of the surface answer with a typed refusal on macOS rather than acting. `drag` stays in
-the CLI, the SDKs, and the MCP tool list, but the daemon refuses it with JSON-RPC `-32004` and
-capability `PointerDrag`, reason `not-implemented`. The step debugger (`debug.*`) is
-refused the same way with capability `DebugSession`. Both are statically absent from the macOS
-daemon rather than gated on permissions, so no grant or session state changes the answer.
+One tool answers with a typed refusal on macOS rather than acting. `drag` stays in the CLI, the
+SDKs, and the MCP tool list, but the daemon refuses it with JSON-RPC `-32004` and capability
+`PointerDrag`, reason `not-implemented`. It is statically absent from the macOS daemon rather than
+gated on permissions, so no grant or session state changes the answer.
 
 ## Redaction
 
-Observation output is redacted for secrets bound to a run's arguments and for values matching
-Axon's deterministic credential patterns. Before 0.4.0 Axon could also redact values found in a
+Observation output is redacted for values matching Axon's built-in patterns for credentials,
+financial data, and personal data. Before 0.4.0 Axon could also redact values found in a
 1Password-backed index that `axon refresh-secrets` built; that capability is retired.
 `refresh-secrets` exits non-zero saying so, and `daemon install` deletes the index file an earlier
 release left at `~/Library/Application Support/Axon/active-credential-index.json`. It leaves the

@@ -25,8 +25,10 @@ TypeScript SDK passed twenty-nine green tests that way while unable to connect t
 
 ## What is here
 
-All recorded from a macOS 0.3.6 daemon against Calculator, under the default `backgroundOnly`
-delivery policy.
+The health response is from the Rust macOS daemon as 0.5.0 ships it; that build was still labelled
+0.4.1. Record it again when a capability is added or removed: a test in each SDK compares it with
+`schema/health-v1.schema.json`. The others are from a macOS 0.3.6 daemon against Calculator, under
+the default `backgroundOnly` delivery policy.
 
 | File | Call |
 | --- | --- |
@@ -35,7 +37,6 @@ delivery policy.
 | `socket-look-since-calculator-macos.json` | `look(since:)` after two keypresses — `changed: false`, because the check reads window signatures rather than values |
 | `socket-click-calculator-macos.json` | a semantic `click` the accessibility layer verified |
 | `socket-click-unverified-macos.json` | a screen-point `click` delivered as background pixel input: `success: false` with no refusal. The retired Swift daemon's behavior, kept because it is still a real action that did not succeed; the Rust daemon refuses this request under `backgroundOnly`, since a click posted to a process never lands on macOS (`docs/tool-surface.md`, "Act without stealing focus") |
-| `socket-save-calculator-macos.json` | `save` exporting a history session as a version-2 `.axn` |
 
 ## Adding one
 

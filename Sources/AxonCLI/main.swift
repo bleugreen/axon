@@ -35,7 +35,7 @@ do {
         print(AxonVersion.current)
 
     case "wait_for_stability":
-        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultRunResponseTimeoutSeconds)
+        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultWaitResponseTimeoutSeconds)
             .send(JSONRPCRequest(
                 id: .string("wait_for_stability"),
                 method: "wait_for_stability",
@@ -119,29 +119,11 @@ do {
         try printResponse(response)
 
     case "wait_for_value":
-        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultRunResponseTimeoutSeconds)
+        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultWaitResponseTimeoutSeconds)
             .send(JSONRPCRequest(
                 id: .string("wait_for_value"),
                 method: "wait_for_value",
                 params: .object(try CLICommandParser.waitForValue(arguments: arguments))
-            ))
-        try printResponse(response)
-
-    case "run":
-        let response = try SocketClient(path: socketPath, responseTimeoutSeconds: SocketClient.defaultRunResponseTimeoutSeconds)
-            .send(JSONRPCRequest(
-                id: .string("run"),
-                method: "run",
-                params: .object(try CLICommandParser.run(arguments: arguments))
-            ))
-        try printResponse(response)
-
-    case "save":
-        let response = try SocketClient(path: socketPath)
-            .send(JSONRPCRequest(
-                id: .string("save"),
-                method: "save",
-                params: .object(try CLICommandParser.save(arguments: arguments))
             ))
         try printResponse(response)
 
@@ -373,7 +355,7 @@ private func bundledSupervision() throws -> Supervision {
     )
 }
 
-/// `daemon install`: the shell-v1 finisher, and what `start` runs when this copy is not
+/// `daemon install`: the shell-v2 finisher, and what `start` runs when this copy is not
 /// registered completely.
 private func installDaemon() throws {
     let supervision = try bundledSupervision()

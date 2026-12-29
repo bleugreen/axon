@@ -32,16 +32,13 @@ as well as Bun. Bun is only needed to build and test it from a checkout.
 import { Axon } from "axon-cmd";
 
 const axon = await Axon.connect();          // health handshake; throws if the daemon is not ready
-const session = axon.session("checkout");   // every call below is recorded under this session
-const app = session.app("Safari");
+const app = axon.app("Safari");
 
 await app.look();                           // remembers the snapshot id and the process it named
 await app.click("checkout/submit");         // semantic names come from look
 await app.type("form/email", "ada@example.com");
 await app.waitForValue("status", { contains: "Done" });
 console.log(await app.changedSince());      // no argument: the handle knows its own snapshot
-
-await session.save({ path: "checkout.axn" });
 ```
 
 `Axon.connect` calls `health` first, so a script fails at connect with a clear reason rather than
@@ -73,7 +70,6 @@ Everything else belongs to the daemon:
 - **A refusal is not an error.** A JSON-RPC error throws `AxonRpcError`, because the request never
   reached its tool. An action that was refused resolves normally with `refusal` on the result;
   deciding what to do about a policy refusal is the caller's job.
-- **`.axn` files are written by `save`.** This package has no serializer.
 
 `axon.supports("navigate")` answers from the generated availability map, without a round trip, so a
 script can tell that a tool is absent on the connected platform before calling it. The daemon
@@ -83,7 +79,7 @@ remains the authority on whether an advertised tool is usable right now.
 
 `Axon.connect()` uses `SocketTransport`, which implements the daemon protocol: connect, write one
 newline-terminated JSON-RPC request, read one newline-terminated response, close. One connection
-carries one call. It defaults to a 30-second timeout, 300 seconds for `run`, `wait_for_value`, and
+carries one call. It defaults to a 30-second timeout, 300 seconds for `wait_for_value` and
 `wait_for_stability`, and refuses a response larger than 64 MiB.
 
 The endpoint defaults to `AXON_SOCKET_PATH`, then to the platform's own: `/tmp/axon.sock` on macOS,

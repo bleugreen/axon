@@ -1,5 +1,0 @@
-version: 1
-actions:
-  - tool: scroll
-    app: cairn
-    deltaY: -600

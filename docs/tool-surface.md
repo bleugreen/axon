@@ -72,11 +72,11 @@ For tasks with a clear result, ask the agent to wait for it:
 
 > Submit the form, then wait until the confirmation message appears.
 
-## Save repeatable work
+## Script repeatable work
 
-A useful sequence can be saved as a human-readable [`.axn` file](axn.md). You can inspect it, edit parameters, keep it in version control, and run it again.
+A useful sequence can become a short script against the `axon-cmd` SDK, in Python or TypeScript. You can read it, change it, keep it in version control, and run it again. See [From a program](embedding.md#from-a-program).
 
-> Save what we just did as `create-issue.axn`.
+> Write what we just did as an `axon-cmd` script called `create_issue.py`.
 
 For platform-specific limits, see [Cross-platform support](cross-platform.md).
 
@@ -157,12 +157,6 @@ tree. `none` means the app reported no focused UI element. `inaccessible` means
 the `AXFocusedUIElement` query itself failed and includes the Accessibility error;
 it is never collapsed into `none`.
 
-During a `run`, the values bound to its `secret` arguments are redacted from every
-observation the run makes, appearing as `<redacted: active-credential>`; the
-secret value itself is never returned. Before 0.4.0 a 1Password-backed index built
-by `axon refresh-secrets` extended this to credentials outside any run; that
-index is retired.
-
 Deterministic rule redaction is always on for AX and OCR text. Role rules
 and curated patterns redact secure field values, secret-labeled values,
 structured identifiers, Luhn-valid cards, and known token shapes as
@@ -176,8 +170,7 @@ windows, as `app.menuBars`, whether or not a window is open. They are not window
 are never counted as one; they are how a caller reaches what only the menu offers, and
 how it opens a window again. The first is the menu bar (`AXMenuBar`), whose elements are
 named under a `menu` lineage: `menu/file` for a bar item and `menu/file/new` for an item
-in its menu, the vocabulary the Swift daemon named menus with, so recorded names keep
-resolving. Menu items resolve, page, and `invoke ... AXPress` through the same semantic
+in its menu. Menu items resolve, page, and `invoke ... AXPress` through the same semantic
 names and locators as any other element. Capture walks the menu bar to its menu items
 and no deeper: a submenu item such as File > Open Recent reports a depth truncation with
 its child count, and paging it with `look(target:)` shows its items. Those submenu items
@@ -237,9 +230,9 @@ observation says so with `note: "no-windows"`. The note is the authority on wind
 what tells a caller that File > New is the next step rather than something to infer
 from a menu-bar-only tree or a degenerate screenshot height. `note` shares the
 vocabulary of the `look(since:)` fallback notes: a stable kebab-case statement about
-the response as a whole. The change check (`look(since:)`, `wait_for_stability`) and
-the `changed` postcondition compare windows only: a menu item's enabled state follows
-selection and focus, so counting it would make every action look like a change.
+the response as a whole. The change check (`look(since:)`, `wait_for_stability`)
+compares windows only: a menu item's enabled state follows selection and focus, so
+counting it would make every action look like a change.
 
 The note states an answer, never a silence. When the window query itself fails — an
 application busy enough to time it out — the observation says nothing about windows
@@ -364,7 +357,7 @@ Every mutating action takes a `deliveryPolicy`, and the CLI spells
 forbids application activation, system-focus changes, movement of the real
 pointer, global keyboard input, and the clipboard. `foregroundPermitted` allows
 the backend to escalate that one action; it is never daemon state and is never
-inherited by a later action, including a later step of the same `.axn` run.
+inherited by a later action.
 
 Every action result carries four stable top-level fields alongside `success`,
 `strategy`, and `message`: the `deliveryPolicy` it ran under, the `delivery` rung
@@ -517,14 +510,13 @@ an image. A `screenshot` point without it is malformed (`-32602`) rather than
 converted through whatever screenshot is newest.
 
 A token names an observation only inside the daemon instance that issued it. Each
-instance starts its observation numbering at an unpredictable point, so a daemon
-that restarts and captures in the same order does not re-issue an old token, and
-a point carried across a restart is refused rather than resolved against a newer
-image. For the same reason a screenshot point never replays: `save` refuses to
-export a history range containing a screenshot-point action, naming the record,
-so the caller either saves a range that excludes it or acts on a semantic name.
-Converting the pixel to a screen point instead would produce exactly the unbound
-coordinate this contract exists to prevent.
+instance starts its observation numbering at an unpredictable point, so a daemon that
+restarts and captures in the same order does not re-issue an old token, and a point
+carried across a restart is refused rather than resolved against a newer image. For the
+same reason a screenshot point cannot be written into a script and used again: a step
+meant to repeat takes a fresh `look` first or acts on a semantic name. Converting the
+pixel to a screen point instead would produce exactly the unbound coordinate this
+contract exists to prevent.
 
 The daemon keeps each observation it returned for as long as it runs. When a
 `look` returns a screenshot, it also records the window server's number for the
@@ -687,13 +679,11 @@ that specifically needs a pixel-level click can see when it did not get one.
 `drag` and `scroll` keep coordinate delivery for text locations, since neither can
 be expressed as an element press.
 
-Pointer results separate dispatch from semantic success. A click on an element
-that advertises `AXPress` is a semantic action and proves its own outcome, but a
-click or drag that has to travel as pointer input cannot read back what it
-achieved: it reports `dispatchSuccess` with `semanticStatus: "unverified"` and
-leaves `success` false. Such an action is semantically successful only when
-`run` verifies supplied `expects` facts after dispatch, such as an AX list value
-exposing the new row order.
+Pointer results separate dispatch from goal success. No click can read back what
+it achieved, whether it was an accessibility press or posted pointer input: it
+reports `dispatchSuccess` with `verification.verified` false and leaves `success`
+false. To learn whether it worked, observe the app again: wait
+for a specific value with `wait_for_value`, or `look` at the result.
 
 `scroll` chooses between two strategies by the kind of target it was given. A point
 target posts `CGEventScroll` wheel events at that point and never consults the
@@ -711,10 +701,10 @@ aimed at the center of the element or window the caller named, never at the rank
 descendant.
 The reported `strategy` always names which one ran. `deltaX`/`deltaY` are pixels and negative `deltaY` scrolls down; only the wheel
 path honors the distance, because `AXScrollToVisible` lets the app decide how far to
-move. Both strategies report `dispatchSuccess` separately from `semanticSuccess` and
-leave `semanticStatus` unverified: a dispatched wheel, or an app acknowledging the
-accessibility action, is not proof that the viewport moved, so `success` stays false
-until a `run` postcondition proves the viewport moved.
+move. Both strategies report `dispatchSuccess` and leave
+`verification.verified` false: a dispatched wheel, or an app acknowledging the
+accessibility action, is not proof that the viewport moved, so `success` stays false.
+Look again to see what is on screen.
 
 A wheel burst is global input whatever it is aimed at, so it rides the delivery ladder:
 it reaches a verified process in the background when the target carries one, and the
@@ -723,8 +713,7 @@ given, at either rung: a posted wheel is routed by the event's location to the w
 under that point whatever is frontmost, so raising the app would only take the user's
 focus. A point covered by another window therefore scrolls whatever is on top of it. A
 delta too small to round to a whole pixel of wheel movement is reported as a failure
-rather than as an empty dispatch, and a zero delta is a no-op carrying
-`semanticStatus: "noop"` that claims no dispatch and names no rung.
+rather than as an empty dispatch.
 
 The Rust macOS daemon has no background rung for a wheel. A zero delta with a
 semantic target is `AXScrollToVisible`; any other delta is a pixel wheel burst
@@ -736,13 +725,9 @@ posted to a process arrives with window number 0 and reaches no window. The
 result reports `eventPath` with `units: "pixel"` and the steps actually posted.
 
 `type` fills writable fields by setting `AXValue`; use it when the desired
-intent is "make this field contain this value." Its exact AXValue readback is a
-verified success. If it must fall back to click-and-keyboard events, dispatch is
-reported separately and success remains false unless a `run` postcondition
-proves a causal transition. For a type fallback, that requires an explicit
-`changed` expectation because the before-state cannot be reconstructed after
-dispatch. A keystroke fallback that does land the value is still proved by
-readback, so it reports a verified success at whichever rung carried it.
+intent is "make this field contain this value." It reads the value
+back, and an exact match is a verified success. `type` has no keystroke
+fallback; use `keyboard` for a control whose value cannot be set.
 
 `keyboard` requires exactly one explicit intent: `text` accepts arbitrary text,
 while `key` accepts only recognized keys and keystrokes such as `End`, `Return`,
@@ -759,14 +744,12 @@ as `cmd+s` was not measured at that rung, so it needs `foregroundPermitted`. Key
 codes come from a fixed US-ANSI table, never from the active keyboard layout;
 text still arrives in any script because each event also carries its characters.
 `Delete` is forward delete there, as on Windows and Linux, and `Backspace` is the
-key left of it. The Swift daemon before 0.4.0 treated `delete` as Backspace, so a
-`delete` step in a recording it made replays as forward delete today.
+key that deletes to the left.
 
 `invoke` runs a named AX action such as `AXPress` or `AXShowMenu`. It is always
 semantic and never escalates. On macOS a result whose action did not simply perform names
 what happened in `dispatch.outcome`, and a failed one is an ordinary result with
-`success: false` rather than a transport error, so `run` and `.axn` replay see one failed
-step:
+`success: false` rather than a transport error:
 
 | `dispatch.outcome` | `success` | Meaning |
 | --- | --- | --- |
@@ -775,48 +758,9 @@ step:
 | `actionUnsupported` | false | The element does not support the action (`kAXErrorActionUnsupported`). |
 | `actionNotCompleted` | false | The application did not complete or confirm the action, for example `kAXErrorCannotComplete`; its effect is unknown. `message` names the AX error. |
 
-A plain success carries no `outcome`. These are not delivery refusals: a refusal means
+An action that simply performed carries no `outcome`; its effect is not read back, so
+`success` is false. These are not delivery refusals: a refusal means
 nothing was attempted, while `actionNotCompleted` may already have had its effect.
-
-### Save and replay useful work
-
-`run` executes `.axn` actions from a file, inline actions, or both. When both
-`path` and `actions` are provided, the file is loaded first and inline actions
-are appended. Caller-supplied `.axn` parameters are passed as `argValues`
-through MCP/socket calls or as repeated CLI `--arg name=value` flags.
-
-```yaml
-version: 2
-args:
-  - name: user_name
-    type: string
-    default: Ada
-actions:
-  - tool: type
-    target:
-      app: Safari
-      name: account/user-name
-    value: "{{user_name}}"
-  - tool: keyboard
-    app: Safari
-    key: Return
-```
-
-Parameter references are substituted inside string `value`, `text`, and `key` fields
-before the first action runs. Supported v2 parameter types are `string`,
-`secret`, `number`, `date`, `email`, and `path`. `env://NAME` and
-`op://vault/item/field` sources can bind declared args; caller args cannot
-override a declared source. Secret-tainted action values are redacted in dry-run
-params, axn traces, and history. Prefer `op://` or `env://` sources for
-secrets; literal CLI `--arg` values can be exposed before Axon receives them.
-
-`save` writes recent recorded calls as an editable `.axn` file. Read calls such
-as `look` and `find` are omitted unless `includeReads` is true.
-
-`requires` and `expects` metadata can be attached to actions. Supported fact
-kinds are `exists`, `focused`, `value`, `selected`, `enabled`, `window`,
-`menu-selection`, and `changed`; facts resolve through the same locator model as
-actions.
 
 ### Protocol signatures
 
@@ -832,13 +776,11 @@ find(app, locator)
 wait_for_value(target, contains?, equals?, matches?, timeoutMs?, intervalMs?)
 wait_for_stability(app, condition?, stableMs?, timeoutMs?, intervalMs?)
 permit()
-run(actions?, path?, argValues?, continueOnError?, dryRun?, healedPath?)
-save(sessionId?, from?, to?, path?, includeReads?)
 click(target, deliveryPolicy?)
 type(target, value, deliveryPolicy?)
 keyboard(text?, key?, app?, deliveryPolicy?)
 scroll(target?, app?, deltaX?, deltaY?, deliveryPolicy?)
-drag(from, to, app?, durationMs?, expects?, deliveryPolicy?)
+drag(from, to, app?, durationMs?, deliveryPolicy?)
 invoke(target, name, deliveryPolicy?)
 ```
 
@@ -850,8 +792,6 @@ axon look [app | target-json] [--since snapshot-id] [--no-screenshot] [--screen-
 axon find <app> '<locator-json>'
 axon wait_for_value '<target-json>' (--contains text | --equals text | --matches regex) [--timeout-ms n] [--interval-ms n]
 axon wait_for_stability <app> [--condition stable|changed] [--stable-ms n] [--timeout-ms n] [--interval-ms n]
-axon run <path.axn> [--arg name=value] [--dry-run] [--healed-path file] [--continue-on-error]
-axon save [--session id] [--from call] [--to call] [--path file.axn] [--include-reads]
 
 axon click [--foreground] <target-json>
 axon type [--foreground] <target-json> <value>

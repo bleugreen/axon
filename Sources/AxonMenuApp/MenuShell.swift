@@ -5,7 +5,7 @@ import Foundation
 
 /// The Axon menu bar item: a presentation of the daemon, holding no privacy grant of its own.
 ///
-/// Everything it shows comes from the daemon over the socket (shell-v1, `ShellContract`), and
+/// Everything it shows comes from the daemon over the socket (shell-v2, `ShellContract`), and
 /// everything it does that needs a grant (the Accessibility prompt, Automation consent) is a request
 /// the daemon carries out under its own identity. What is left here needs none: menus and alerts,
 /// reading launchd plists and bundle Info.plists, and the updater.

@@ -1,11 +1,11 @@
 {
   "code": -32004,
   "data": {
-    "capability": "observeGlobalInput",
+    "capability": "capture",
     "code": "accessibility-denied",
-    "diagnostic": null,
+    "diagnostic": "the Accessibility API answered kAXErrorAPIDisabled (-25211), so it is off for this process: the grant was never given or has been withdrawn",
     "kind": "capability-unavailable",
     "reason": "Accessibility permission is not granted"
   },
-  "message": "capability observeGlobalInput is unavailable: Accessibility permission is not granted"
+  "message": "capability capture is unavailable: Accessibility permission is not granted"
 }

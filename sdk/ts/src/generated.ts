@@ -58,18 +58,6 @@ export const availability = {
     "swift": true,
     "windows": false
   },
-  "run": {
-    "linux": true,
-    "mac": true,
-    "swift": true,
-    "windows": true
-  },
-  "save": {
-    "linux": true,
-    "mac": true,
-    "swift": true,
-    "windows": true
-  },
   "click": {
     "linux": true,
     "mac": true,
@@ -312,66 +300,6 @@ export interface WaitForStabilityParams {
  * Ask macOS to show the Accessibility permission prompt for the running Axon daemon identity.
  */
 export type PermitParams = Record<string, never>;
-
-/**
- * Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended.
- */
-export interface RunParams {
-  /**
-   * Ordered action objects, each with a tool field and that tool's normal arguments.
-   */
-  actions?: Array<{
-  [key: string]: unknown;
-}>;
-  /**
-   * Caller-supplied .axn argument values keyed by declared arg name. Valid only for args without a declared source.
-   */
-  argValues?: {
-  [key: string]: unknown;
-};
-  /**
-   * Continue after an action fails. Defaults to false.
-   */
-  continueOnError?: boolean;
-  /**
-   * Trace the run without dispatching actions.
-   */
-  dryRun?: boolean;
-  /**
-   * Write a revised copy of the .axn to this path when replay resolves through drifted locator evidence. The source file is never modified.
-   */
-  healedPath?: string;
-  /**
-   * Local .axn file path for the Axon daemon to read.
-   */
-  path?: string;
-}
-
-/**
- * Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true.
- */
-export interface SaveParams {
-  /**
-   * Optional starting call id, inclusive.
-   */
-  from?: string;
-  /**
-   * Include read/context tools such as look and find. Defaults to false.
-   */
-  includeReads?: boolean;
-  /**
-   * Optional local path to write the .axn file.
-   */
-  path?: string;
-  /**
-   * History session to export. Defaults to the daemon's default session.
-   */
-  sessionId?: string;
-  /**
-   * Optional ending call id, inclusive.
-   */
-  to?: string;
-}
 
 /**
  * Click an app-scoped semantic element name, explicit point, or text location.
@@ -738,12 +666,6 @@ export interface DragParams {
    */
   durationMs?: number;
   /**
-   * Optional post-action facts used by run to verify semantic success. Direct drag calls without a verified postcondition report an unverified semantic outcome.
-   */
-  expects?: Array<{
-  [key: string]: unknown;
-}>;
-  /**
    * Starting semantic name, point, or text location.
    */
   from: {
@@ -1059,14 +981,6 @@ export interface RawClient {
    * Ask macOS to show the Accessibility permission prompt for the running Axon daemon identity.
    */
   permit(params?: PermitParams): Promise<Record<string, unknown>>;
-  /**
-   * Run a sequence of Axon actions from inline actions, a .axn path, or a path loaded first with inline actions appended.
-   */
-  run(params?: RunParams): Promise<Record<string, unknown>>;
-  /**
-   * Save recent recorded Axon calls as an editable .axn action file. Read calls are omitted unless includeReads is true.
-   */
-  save(params?: SaveParams): Promise<Record<string, unknown>>;
   /**
    * Click an app-scoped semantic element name, explicit point, or text location.
    */

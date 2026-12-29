@@ -40,8 +40,8 @@ The placement is forced by what the machines have, not chosen for speed. Executo
 `sudo`, so unlike a GitHub runner a check cannot `apt-get install` what its job needs; it has to
 run where that is already installed.
 
-- **`rust-linux` needs bginf-halo.** The hermetic desktop tests need Xvfb with the RECORD
-  extension and Tesseract with English data, and of the x86_64 Linux executors only bginf-halo
+- **`rust-linux` needs bginf-halo.** The hermetic desktop tests need Xvfb and
+  Tesseract with English data, and of the x86_64 Linux executors only bginf-halo
   (Fedora 43) has them: both are absent from bgsrv-ub, bgsrv-ub3 and bbs, and bbs also lacks
   `xdpyinfo`. The check also needs `dbus-daemon`, `xdpyinfo`, the dbus and pipewire development
   files and libclang, but bgsrv-ub has those too, so they are not why it is pinned. A

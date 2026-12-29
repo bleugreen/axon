@@ -22,71 +22,37 @@ pub const OBSERVATION_SCREEN_TEXT_MAX_ITEMS: usize = 100;
 /// state rather than something a caller infers from the tree's shape.
 pub const OBSERVATION_NOTE_NO_WINDOWS: &str = "no-windows";
 
-/// Formats platform OCR results for the public observation contract.
-///
-/// Geometry remains on RecognizedText for text-location resolution even when frames is false;
-/// this boundary alone controls whether frames appear on the wire.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ObservationRedactionContext {
-    active_secrets: Vec<String>,
+/// Replaces every string that matches a credential, financial or personal-data pattern with a marker
+/// naming what was withheld.
+pub fn redact_observation(value: &mut Value) {
+    redact_recursive(value, None, &DeterministicRedactionContext::default());
 }
 
-impl ObservationRedactionContext {
-    pub fn from_active_secrets(secrets: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            active_secrets: secrets
-                .into_iter()
-                .filter(|value| !value.is_empty())
-                .collect(),
-        }
-    }
-
-    pub fn redact_value(&self, value: &mut Value) {
-        self.redact_recursive(value, None, &DeterministicRedactionContext::default());
-    }
-
-    fn redact_recursive(
-        &self,
-        value: &mut Value,
-        field: Option<&str>,
-        inherited: &DeterministicRedactionContext,
-    ) {
-        match value {
-            Value::String(text) => {
-                if let Some(marker) =
-                    self.redaction_marker(field.unwrap_or_default(), text, inherited)
-                {
-                    *text = marker;
-                }
+fn redact_recursive(
+    value: &mut Value,
+    field: Option<&str>,
+    inherited: &DeterministicRedactionContext,
+) {
+    match value {
+        Value::String(text) => {
+            if !text.is_empty()
+                && let Some(tag) = deterministic_tag(field.unwrap_or_default(), text, inherited)
+            {
+                *text = format!("<redacted: {tag}>");
             }
-            Value::Array(values) => {
-                for value in values {
-                    self.redact_recursive(value, field, inherited);
-                }
+        }
+        Value::Array(values) => {
+            for value in values {
+                redact_recursive(value, field, inherited);
             }
-            Value::Object(object) => {
-                let context = DeterministicRedactionContext::from_object(object, inherited);
-                for (key, value) in object {
-                    self.redact_recursive(value, Some(key), &context);
-                }
+        }
+        Value::Object(object) => {
+            let context = DeterministicRedactionContext::from_object(object, inherited);
+            for (key, value) in object {
+                redact_recursive(value, Some(key), &context);
             }
-            _ => {}
         }
-    }
-
-    fn redaction_marker(
-        &self,
-        field: &str,
-        value: &str,
-        context: &DeterministicRedactionContext,
-    ) -> Option<String> {
-        if value.is_empty() {
-            return None;
-        }
-        if self.active_secrets.iter().any(|secret| secret == value) {
-            return Some("<redacted: active-credential>".into());
-        }
-        deterministic_tag(field, value, context).map(|tag| format!("<redacted: {tag}>"))
+        _ => {}
     }
 }
 
@@ -251,11 +217,11 @@ fn contains_luhn_card(value: &str) -> bool {
         })
 }
 
-pub fn format_screen_text(
-    recognized: &[RecognizedText],
-    frames: bool,
-    redaction: &ObservationRedactionContext,
-) -> Value {
+/// Formats platform OCR results for the public observation contract.
+///
+/// Geometry remains on RecognizedText for text-location resolution even when frames is false;
+/// this boundary alone controls whether frames appear on the wire.
+pub fn format_screen_text(recognized: &[RecognizedText], frames: bool) -> Value {
     let mut items: Vec<&RecognizedText> = recognized
         .iter()
         .filter(|item| {
@@ -293,7 +259,7 @@ pub fn format_screen_text(
                     );
                 }
                 let mut value = Value::Object(object);
-                redaction.redact_value(&mut value);
+                redact_observation(&mut value);
                 value
             })
             .collect(),
@@ -323,16 +289,8 @@ fn menu_bar_display_depth(explicit: Option<usize>, has_windows: bool) -> usize {
 }
 
 pub fn format_snapshot(snapshot: &Snapshot, options: &LookDisplayOptions) -> Value {
-    format_snapshot_with_redaction(snapshot, options, &ObservationRedactionContext::default())
-}
-
-pub fn format_snapshot_with_redaction(
-    snapshot: &Snapshot,
-    options: &LookDisplayOptions,
-    redaction: &ObservationRedactionContext,
-) -> Value {
     let value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
-    format_snapshot_value(value, !snapshot.app.windows.is_empty(), options, redaction)
+    format_snapshot_value(value, !snapshot.app.windows.is_empty(), options)
 }
 
 /// Display options, the no-windows note, redaction and the debug envelope, applied to a
@@ -341,7 +299,6 @@ fn format_snapshot_value(
     mut value: Value,
     has_windows: bool,
     options: &LookDisplayOptions,
-    redaction: &ObservationRedactionContext,
 ) -> Value {
     fn format_node(node: &mut Map<String, Value>, depth: usize, options: &LookDisplayOptions) {
         if !options.frames {
@@ -385,7 +342,7 @@ fn format_snapshot_value(
             Value::String(OBSERVATION_NOTE_NO_WINDOWS.into()),
         );
     }
-    redaction.redact_value(&mut value);
+    redact_observation(&mut value);
     if options.format == LookFormat::Debug {
         let mut envelope = Map::new();
         envelope.insert("format".into(), Value::String("debug".into()));
@@ -394,21 +351,6 @@ fn format_snapshot_value(
     } else {
         value
     }
-}
-
-pub fn format_child_page(
-    capture: &crate::ChildPageCapture,
-    parent: &WireElementTarget,
-    rendered: &Snapshot,
-    options: &LookDisplayOptions,
-) -> Value {
-    format_child_page_with_redaction(
-        capture,
-        parent,
-        rendered,
-        options,
-        &ObservationRedactionContext::default(),
-    )
 }
 
 /// The element index of a page's first child. A page snapshot holds the paged parent at index 0
@@ -423,12 +365,11 @@ pub const CHILD_PAGE_BASE_INDEX: usize = 1;
 /// A node without a semantic name carries its page handle as `handle`. A reader numbering nodes
 /// from `baseIndex` can only count the nodes it receives, and a display `depth` drops captured
 /// descendants it never sees, which would shift every later count onto another element.
-pub fn format_child_page_with_redaction(
+pub fn format_child_page(
     capture: &crate::ChildPageCapture,
     parent: &WireElementTarget,
     rendered: &Snapshot,
     options: &LookDisplayOptions,
-    redaction: &ObservationRedactionContext,
 ) -> Value {
     fn stamp(node: &mut Value, snapshot: &str, index: &mut usize) {
         let own = *index;
@@ -455,8 +396,7 @@ pub fn format_child_page_with_redaction(
             stamp(child, &rendered.id.0, &mut index);
         }
     }
-    let mut formatted =
-        format_snapshot_value(value, !rendered.app.windows.is_empty(), options, redaction);
+    let mut formatted = format_snapshot_value(value, !rendered.app.windows.is_empty(), options);
     if options.format == LookFormat::Debug {
         formatted = formatted
             .get_mut("observation")

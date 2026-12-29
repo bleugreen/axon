@@ -620,8 +620,6 @@ mod tests {
                 "wait_for_value",
                 "wait_for_stability",
                 "permit",
-                "run",
-                "save",
                 "click",
                 "type",
                 "keyboard",
@@ -636,8 +634,6 @@ mod tests {
                 "find",
                 "wait_for_value",
                 "wait_for_stability",
-                "run",
-                "save",
                 "click",
                 "type",
                 "keyboard",
@@ -653,8 +649,6 @@ mod tests {
                 "find",
                 "wait_for_value",
                 "wait_for_stability",
-                "run",
-                "save",
                 "click",
                 "type",
                 "keyboard",
@@ -668,15 +662,7 @@ mod tests {
             ToolBackend::Linux,
         ] {
             let names = names(backend);
-            assert!(names.contains(&"save".to_string()));
-            for socket_rpc in [
-                "health",
-                "shutdown",
-                "recording.start",
-                "recording.status",
-                "recording.stop",
-                "editor.recordFromHere",
-            ] {
+            for socket_rpc in ["health", "shutdown"] {
                 assert!(!names.contains(&socket_rpc.to_string()), "{socket_rpc}");
             }
         }

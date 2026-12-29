@@ -11,7 +11,6 @@ The immediate target is an MCP-facing service with primitives similar to Compute
 - resolve element locators
 - click, set values, type, scroll, drag, and perform accessibility actions
 - verify UI state after actions
-- record sequences of actions as replayable `.axn` files
 
 ## Design Principles
 
@@ -82,7 +81,7 @@ Firefox is explicitly denied for app-root bulk capture by `AXHierarchyBulkCaptur
 
 Depth and child limits apply at different layers. `childDepth` is a capture-mode switch in `CommandRouter`, not the observation display depth. `depth` is consumed by `SnapshotObservationFormatter.observation(from:frames:maxDepth:)` after capture and hides rendered descendants with explicit truncation markers. Broad sibling sets are handled by capture and handle paging: `AXSnapshotCapturer.defaultMaxChildrenPerNode` is 24, and `childCaptureLimit(childCount:maxChildrenPerNode:)` adds a small raw slack so `SnapshotObservationFormatter` can compact low-information chrome before presenting the first page. Nodes record their underlying `childCount` and a `truncationReason`, so rendered observations can show continuation doors such as another handle-targeted `look` with `offset` and `limit`. The history behind this split is in `docs/issues/2026-05-14-mcp-look-ergonomics.md`: capture should keep enough live handles to page honestly, while observation formatting should make every display limit visible.
 
-Locator consumers do not reuse a previously displayed observation. `AXLiveLocatorResolver.resolve(app:locator:scrollToVisible:)`, used by `find` and locator-targeted primitive actions, first tries a live fast path: cached elements, host predicate search, and bounded descendant scans inside narrowed scopes. If those fail, `AXLiveLocatorResolver.captureSnapshot(app:)` calls `AXFullTreeCapturer.capture(app:screenshot:)` and runs `LocatorResolver` over that fresh snapshot. The `run` command uses the same long-lived resolver through `CommandRouter.batchSnapshotProvider`, so debug pause snapshots and changed-fact verification also capture fresh app state with `AXFullTreeCapturer` rather than relying on an earlier `look` tree.
+Locator consumers do not reuse a previously displayed observation. `AXLiveLocatorResolver.resolve(app:locator:scrollToVisible:)`, used by `find` and locator-targeted primitive actions, first tries a live fast path: cached elements, host predicate search, and bounded descendant scans inside narrowed scopes. If those fail, `AXLiveLocatorResolver.captureSnapshot(app:)` calls `AXFullTreeCapturer.capture(app:screenshot:)` and runs `LocatorResolver` over that fresh snapshot.
 
 `SnapshotObservationFormatter` is not a capturer. It renders captured snapshot JSON and children-page JSON into the observation DSL used by MCP and the CLI. `MCPRouter` applies MCP defaults for `look`, routes app snapshots, app lists, and handle-child pages through the formatter unless `format: "debug"` is requested, and the CLI `look` command uses the same formatter for non-JSON output.
 
@@ -128,7 +127,7 @@ Resolution should score candidates using multiple signals:
 
 Role, subrole, title, label, description, identifier, non-editable value,
 first-class window scope, and ancestor requirements are hard filters. Supported
-actions, editable text values, and nearby text are replay signals: they explain
+actions, editable text values, and nearby text are scoring signals: they explain
 and score a candidate when present, but they do not make an otherwise stable
 target disappear just because the current field value, host-reported action
 list, or captured nearby context changed.
@@ -197,8 +196,6 @@ Initial tools:
 look(target?, since?, screenshot?, screenText?, tree?, offset?, limit?, depth?, all?)
 find(app, locator)
 permit()
-run(actions?, path?)
-save(sessionId?, from?, to?, path?, includeReads?)
 click(target)
 type(target, value)
 keyboard(text?, key?, app?)
@@ -219,19 +216,13 @@ Tool names should stay plain. MCP clients already namespace tools by server, so 
 
 Screenshot-returning tools should embed image data in their response. File output can exist as a CLI/debug convenience later, but clients should not need filesystem coordination to inspect the visual state.
 
-### `run` and `.axn` Files
+### Repeatable Workflows
 
-`run` is an invocation-scoped composition layer. An axn is an ordered list of tool calls — each action is just `tool:` plus that tool's normal arguments. There is no separate plan language to learn, and no separate semantics for axn actions vs. standalone calls.
+A repeatable workflow is a script against the `axon-cmd` SDK, for Python or TypeScript. Each SDK method is one call to the daemon, with the parameters the tool surface defines, so there is no separate plan language to learn.
 
-`.axn` files (axon // action) are axn artifacts saved to disk. They are the project's primary persisted artifact: a recorded sequence of past tool calls that can be replayed, edited, and shared. `save` generates them from observed sessions rather than expecting agents to hand-author scripts. The file shape mirrors `run` exactly, so `axon run path.axn` and an inline axn object are interchangeable.
+The daemon carries out one call at a time and stores no actions. It does not own a workflow registry or a script cache; scripts live wherever the user or repo wants them.
 
-The daemon executes a submitted axn object, traces it, and forgets it. It does not own a axn registry or persistent script cache. Reusable `.axn` files live wherever the user or repo wants them.
-
-YAML is the preferred on-disk format because it is compact and human-editable. JSON-RPC remains the daemon transport, and structured JSON axn objects remain acceptable when a caller already has data in memory.
-
-Failures are part of the axn trace, not MCP transport failures. An action fails when its target does not resolve, when it is not dispatched (a transport or capability failure, or a delivery refusal), or when one of its declared `expects` does not hold; a dispatched action that declares no expectation does not fail just because the primitive could not prove its goal. A failed axn run stops at the first failing action unless `continueOnError: true`, preserves completed trace entries, and returns `success: false` with the failing action's index, tool, and error. Locator failures preserve the resolution status, snapshot id, candidate count, and candidate summaries so an agent can repair the axn file without another broad state read.
-
-Higher-order control flow (conditionals, polling waits, repeat loops, assertions, output binding) is intentionally not part of the axn surface. If those primitives prove necessary, they should be added to the underlying tool set so that axn files remain a flat sequence of normal tool calls.
+Conditionals, retries, loops, and assertions belong to the script's own language. Waiting is the exception: `wait_for_value` and `wait_for_stability` are tools, because the daemon can poll an application without a round trip per reading.
 
 ### Technology Direction
 
@@ -241,7 +232,7 @@ The implementation path was Swift first:
 - good fit for a long-running macOS service
 - simpler permission and app lifecycle integration than Python
 
-Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, the runner, and recording are implemented once. Swift remains the language of the macOS clients: the CLI and the menu bar app.
+Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, observation formatting, and the delivery contract are implemented once. Swift remains the language of the macOS clients: the CLI and the menu bar app.
 
 The daemon uses `ApplicationServices` directly. Direct `ApplicationServices` is more verbose than AXSwift, but the extra work is bounded: the hardest parts are still tree modeling, locator resolution, daemon lifecycle, screenshots, and action verification.
 
