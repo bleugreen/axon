@@ -1626,17 +1626,6 @@ impl Actor {
             )
             .await?;
             let role = timeout("role", proxy.get_role_name()).await?;
-            let password = match role.as_str() {
-                ATSPI_PASSWORD_SUBROLE => true,
-                // GTK 4 names a password entry "text box" and Qt 6 names it "text", as they do an
-                // ordinary one; only the role number tells them apart. It is asked of text entries
-                // alone because one more call to every element slows a browser capture by over 10%.
-                // A text entry that does not answer is taken for a password.
-                "entry" | "text" | "text box" => timeout("role number", proxy.get_role())
-                    .await
-                    .map_or(true, |number| number == Role::PasswordText),
-                _ => false,
-            };
             let name = timeout("name", proxy.name())
                 .await
                 .ok()
@@ -1666,6 +1655,16 @@ impl Actor {
             } else {
                 None
             };
+            // GTK 4 names a password entry "text box" and Qt 6 names it "text", as they do an
+            // ordinary one; only the role number tells them apart. Asking every element for it
+            // slows a browser capture by over 10%, so it is asked of text entries, and of anything
+            // else with text to withhold. An entry that does not answer is taken for a password.
+            let entry = matches!(role.as_str(), "entry" | "text" | "text box");
+            let password = role == ATSPI_PASSWORD_SUBROLE
+                || (entry || has_text_of_its_own(value.as_deref(), name.as_deref()))
+                    && timeout("role number", proxy.get_role())
+                        .await
+                        .map_or(entry, |number| number == Role::PasswordText);
             let frame = if let Some(p) = &proxies {
                 match timeout("component interface", p.component()).await {
                     Ok(c) => timeout("extents", c.get_extents(CoordType::Screen))
@@ -2027,6 +2026,12 @@ impl Actor {
             .map(Some)
     }
 }
+/// Whether an element's text says anything its accessible name does not, and is not the text of a
+/// container, in which AT-SPI puts an object replacement character for each child.
+fn has_text_of_its_own(text: Option<&str>, name: Option<&str>) -> bool {
+    text.is_some_and(|text| !text.is_empty() && !text.contains('\u{fffc}') && Some(text) != name)
+}
+
 async fn timeout<T, E>(
     name: &str,
     future: impl Future<Output = Result<T, E>>,

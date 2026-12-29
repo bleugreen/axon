@@ -100,10 +100,10 @@ const OCR: &str = "look_ocr_coordinates_and_screenshot_text_click_cross_the_real
 const NO_OCR: &str = "missing_tesseract_preserves_semantics_and_reports_remediation";
 const PASSWORDS: &str = "a_password_entry_is_marked_by_its_role_number_and_withheld";
 
-/// A fourth application, whose window holds text entries as each toolkit was measured to publish
-/// them: object path, role name, role number, accessible name and text.
+/// A fourth application, whose window holds text entries, most of them as a toolkit was measured to
+/// publish them: object path, role name, role number, accessible name and text.
 const ENTRIES: &str = "Holds Text Entries";
-const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 5] = [
+const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 7] = [
     // GTK 3 and Chromium
     (
         "/org/a11y/atspi/accessible/10",
@@ -140,6 +140,21 @@ const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 5] = [
         "/org/a11y/atspi/accessible/14",
         "entry",
         79,
+        "Control",
+        "Paris",
+    ),
+    // No measured toolkit: a password and an ordinary field under a role name of the provider's own
+    (
+        "/org/a11y/atspi/accessible/15",
+        "edit field",
+        40,
+        "Entry",
+        "swordfish",
+    ),
+    (
+        "/org/a11y/atspi/accessible/16",
+        "edit field",
+        61,
         "Control",
         "Paris",
     ),
