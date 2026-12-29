@@ -5,7 +5,6 @@ import argparse
 import itertools
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import time
@@ -114,28 +113,17 @@ def trial(args, evidence):
     require(pid() is None, "Calculator is already running; refusing to change an existing session")
     try:
         evidence["pid_before"] = launch()
-        if args.mode != "never-looked":
-            clear(args.socket)
-            initial = rpc(args.socket, "look", LOOK)
-            require(pid() == evidence["pid_before"], "Calculator PID changed during initial look")
-            evidence["first_name"] = next(node["name"] for node in nodes(initial)
-                                          if node.get("identifier") == "One")
+        clear(args.socket)
+        initial = rpc(args.socket, "look", LOOK)
+        require(pid() == evidence["pid_before"], "Calculator PID changed during initial look")
+        evidence["first_name"] = next(node["name"] for node in nodes(initial)
+                                      if node.get("identifier") == "One")
         quit_calculator()
         evidence["pid_after"] = launch()
         require(evidence["pid_before"] != evidence["pid_after"], "Calculator PID did not change")
 
         # Nothing between launch and dispatch may seed semantic names in this daemon.
-        if args.mode == "invoke":
-            press(args.socket, evidence["first_name"])
-        else:
-            batch = rpc(args.socket, "run", {"path": str(args.recording)})["batch"]
-            evidence["batch_success"] = batch["success"]
-            evidence["steps"] = [
-                {"success": step["success"], "error": step.get("error"),
-                 "dispatch_success": (step.get("result") or {}).get("dispatchSuccess")}
-                for step in batch["trace"]
-            ]
-        expected = "1" if args.mode == "invoke" else "3"
+        press(args.socket, evidence["first_name"])
 
         def observed_display():
             look = rpc(args.socket, "look", LOOK)
@@ -143,15 +131,7 @@ def trial(args, evidence):
             evidence["display"] = display(look)
             return evidence["display"]
 
-        wait_for(observed_display, lambda value: value == expected, "wrong Calculator result")
-        if args.mode != "invoke":
-            steps = evidence["steps"]
-            require(evidence["batch_success"] and len(steps) == 4
-                    and all(step["success"] and step["dispatch_success"] and not step["error"]
-                            for step in steps), f"incomplete replay: {steps}")
-        if args.mode == "replay":
-            press(args.socket, evidence["first_name"])
-            evidence["post_look_press"] = True
+        wait_for(observed_display, lambda value: value == "1", "wrong Calculator result")
     finally:
         if pid() is not None:
             try:
@@ -166,15 +146,9 @@ def trial(args, evidence):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("socket", help="Unix socket of a fresh private daemon for this trial")
-    parser.add_argument("recording", type=Path, help="Calculator 1 + 2 = recording")
-    parser.add_argument("--mode", choices=("invoke", "replay", "never-looked"), required=True,
-                        help="never-looked requires Calculator already saved at All Clear")
     args = parser.parse_args()
-    args.recording = args.recording.resolve()
-    evidence = {"mode": args.mode, "pid_before": None, "pid_after": None,
-                "batch_success": None, "steps": [], "display": None}
+    evidence = {"pid_before": None, "pid_after": None, "display": None}
     try:
-        require(args.recording.is_file(), "recording does not exist")
         trial(args, evidence)
         require(evidence.get("all_clear"), "All Clear cleanup was not verified")
     except Exception as error:

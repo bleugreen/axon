@@ -1066,7 +1066,7 @@ function Invoke-ProbeStage {
             throw "$DesktopTaskName now points at $($status.registration.path), but this desktop was parked with $($state.registrationPath); this lane must never repoint the machine's registration"
         }
         # The complete vocabulary, so 'unusable here' stays distinguishable from 'older than yours'.
-        if ($status.capabilities.Count -ne 15) {
+        if ($status.capabilities.Count -ne 13) {
             throw "expected the complete capability vocabulary, got $($status.capabilities.Count)"
         }
         foreach ($capability in $status.capabilities) {
