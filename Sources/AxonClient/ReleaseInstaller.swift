@@ -276,9 +276,14 @@ public struct ReleaseInstaller: @unchecked Sendable {
     ///
     /// A half-published or repackaged archive is the failure this catches: the bundle must carry
     /// the daemon executable macOS attributes grants to, the CLI that re-registers the daemon, the
-    /// nested menu that `daemon install` registers beside it, and the nested editor, all at the
-    /// version the release claims. A bundle without its menu would install a daemon with no visible
-    /// presence and no way to update itself again.
+    /// nested menu that `daemon install` registers beside it, all at the version the release claims.
+    /// A bundle without its menu would install a daemon with no visible presence and no way to
+    /// update itself again.
+    ///
+    /// The nested editor is optional, because later releases do not ship one, but an editor that is
+    /// there must match the bundle. Accepting its absence does not accept its removal: the outer
+    /// signature seals nested code, so a bundle signed with an editor and stripped of it fails
+    /// `verifySignature`.
     public func verifiedBundle(in extractDirectory: URL, expectedVersion: String) throws -> URL {
         let bundleURL = extractDirectory.appendingPathComponent("Axon.app", isDirectory: true)
         guard fileManager.fileExists(atPath: bundleURL.path) else {
@@ -297,8 +302,10 @@ public struct ReleaseInstaller: @unchecked Sendable {
         guard AppBundle.pairedMenuURL(beside: bundleURL, fileManager: fileManager) != nil else {
             throw ReleaseInstallError.archiveLayout("it has no matching nested Axon Menu.app")
         }
-        guard AppBundle.pairedEditorURL(beside: bundleURL, fileManager: fileManager) != nil else {
-            throw ReleaseInstallError.archiveLayout("it has no matching nested Axon Editor.app")
+        guard !AppBundle.containsNestedEditor(bundleURL, fileManager: fileManager)
+            || AppBundle.pairedEditorURL(beside: bundleURL, fileManager: fileManager) != nil
+        else {
+            throw ReleaseInstallError.archiveLayout("its nested Axon Editor.app does not match the release")
         }
         let version = AppBundle.shortVersion(of: bundleURL) ?? ""
         guard version == expectedVersion else {

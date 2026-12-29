@@ -83,10 +83,20 @@ case "$OS" in
     ;;
 esac
 
-# An Axon install directory is complete only with an editor in it, in whichever place the release
-# it came from put one.
-macos_editor_present() {
-  [ -x "$1/$RELATIVE_EDITOR_NESTED" ] || [ -x "$1/$RELATIVE_EDITOR_SIBLING" ]
+# Every release before 0.5.0 ships an editor, in one of two places, so an archive or install of one
+# without it is damaged. Later releases may have none. An editor that is there must be executable.
+macos_editor_usable() {
+  EDITOR_FOUND=0
+  for RELATIVE_EDITOR in "$RELATIVE_EDITOR_NESTED" "$RELATIVE_EDITOR_SIBLING"; do
+    EDITOR_APP="$1/${RELATIVE_EDITOR%/Contents/MacOS/AxonEditor}"
+    if [ -e "$EDITOR_APP" ] || [ -L "$EDITOR_APP" ]; then
+      [ -x "$1/$RELATIVE_EDITOR" ] || return 1
+      EDITOR_FOUND=1
+    fi
+  done
+  case "$VERSION" in
+    0.[0-4] | 0.[0-4].*) [ "$EDITOR_FOUND" -eq 1 ] ;;
+  esac
 }
 
 INSTALL_DIR="$HOME/.local/lib/axon/$VERSION"
@@ -99,7 +109,7 @@ CLI="$INSTALL_DIR/$RELATIVE_CLI"
 ALREADY_INSTALLED=0
 if [ -f "$MARKER" ] && [ -x "$CLI" ]; then
   ALREADY_INSTALLED=1
-  if [ "$OS" = macos ] && ! macos_editor_present "$INSTALL_DIR"; then
+  if [ "$OS" = macos ] && ! macos_editor_usable "$INSTALL_DIR"; then
     ALREADY_INSTALLED=0
   fi
 fi
@@ -165,7 +175,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   fi
   [ -x "$SOURCE_DIR/$RELATIVE_CLI" ] || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
   if [ "$OS" = macos ]; then
-    macos_editor_present "$SOURCE_DIR" || fail "$ARCHIVE did not contain an Axon Editor.app executable"
+    macos_editor_usable "$SOURCE_DIR" || fail "$ARCHIVE did not contain a usable Axon Editor.app"
   fi
 
   STAGED_INSTALL="$INSTALL_DIR.installing"
@@ -174,7 +184,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   cp -R "$SOURCE_DIR"/. "$STAGED_INSTALL"/ || fail "could not stage Axon beside permanent install directory $INSTALL_DIR"
   [ -x "$STAGED_INSTALL/$RELATIVE_CLI" ] || fail "the staged CLI is not executable"
   if [ "$OS" = macos ]; then
-    macos_editor_present "$STAGED_INSTALL" || fail "the staged editor is not executable"
+    macos_editor_usable "$STAGED_INSTALL" || fail "the staged editor is not executable"
   fi
   if [ -e "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR" || fail "could not replace incomplete install directory $INSTALL_DIR"
