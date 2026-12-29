@@ -679,11 +679,10 @@ that specifically needs a pixel-level click can see when it did not get one.
 `drag` and `scroll` keep coordinate delivery for text locations, since neither can
 be expressed as an element press.
 
-Pointer results separate dispatch from semantic success. A click on an element
-that advertises `AXPress` is a semantic action and proves its own outcome, but a
-click or drag that has to travel as pointer input cannot read back what it
-achieved: it reports `dispatchSuccess` with `semanticStatus: "unverified"` and
-leaves `success` false. To learn whether it worked, observe the app again: wait
+Pointer results separate dispatch from goal success. No click can read back what
+it achieved, whether it was an accessibility press or posted pointer input: it
+reports `dispatchSuccess` with `verification.verified` false and leaves `success`
+false. To learn whether it worked, observe the app again: wait
 for a specific value with `wait_for_value`, or `look` at the result.
 
 `scroll` chooses between two strategies by the kind of target it was given. A point
@@ -702,8 +701,8 @@ aimed at the center of the element or window the caller named, never at the rank
 descendant.
 The reported `strategy` always names which one ran. `deltaX`/`deltaY` are pixels and negative `deltaY` scrolls down; only the wheel
 path honors the distance, because `AXScrollToVisible` lets the app decide how far to
-move. Both strategies report `dispatchSuccess` separately from `semanticSuccess` and
-leave `semanticStatus` unverified: a dispatched wheel, or an app acknowledging the
+move. Both strategies report `dispatchSuccess` and leave
+`verification.verified` false: a dispatched wheel, or an app acknowledging the
 accessibility action, is not proof that the viewport moved, so `success` stays false.
 Look again to see what is on screen.
 
@@ -714,8 +713,7 @@ given, at either rung: a posted wheel is routed by the event's location to the w
 under that point whatever is frontmost, so raising the app would only take the user's
 focus. A point covered by another window therefore scrolls whatever is on top of it. A
 delta too small to round to a whole pixel of wheel movement is reported as a failure
-rather than as an empty dispatch, and a zero delta is a no-op carrying
-`semanticStatus: "noop"` that claims no dispatch and names no rung.
+rather than as an empty dispatch.
 
 The Rust macOS daemon has no background rung for a wheel. A zero delta with a
 semantic target is `AXScrollToVisible`; any other delta is a pixel wheel burst
@@ -760,7 +758,8 @@ what happened in `dispatch.outcome`, and a failed one is an ordinary result with
 | `actionUnsupported` | false | The element does not support the action (`kAXErrorActionUnsupported`). |
 | `actionNotCompleted` | false | The application did not complete or confirm the action, for example `kAXErrorCannotComplete`; its effect is unknown. `message` names the AX error. |
 
-A plain success carries no `outcome`. These are not delivery refusals: a refusal means
+An action that simply performed carries no `outcome`; its effect is not read back, so
+`success` is false. These are not delivery refusals: a refusal means
 nothing was attempted, while `actionNotCompleted` may already have had its effect.
 
 ### Protocol signatures

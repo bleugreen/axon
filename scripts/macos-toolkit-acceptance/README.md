@@ -375,6 +375,6 @@ python3 scripts/macos-toolkit-acceptance/live/calculator-relaunch.py \
 Run five trials. Each presses a name issued before Calculator relaunched and
 must show 1. The script requires the path argument in every mode, but `invoke`
 does not read the file; its other two modes call `run`, a method the daemon does
-not serve. The probe prints one JSON row
-per trial and verifies All Clear before quitting Calculator. Save the rows
-alongside the candidate revision and release build identity.
+not serve. The probe prints one JSON row per trial and verifies All Clear before
+quitting Calculator. Save the rows alongside the candidate revision and release
+build identity.
