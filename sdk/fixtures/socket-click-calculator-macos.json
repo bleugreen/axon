@@ -1,49 +1,74 @@
 {
-  "action": {
-    "message": null,
-    "success": true,
-    "targetResolution": {
-      "path": "scopedScan",
-      "status": "unique",
-      "confidence": "high",
-      "evidence": [],
-      "observedLocator": {
-        "identifier": "Seven",
-        "actions": [
-          "AXPress"
-        ],
-        "ancestors": [
-          {
-            "role": "AXWindow"
-          },
-          {
-            "role": "AXGroup",
-            "subrole": "AXHostingView"
-          },
-          {
-            "identifier": "main, SidebarNavigationSplitView",
-            "role": "AXSplitGroup"
-          },
-          {
-            "role": "AXGroup",
-            "subrole": "AXHostingView"
-          },
-          {
-            "identifier": "CalculatorKeypadView",
-            "role": "AXGroup"
-          }
+  "delivery": "semantic",
+  "deliveryPolicy": "backgroundOnly",
+  "dispatch": {
+    "mechanism": "AXPress",
+    "success": true
+  },
+  "dispatchSuccess": true,
+  "refusal": null,
+  "resolution": {
+    "best": {
+      "frame": {
+        "height": 48.0,
+        "width": 48.0,
+        "x": 520.0,
+        "y": 681.0
+      },
+      "handle": "s4:11",
+      "index": 11,
+      "reasons": [
+        "role AXButton",
+        "label exact 7",
+        "identifier exact Seven",
+        "window scope",
+        "window title exact Calculator",
+        "ancestor subrole AXHostingView",
+        "ancestor role AXGroup",
+        "ancestor identifier exact CalculatorKeypadView",
+        "ancestor role AXGroup",
+        "action AXPress",
+        "frame proximity 100"
+      ],
+      "role": "AXButton",
+      "score": 10100,
+      "title": null
+    },
+    "candidates": [
+      {
+        "frame": {
+          "height": 48.0,
+          "width": 48.0,
+          "x": 520.0,
+          "y": 681.0
+        },
+        "handle": "s4:11",
+        "index": 11,
+        "reasons": [
+          "role AXButton",
+          "label exact 7",
+          "identifier exact Seven",
+          "window scope",
+          "window title exact Calculator",
+          "ancestor subrole AXHostingView",
+          "ancestor role AXGroup",
+          "ancestor identifier exact CalculatorKeypadView",
+          "ancestor role AXGroup",
+          "action AXPress",
+          "frame proximity 100"
         ],
         "role": "AXButton",
-        "description": "7"
-      },
-      "context": "path"
-    },
-    "target": "s230:0",
-    "action": "AXPress",
-    "delivery": "semantic",
-    "refusal": null,
-    "strategy": "AXAction",
-    "dispatchSuccess": true,
-    "deliveryPolicy": "backgroundOnly"
+        "score": 10100,
+        "title": null
+      }
+    ],
+    "confidence": "high",
+    "snapshotId": "s4",
+    "status": "unique"
+  },
+  "success": false,
+  "verification": {
+    "reason": "click has no declared postcondition",
+    "verified": false
   }
 }
