@@ -46,11 +46,11 @@ from axon_cmd import Axon
 axon = Axon.connect()                       # health handshake; raises if the daemon is not ready
 app = axon.app("Safari")
 
-app.look()                                  # remembers the snapshot id and the process it named
+app.look()                                  # remembers its since token and the process it named
 app.click("checkout/submit")                # semantic names come from look
 app.type("form/email", "ada@example.com")
 app.wait_for_value("status", contains="Done")
-print(app.changed_since())                  # no argument: the handle knows its own snapshot
+print(app.changed_since())                  # macOS only; no argument: the handle has the token
 ```
 
 Every call is one blocking round trip. An asyncio program wraps one in `asyncio.to_thread`; this
@@ -70,10 +70,11 @@ an install whose daemon never answered.
 
 ## What the client holds, and what it does not
 
-An `App` handle holds exactly two pieces of state: the newest snapshot id that app produced, and the
-process id that snapshot named. The snapshot id is what makes `app.changed_since()` need no
-argument. The process id is what keeps a script bound to the app instance it observed, rather than
-re-resolving a name that may now match a different window or a relaunched process.
+An `App` handle holds exactly two pieces of state: the newest `since` token that app produced, and
+the process id its look named. The token is what makes `app.changed_since()` need no argument; read
+it as `app.last_since`. The process id is what keeps a script bound to the app instance it observed,
+rather than re-resolving a name that may now match a different window or a relaunched process. If the
+app is relaunched, calls through the old handle fail; make a new one with `axon.app(...)`.
 
 Everything else belongs to the daemon:
 
@@ -81,13 +82,32 @@ Everything else belongs to the daemon:
   calls that the daemon polls behind. There is no retry loop in this package.
 - **Results are the daemon's.** `look` returns the raw structured snapshot; this client does not
   render the observation DSL that MCP and the CLI produce. `changed_since` likewise returns the
-  daemon's verdict unaltered, and that verdict currently compares app identity and top-level window
-  signatures only — a change confined to an element's value reports `changed: false`. Use
-  `wait_for_value` when you are waiting on a specific element's value, or
-  `wait_for_stability(condition="changed")` for any observable change.
+  daemon's answer unaltered; see [What changed](#what-changed).
 - **A refusal is not an error.** A JSON-RPC error raises `AxonRpcError`, because the request never
   reached its tool. An action that was refused returns normally with a `refusal` object on the
   result; deciding what to do about a policy refusal is the caller's job.
+
+### What changed
+
+`changed_since()` compares the app's windows now with the last `look()` or `changed_since()` on the
+same handle. The answer has one of these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `unchanged` | `True`: nothing compared is different |
+| `diff` | `added`, `removed` and `changed` elements; each change gives the element's `name`, the `field`, and its `from` and `to` |
+| `observation` | The whole app again, without a diff. `note` says why: `diff-exceeded-threshold` when more than half of the elements differ, `baseline-expired` when the daemon no longer has the earlier look, for example after it restarted |
+
+It compares every element's role, label, value, description, identifier, actions, editability and
+child count. It does not compare menu bars, focus, enabled state or frames. An element named after
+its own text, such as a display, can appear as one removed and one added rather than as changed.
+
+It always captures the whole app, so compare with a `look()` that did not set `childDepth`.
+To wait for a change instead of checking once, use `wait_for_value` or
+`wait_for_stability(condition="changed")`.
+
+Only the macOS daemon can do this. On Windows and Linux `look` returns no `since` token, and
+`changed_since()` raises `AxonError`.
 
 `axon.supports("navigate")` answers from the generated availability map, without a round trip, so a
 script can tell that a tool is absent on the connected platform before calling it. The daemon

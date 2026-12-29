@@ -70,7 +70,7 @@ Contributor references, design rationale, and historical records remain in [`doc
 - opt-in embedded screenshots returned as MCP image content
 - scored locator resolution over role, subrole, title, value, description, identifier, actions, window scope, nearby text, frame hints, and ancestors
 - primitive actions: `click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`
-- coarse `look(since:)` checks that compare fresh app/window signatures
+- `look(since:)` checks on macOS that report which window elements changed since an earlier look
 - `axon-cmd` clients for Python and TypeScript, generated from the same tool surface
 
 On macOS, a scroll with a delta posts wheel events and needs `foregroundPermitted`; a scroll with a zero delta asks the named element to bring itself into view with `AXScrollToVisible`. Drag is unavailable on macOS as of 0.4.0: the verb remains, and the daemon refuses it with a typed capability error. See [Drag Targeting and Verification](docs/issues/2026-05-12-drag-targeting-and-verification.md) for the shape it should come back in.

@@ -11,7 +11,7 @@ tool surfaces. Everything else in the package is hand-written.
     calculator = axon.app("Calculator")
     calculator.look()
     calculator.click("button:7")
-    print(calculator.changed_since()["changed"])
+    print(calculator.changed_since())
 """
 
 from ._generated import AVAILABILITY, SCHEMA_PRODUCT_VERSION, RawClient

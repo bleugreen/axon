@@ -209,18 +209,21 @@ type KeyboardOptions = { deliveryPolicy?: string };
 type DragOptions = Omit<DragParams, "from" | "to">;
 
 /**
- * An app-scoped handle. It holds exactly two pieces of state — the newest snapshot id this app
- * produced and the process id that snapshot named — so scripts read as a sequence of actions on
- * one running app. Every method is one socket call; nothing here polls or retries.
+ * An app-scoped handle. It holds exactly two pieces of state — the newest `since` token this app
+ * produced and the process id its look named — so scripts read as a sequence of actions on one
+ * running app. Every method is one socket call; nothing here polls or retries.
+ *
+ * A handle that has looked stays with that process. If the app is relaunched, calls through it
+ * fail; make a new handle with `axon.app(...)` to reach the new process.
  */
 export class App {
-  private snapshotId?: string;
+  private since?: string;
   private pinned?: string;
 
   constructor(readonly raw: RawAxonClient, readonly selector: string) {}
 
-  /** The most recent snapshot id observed through this handle, if any. */
-  get lastSnapshotId(): string | undefined { return this.snapshotId; }
+  /** The most recent `since` token observed through this handle, if any. */
+  get lastSince(): string | undefined { return this.since; }
 
   /**
    * The selector later calls use: the pid from the last look once one is known, which keeps a
@@ -236,15 +239,22 @@ export class App {
   }
 
   /**
-   * The daemon's change check against a prior snapshot, defaulting to this handle's own.
+   * What changed since a prior look or change check, defaulting to this handle's latest.
    *
-   * The verdict is returned unaltered, and the daemon reaches it by comparing app identity and
-   * top-level window signatures only, so a change confined to an element's value reports
-   * `changed: false`. Wait on a specific value with `waitForValue` rather than this.
+   * The daemon's answer is returned unaltered. It holds `unchanged: true`, or a `diff` of `added`,
+   * `removed` and `changed` elements, or a whole `observation` with a `note` saying why there is no
+   * diff. The daemon compares the elements in the app's windows, including their values; it does
+   * not compare menu bars, focus, enabled state or frames.
+   *
+   * Only the macOS daemon issues `since` tokens.
    */
-  async changedSince(snapshotId = this.snapshotId): Promise<Record<string, unknown>> {
-    if (!snapshotId) throw new Error("changedSince needs a snapshot id or a prior look()");
-    return this.remember(await this.raw.look({ app: this.appSelector, since: snapshotId }));
+  async changedSince(since = this.since): Promise<Record<string, unknown>> {
+    if (!since) {
+      throw new Error(
+        "changedSince needs a since token or a prior look(); only the macOS daemon issues since tokens",
+      );
+    }
+    return this.remember(await this.raw.look({ app: this.appSelector, since }));
   }
 
   click(name: string, options: ClickOptions = {}) {
@@ -282,21 +292,15 @@ export class App {
   }
 
   /**
-   * A full look nests its snapshot; a `since` check names the fresh snapshot at the top level.
-   * Both advance the handle so a script can keep asking "what changed" without tracking ids.
+   * A look and a change check both answer with a fresh `since` token, so a script can keep asking
+   * what changed without tracking tokens. Only a look names the process. `format: "debug"` nests
+   * the whole look under `observation`.
    */
   private remember(result: Record<string, unknown>): Record<string, unknown> {
-    const snapshot = result.snapshot;
-    if (snapshot && typeof snapshot === "object") {
-      const value = snapshot as Record<string, unknown>;
-      if (typeof value.id === "string") this.snapshotId = value.id;
-      const app = value.app;
-      if (app && typeof app === "object") {
-        const pid = (app as Record<string, unknown>).processIdentifier;
-        if (typeof pid === "number" && Number.isInteger(pid) && pid > 0) this.pinned = String(pid);
-      }
-    }
-    if (typeof result.currentSnapshotId === "string") this.snapshotId = result.currentSnapshotId;
+    const look = (result.format === "debug" ? result.observation : result) as Record<string, unknown>;
+    if (typeof look.since === "string") this.since = look.since;
+    const pid = (look.app as { processIdentifier?: unknown } | undefined)?.processIdentifier;
+    if (typeof pid === "number") this.pinned = String(pid);
     return result;
   }
 }

@@ -280,9 +280,12 @@ class Axon:
 
 class App:
     """
-    An app-scoped handle. It holds exactly two pieces of state -- the newest snapshot id this app
-    produced and the process id that snapshot named -- so a script reads as a sequence of actions
+    An app-scoped handle. It holds exactly two pieces of state -- the newest ``since`` token this
+    app produced and the process id its look named -- so a script reads as a sequence of actions
     on one running app. Every method is one socket call; nothing here polls or retries.
+
+    A handle that has looked stays with that process. If the app is relaunched, calls through it
+    fail; make a new handle with ``axon.app(...)`` to reach the new process.
 
     Keyword arguments are passed to the tool unchanged, so they use the schema's own names
     (``deliveryPolicy``, ``timeoutMs``). ``axon.raw`` is the fully typed way to call the same
@@ -292,13 +295,13 @@ class App:
     def __init__(self, raw: RawAxonClient, selector: str) -> None:
         self.raw = raw
         self.selector = selector
-        self._snapshot_id: str | None = None
+        self._since: str | None = None
         self._pinned: str | None = None
 
     @property
-    def last_snapshot_id(self) -> str | None:
-        """The most recent snapshot id observed through this handle, if any."""
-        return self._snapshot_id
+    def last_since(self) -> str | None:
+        """The most recent ``since`` token observed through this handle, if any."""
+        return self._since
 
     @property
     def app_selector(self) -> str:
@@ -317,20 +320,25 @@ class App:
             self.raw.look(cast(LookParams, {**options, "app": self.app_selector}))
         )
 
-    def changed_since(self, snapshot_id: str | None = None) -> dict[str, Any]:
+    def changed_since(self, since: str | None = None) -> dict[str, Any]:
         """
-        The daemon's change check against a prior snapshot, defaulting to this handle's own.
+        What changed since a prior look or change check, defaulting to this handle's latest.
 
-        The verdict is returned unaltered, and the daemon reaches it by comparing app identity and
-        top-level window signatures only, so a change confined to an element's value reports
-        ``changed: false``. Wait on a specific value with :meth:`wait_for_value`, or on any
-        observable change with ``wait_for_stability(condition="changed")``, rather than this.
+        The daemon's answer is returned unaltered. It holds ``unchanged: True``, or a ``diff`` of
+        ``added``, ``removed`` and ``changed`` elements, or a whole ``observation`` with a ``note``
+        saying why there is no diff. The daemon compares the elements in the app's windows,
+        including their values; it does not compare menu bars, focus, enabled state or frames.
+
+        Only the macOS daemon issues ``since`` tokens.
         """
-        since = snapshot_id or self._snapshot_id
-        if not since:
-            raise AxonError("changed_since needs a snapshot id or a prior look()")
+        token = since or self._since
+        if not token:
+            raise AxonError(
+                "changed_since needs a since token or a prior look(); "
+                "only the macOS daemon issues since tokens"
+            )
         return self._remember(
-            self.raw.look(cast(LookParams, {"app": self.app_selector, "since": since}))
+            self.raw.look(cast(LookParams, {"app": self.app_selector, "since": token}))
         )
 
     def click(self, name: str, **options: Any) -> dict[str, Any]:
@@ -385,23 +393,18 @@ class App:
 
     def _remember(self, result: dict[str, Any]) -> dict[str, Any]:
         """
-        A full look nests its snapshot; a ``since`` check names the fresh snapshot at the top
-        level. Both advance the handle so a script can keep asking what changed without tracking
-        ids of its own.
+        A look and a change check both answer with a fresh ``since`` token, so a script can keep
+        asking what changed without tracking tokens of its own. Only a look names the process.
+        ``format="debug"`` nests the whole look under ``observation``.
         """
-        snapshot = result.get("snapshot")
-        if isinstance(snapshot, dict):
-            fields = cast(dict[str, Any], snapshot)
-            identifier = fields.get("id")
-            if isinstance(identifier, str):
-                self._snapshot_id = identifier
-            app = fields.get("app")
-            if isinstance(app, dict):
-                pid = cast(dict[str, Any], app).get("processIdentifier")
-                # A bool is an int in Python, and a daemon field that is one is not a process id.
-                if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-                    self._pinned = str(pid)
-        current = result.get("currentSnapshotId")
-        if isinstance(current, str):
-            self._snapshot_id = current
+        nested = result.get("observation")
+        look = cast(dict[str, Any], nested) if result.get("format") == "debug" else result
+        since = look.get("since")
+        if isinstance(since, str):
+            self._since = since
+        app = look.get("app")
+        if isinstance(app, dict):
+            pid = cast(dict[str, Any], app).get("processIdentifier")
+            if isinstance(pid, int):
+                self._pinned = str(pid)
         return result

@@ -288,8 +288,15 @@ fn menu_bar_display_depth(explicit: Option<usize>, has_windows: bool) -> usize {
     }
 }
 
+/// A full-application observation as `look` answers it.
+///
+/// The process id is added here because `Application` keeps it out of its serialized form. A client
+/// needs it to keep addressing the process it observed after another one takes the same name.
 pub fn format_snapshot(snapshot: &Snapshot, options: &LookDisplayOptions) -> Value {
-    let value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    let mut value = serde_json::to_value(snapshot).expect("snapshot serialization cannot fail");
+    if let Some(process_id) = snapshot.app.process_id {
+        value["app"]["processIdentifier"] = process_id.into();
+    }
     format_snapshot_value(value, !snapshot.app.windows.is_empty(), options)
 }
 
@@ -1018,6 +1025,34 @@ pub(crate) mod since_tests {
                 }],
             },
         }
+    }
+
+    #[test]
+    fn an_observation_names_its_process_only_when_the_backend_knows_it() {
+        let options = LookDisplayOptions {
+            depth: Some(0),
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        };
+        let mut observed = snapshot();
+        let unknown = format_snapshot(&observed, &options);
+        assert!(unknown["app"].get("processIdentifier").is_none());
+
+        observed.app.process_id = Some(4242);
+        // Routers format the snapshot after semantic names are rendered into it.
+        let rendered = crate::render_semantic_names(&observed, &[]);
+        let known = format_snapshot(&rendered, &options);
+        assert_eq!(known["app"]["processIdentifier"], 4242);
+
+        let debug = format_snapshot(
+            &rendered,
+            &LookDisplayOptions {
+                format: LookFormat::Debug,
+                ..options
+            },
+        );
+        assert_eq!(debug["observation"]["app"]["processIdentifier"], 4242);
     }
 
     #[test]

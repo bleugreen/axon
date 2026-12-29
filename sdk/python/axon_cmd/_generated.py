@@ -68,7 +68,7 @@ class LookParams(TypedDict, total=False):
     screenText: NotRequired[bool]
     # Include a downscaled window screenshot with a full app observation. Defaults to true; since change checks and semantic-target child pages are always imageless.
     screenshot: NotRequired[bool]
-    # Snapshot id from a prior look response. Returns a coarse change check instead of a tree.
+    # The since token from a prior look response. Returns what changed in the app's windows since then instead of a tree. macOS only.
     since: NotRequired[str]
     # App-scoped semantic name returned by a prior look; pages that element's children.
     target: NotRequired[LookParamsTarget]
