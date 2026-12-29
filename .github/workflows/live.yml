@@ -1354,10 +1354,8 @@ jobs:
 
           # XTEST is what foreground delivery posts through.
           xdpyinfo > /tmp/axon-x11-xdpyinfo.txt
-          for extension in XTEST; do
-            grep -qw "$extension" /tmp/axon-x11-xdpyinfo.txt \
-              || { echo "::error::the X server on $DISPLAY does not advertise $extension"; exit 1; }
-          done
+          grep -qw XTEST /tmp/axon-x11-xdpyinfo.txt \
+            || { echo "::error::the X server on $DISPLAY does not advertise XTEST"; exit 1; }
 
           # Asked of the registry rather than assumed. On Xorg the bus socket is display-suffixed
           # (at-spi/bus_0); a Wayland session names it at-spi/bus.
