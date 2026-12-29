@@ -55,7 +55,7 @@ That script judges the version being built, so it requires everything that versi
 installed copy requires of an incoming release is `ReleaseInstaller.verifiedBundle` followed by
 `verifyMatchesRunningCode`, and it is fixed when that copy ships. From 0.4.1 the nested editor is
 optional there; 0.3.6 and 0.4.0 refuse a release without one. `install.sh` requires an editor for
-versions before 0.5.0, so rerunning it repairs an install that lost one, and lets later versions
+versions before 0.5.0, including 0.5.0's own pre-releases, so rerunning it repairs an install that lost one, and lets later versions
 omit it.
 
 `Axon.app` uses bundle id:

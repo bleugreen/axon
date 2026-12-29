@@ -27,6 +27,21 @@ jobs:
       - name: Rehearse macOS live recovery without a desktop
         run: python3 scripts/test-macos-live-recovery
 
+  shell-installer:
+    name: Shell installer (${{ matrix.os }})
+    # Both, because /bin/sh is dash on Ubuntu and bash 3.2 on macOS, and users run the script in each.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fixture releases and stubbed system commands: no network, launchd, or systemd.
+      - name: Run install.sh against fixture releases
+        run: python3 scripts/test-install-sh
+
   powershell-installer:
     name: PowerShell installer syntax
     runs-on: ubuntu-latest

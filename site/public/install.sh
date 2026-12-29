@@ -59,9 +59,20 @@ else
   [ -n "$VERSION" ] || fail "GitHub's latest-release response did not contain a version; set AXON_VERSION to a published version"
 fi
 
-case "$VERSION" in
-  '' | *[!0-9A-Za-z._+-]*) fail "invalid version '$VERSION'; use a release version such as 0.3.1" ;;
-esac
+# MAJOR.MINOR.PATCH with an optional pre-release, as scripts/check-version requires of a release.
+# Leading zeros are refused because the editor rule below compares the version as text.
+release_version() {
+  case "$1" in
+    *[!0-9A-Za-z.-]*) return 1 ;;
+  esac
+  [ -n "${1#*-}" ] || return 1 # a hyphen with no pre-release after it
+  case ".${1%%-*}" in
+    *[!0-9.]* | *..* | *. | *.0[0-9]* | .*.*.*.*) return 1 ;;
+    .*.*.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+release_version "$VERSION" || fail "invalid version '$VERSION'; use a release version such as 0.3.1"
 
 case "$OS" in
   macos)
@@ -83,19 +94,25 @@ case "$OS" in
     ;;
 esac
 
-# Every release before 0.5.0 ships an editor, in one of two places, so an archive or install of one
-# without it is damaged. Later releases may have none. An editor that is there must be executable.
+# -x alone also accepts a searchable directory.
+executable_file() {
+  [ -f "$1" ] && [ -x "$1" ]
+}
+
+# Every release before 0.5.0, its own pre-releases included, ships an editor in one of two places, so
+# an archive or install of one without it is damaged. Later releases may have none. An editor that is
+# there must be executable.
 macos_editor_usable() {
   EDITOR_FOUND=0
   for RELATIVE_EDITOR in "$RELATIVE_EDITOR_NESTED" "$RELATIVE_EDITOR_SIBLING"; do
     EDITOR_APP="$1/${RELATIVE_EDITOR%/Contents/MacOS/AxonEditor}"
     if [ -e "$EDITOR_APP" ] || [ -L "$EDITOR_APP" ]; then
-      [ -x "$1/$RELATIVE_EDITOR" ] || return 1
+      executable_file "$1/$RELATIVE_EDITOR" || return 1
       EDITOR_FOUND=1
     fi
   done
   case "$VERSION" in
-    0.[0-4] | 0.[0-4].*) [ "$EDITOR_FOUND" -eq 1 ] ;;
+    0.[0-4].* | 0.5.0-*) [ "$EDITOR_FOUND" -eq 1 ] ;;
   esac
 }
 
@@ -107,7 +124,7 @@ MARKER="$INSTALL_DIR/.axon-install-complete"
 CLI="$INSTALL_DIR/$RELATIVE_CLI"
 
 ALREADY_INSTALLED=0
-if [ -f "$MARKER" ] && [ -x "$CLI" ]; then
+if [ -f "$MARKER" ] && executable_file "$CLI"; then
   ALREADY_INSTALLED=1
   if [ "$OS" = macos ] && ! macos_editor_usable "$INSTALL_DIR"; then
     ALREADY_INSTALLED=0
@@ -173,7 +190,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
     SOURCE_DIR="$EXTRACT_DIR/$CONTENT_DIR"
     [ -d "$SOURCE_DIR" ] || fail "$ARCHIVE did not contain the expected directory $CONTENT_DIR"
   fi
-  [ -x "$SOURCE_DIR/$RELATIVE_CLI" ] || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
+  executable_file "$SOURCE_DIR/$RELATIVE_CLI" || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
   if [ "$OS" = macos ]; then
     macos_editor_usable "$SOURCE_DIR" || fail "$ARCHIVE did not contain a usable Axon Editor.app"
   fi
@@ -182,7 +199,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   rm -rf "$STAGED_INSTALL" || fail "could not clear incomplete staging directory $STAGED_INSTALL"
   mkdir -p "$STAGED_INSTALL" || fail "could not create staging directory $STAGED_INSTALL"
   cp -R "$SOURCE_DIR"/. "$STAGED_INSTALL"/ || fail "could not stage Axon beside permanent install directory $INSTALL_DIR"
-  [ -x "$STAGED_INSTALL/$RELATIVE_CLI" ] || fail "the staged CLI is not executable"
+  executable_file "$STAGED_INSTALL/$RELATIVE_CLI" || fail "the staged CLI is not executable"
   if [ "$OS" = macos ]; then
     macos_editor_usable "$STAGED_INSTALL" || fail "the staged editor is not executable"
   fi

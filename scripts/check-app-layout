@@ -81,7 +81,7 @@ expect_plist "$MENU" CFBundleExecutable AxonMenu
 expect_plist "$MENU" CFBundleShortVersionString "$VERSION"
 expect_plist "$MENU" CFBundleVersion "$VERSION"
 expect_plist "$MENU" LSUIElement true
-[[ -x "$MENU/Contents/MacOS/AxonMenu" ]] || fail "Axon Menu.app has no executable AxonMenu"
+[[ -f "$MENU/Contents/MacOS/AxonMenu" && -x "$MENU/Contents/MacOS/AxonMenu" ]] || fail "Axon Menu.app has no executable AxonMenu"
 [[ -f "$MENU/Contents/Resources/AxonMenuBarTemplate.png" ]] || fail "Axon Menu.app has no menu bar icon"
 # The shell asks macOS for nothing, so its plist declares no usage strings and no document types.
 if /usr/bin/plutil -p "$MENU/Contents/Info.plist" | grep -Eq 'UsageDescription|CFBundleDocumentTypes|CFBundleURLTypes'; then
@@ -92,7 +92,7 @@ expect_plist "$EDITOR" CFBundleIdentifier com.bleugreen.axon.editor
 expect_plist "$EDITOR" CFBundleExecutable AxonEditor
 expect_plist "$EDITOR" CFBundleShortVersionString "$VERSION"
 expect_plist "$EDITOR" CFBundleVersion "$VERSION"
-[[ -x "$EDITOR/Contents/MacOS/AxonEditor" ]] || fail "Axon Editor.app has no executable AxonEditor"
+[[ -f "$EDITOR/Contents/MacOS/AxonEditor" && -x "$EDITOR/Contents/MacOS/AxonEditor" ]] || fail "Axon Editor.app has no executable AxonEditor"
 
 # Nothing besides the daemon in Contents/MacOS: a second executable there would be a path-keyed
 # privacy subject inside Axon's own bundle.
