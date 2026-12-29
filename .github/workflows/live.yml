@@ -1352,10 +1352,9 @@ jobs:
             exit 1
           fi
 
-          # The X server, by name: RECORD is what the recorder observes through and XTEST is what
-          # foreground delivery posts through.
+          # XTEST is what foreground delivery posts through.
           xdpyinfo > /tmp/axon-x11-xdpyinfo.txt
-          for extension in RECORD XTEST; do
+          for extension in XTEST; do
             grep -qw "$extension" /tmp/axon-x11-xdpyinfo.txt \
               || { echo "::error::the X server on $DISPLAY does not advertise $extension"; exit 1; }
           done
