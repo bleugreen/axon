@@ -38,7 +38,7 @@ private func temporaryDirectory(_ name: String) throws -> URL {
     #expect(enclosing.standardizedFileURL == versioned.standardizedFileURL)
     #expect(InstallLayout.detect(bundleURL: enclosing) == .versioned(root: root.standardizedFileURL, version: "0.4.0"))
 
-    let fixed = URL(fileURLWithPath: "/Applications/Axon.app")
+    let fixed = URL(fileURLWithPath: "/Applications/Axon.app", isDirectory: true)
     let fixedShell = fixed.appendingPathComponent(AppBundle.nestedMenuRelativePath)
     #expect(AppBundle.enclosingApp(ofNested: fixedShell) == fixed)
     #expect(InstallLayout.detect(bundleURL: fixed) == .fixedLocation(bundleURL: fixed))
