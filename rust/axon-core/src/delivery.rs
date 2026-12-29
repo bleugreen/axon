@@ -584,11 +584,13 @@ fn verified(verification: &Value) -> bool {
 /// reported, but does not gate success. Neither rung promise stands in for verification, and a rung
 /// that kept its own promise perfectly has still not shown that the target acted.
 ///
-/// `click`, `keyboard`, `invoke` and `scroll` declare no postcondition on any backend, so a clean
-/// dispatch of one of them reports `dispatchSuccess: true` alongside `success: false`. That is the
-/// contract working rather than a shortfall in the backend: a target that examined the input and
-/// did nothing is indistinguishable from one that acted on it, from this side, and a caller has to
-/// be able to tell "your click was delivered" from "your click worked".
+/// `click` and `keyboard` declare no postcondition on any backend, so a clean dispatch of one
+/// reports `dispatchSuccess: true` alongside `success: false`. `invoke` and `scroll` do the same
+/// except where a backend reads the effect back: macOS verifies an `invoke` that opened a menu, and
+/// Windows verifies a delta `scroll` by comparing the scroll position before and after. An
+/// unverified result is the contract working rather than a shortfall in the backend: a target that
+/// examined the input and did nothing is indistinguishable from one that acted on it, from this
+/// side, and a caller has to be able to tell "your click was delivered" from "your click worked".
 pub fn goal_success(verification: &Value, rung_held: bool) -> bool {
     rung_held && verified(verification)
 }

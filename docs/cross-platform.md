@@ -25,7 +25,7 @@ Axon is most complete at semantic actions such as pressing a button or setting a
 
 Since 0.4.0 the macOS daemon is the Rust `axon-mac` binary, the main executable of `Axon.app`. `drag` is unavailable on macOS since that change: the CLI and SDKs still accept it, and the daemon refuses it with a typed capability error. `look(since:)`, `wait_for_value`, and `wait_for_stability` work by comparing and polling captures, so health reports the event-driven `observeChanges` capability as not implemented. Screen text through Vision is implemented and awaits live evidence from the shipping bundle.
 
-Keystrokes aimed at a named app can be delivered in the background: they are posted to that app's process without bringing it forward or touching the pointer. Keyboard shortcuts that hold a modifier, such as `cmd+s`, and every click or scroll that the app does not expose as an accessibility action, need the app in front, so they require `foregroundPermitted`. macOS gives no way to deliver a click or a wheel event to a background window, for any app.
+Keystrokes aimed at a named app can be delivered in the background: they are posted to that app's process without bringing it forward or touching the pointer. Keyboard shortcuts that hold a modifier, such as `cmd+s`, every click that the app does not expose as an accessibility action, and every scroll by a distance need the app in front, so they require `foregroundPermitted`. macOS gives no way to deliver a click or a wheel event to a background window, for any app.
 
 Browser `navigate`, `windows`, and `tabs` use Apple Events in addition to Accessibility. Those verbs
 only check the existing Automation grant; they never present macOS's consent prompt. The prompt

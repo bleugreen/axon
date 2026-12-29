@@ -73,7 +73,7 @@ Contributor references, design rationale, and historical records remain in [`doc
 - coarse `look(since:)` checks that compare fresh app/window signatures
 - `axon-cmd` clients for Python and TypeScript, generated from the same tool surface
 
-Scroll with no delta is AX-native: Axon resolves an offscreen descendant in the requested direction and requests `AXScrollToVisible`. Drag is unavailable on macOS as of 0.4.0: the verb remains, and the daemon refuses it with a typed capability error. See [Drag Targeting and Verification](docs/issues/2026-05-12-drag-targeting-and-verification.md) for the shape it should come back in.
+On macOS, a scroll with a delta posts wheel events and needs `foregroundPermitted`; a scroll with a zero delta asks the named element to bring itself into view with `AXScrollToVisible`. Drag is unavailable on macOS as of 0.4.0: the verb remains, and the daemon refuses it with a typed capability error. See [Drag Targeting and Verification](docs/issues/2026-05-12-drag-targeting-and-verification.md) for the shape it should come back in.
 
 ## Building from Source
 

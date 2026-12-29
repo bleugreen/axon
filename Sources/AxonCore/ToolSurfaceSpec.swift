@@ -269,10 +269,10 @@ public enum ToolSurfaceSpec {
         , availability: .all),
         ToolSpec(
             name: "scroll",
-            description: "Scroll an accessibility surface by resolving an offscreen descendant and requesting AXScrollToVisible, or by posting wheel events at a point or by a delta. On macOS wheel events have no background rung, so they refuse under backgroundOnly and need foregroundPermitted.",
+            description: "Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result.",
             params: [
                 ToolParameterSpec("target", .target(.pointer), description: "Optional target to scroll or resolve into view."),
-                ToolParameterSpec("app", .string, description: "Optional app used to resolve a scroll surface without activating it."),
+                ToolParameterSpec("app", .string, description: "Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll."),
                 ToolParameterSpec("deltaX", .number, default: .int(0), description: "Horizontal scroll delta in pixels. Defaults to 0."),
                 ToolParameterSpec("deltaY", .number, default: .int(-120), description: "Vertical scroll delta in pixels. Defaults to -120."),
                 deliveryPolicyParameter
