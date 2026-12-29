@@ -20,6 +20,7 @@ bgsrv-win's single compile slot on its first run.
 |---|---|---|---|---|---|
 | `version` | `version` | write | any Linux | 0.2 s | Full |
 | `macos-live-contract` | `macos-live-contract` | write | any Linux | 4–8 s | Full |
+| `shell-installer` | `shell-installer` | write | any Linux | 9 s | Linux half only; the job also runs `install.sh` under macOS's `/bin/sh` |
 | `powershell-installer` | `powershell-installer` | write | Windows (bgsrv-win) | 1.1 s | Full; pwsh 7.6 on Windows instead of pwsh on Ubuntu |
 | `sdk-typescript` | `sdk-typescript` | review | any Linux | 8 s (15 s) | Full; Node 20 installed per run from npm |
 | `sdk-python` | `sdk-python` | review | any Linux | 61–68 s | Full; Python 3.11 installed per run by uv |
