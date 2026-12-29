@@ -19,6 +19,8 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let enclosingBundle = AppBundle.enclosingApp(ofNested: Bundle.main.bundleURL)
     private let updateChecker = ReleaseUpdateChecker()
     private let homebrewInstaller: HomebrewInstaller? = HomebrewInstaller.locate().map { HomebrewInstaller(brewURL: $0) }
+    /// Resolving the route suspends, so a second click could otherwise start a second update.
+    private var isConfirmingUpdate = false
     private var inputs: MenuInputs
     private var pollInFlight = false
     private var pollTimer: Timer?
@@ -303,11 +305,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 let update = try await updateChecker.check(currentVersion: current)
                 if update.isUpdateAvailable {
-                    let installer = homebrewInstaller
-                    let brewManaged = await Task.detached(priority: .utility) {
-                        (try? installer?.isCaskInstalled(name: Self.homebrewCaskName)) ?? false
-                    }.value
-                    setUpdate(.available(update, brewManaged: brewManaged))
+                    setUpdate(.available(update))
                 } else {
                     setUpdate(.upToDate(version: update.currentVersion))
                 }
@@ -327,29 +325,59 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// terminates this process: the finisher's `daemon install` re-registers the jobs, and that is
     /// what retires this copy.
     private func performAvailableUpdate() {
-        guard case let .available(update, brewManaged) = inputs.update else { return }
+        guard case let .available(update) = inputs.update, !isConfirmingUpdate else { return }
         guard let enclosingBundle else {
             showAlert(title: "Update Unavailable", message: "This menu is not inside an Axon.app, so there is nothing for it to update.")
             return
         }
+        isConfirmingUpdate = true
+        Task { @MainActor in
+            defer { isConfirmingUpdate = false }
+            let route = await UpdateRoute.confirmed(
+                resolve: { await self.resolveUpdateRoute(for: enclosingBundle) },
+                confirm: { self.confirmUpdate(update, replacing: enclosingBundle, by: $0) }
+            )
+            guard let route else { return }
+            install(update, replacing: enclosingBundle, by: route)
+        }
+    }
+
+    private func resolveUpdateRoute(for enclosingBundle: URL) async -> UpdateRoute {
+        guard let installer = homebrewInstaller else { return .direct }
+        return await Task.detached(priority: .userInitiated) {
+            let owned = (try? installer.caskOwns(bundle: enclosingBundle, cask: Self.homebrewCaskName)) ?? false
+            return owned ? .homebrew : .direct
+        }.value
+    }
+
+    private func confirmUpdate(_ update: ReleaseUpdate, replacing enclosingBundle: URL, by route: UpdateRoute) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Update Axon to \(update.latestVersion)?"
-        alert.informativeText = brewManaged
-            ? "Axon will install the update via Homebrew and restart."
-            : "Axon will download \(update.latestVersion), verify its checksum and signature, replace \(enclosingBundle.path), and restart. Your permissions are kept."
+        switch route {
+        case .homebrew:
+            alert.informativeText = "Axon will install the update via Homebrew and restart."
+        case .direct:
+            alert.informativeText = "Axon will download \(update.latestVersion), verify its checksum and signature, replace \(enclosingBundle.path), and restart. Your permissions are kept."
+        }
         alert.addButton(withTitle: "Update")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
 
+    private func install(_ update: ReleaseUpdate, replacing enclosingBundle: URL, by route: UpdateRoute) {
         let socketPath = socketPath
-        if let installer = homebrewInstaller, brewManaged {
+        if route == .homebrew, let installer = homebrewInstaller {
             setUpdate(.installing(version: update.latestVersion))
             Task.detached(priority: .userInitiated) {
                 let outcome = Result {
-                    _ = try installer.upgradeCask(name: Self.homebrewCaskName)
+                    try installer.upgradeCask(
+                        name: Self.homebrewCaskName,
+                        bundle: enclosingBundle,
+                        to: update.latestVersion
+                    )
                     // The cask re-registers nothing on upgrade, so the finisher does it, from the
-                    // bundle Homebrew just put in the same place.
+                    // bundle Homebrew just replaced in place.
                     try UpdateFinisher.arm(enclosingBundle: enclosingBundle, socketPath: socketPath)
                 }
                 await MainActor.run { [weak self] in
@@ -357,7 +385,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     case .success:
                         self?.setUpdate(.restarting(version: update.latestVersion))
                     case let .failure(error):
-                        self?.setUpdate(.available(update, brewManaged: true))
+                        self?.setUpdate(.available(update))
                         self?.showAlert(title: "Update Failed", message: String(describing: error))
                     }
                 }

@@ -4,6 +4,7 @@ public enum HomebrewInstallerError: Error, CustomStringConvertible {
     case brewNotFound
     case caskNotInstalled(name: String)
     case commandFailed(arguments: [String], status: Int32, stderr: String)
+    case versionNotInstalled(expected: String, found: String?, bundlePath: String)
 
     public var description: String {
         switch self {
@@ -15,6 +16,9 @@ public enum HomebrewInstallerError: Error, CustomStringConvertible {
             let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             let suffix = trimmed.isEmpty ? "" : ": \(trimmed)"
             return "brew \(arguments.joined(separator: " ")) failed with status \(status)\(suffix)"
+        case let .versionNotInstalled(expected, found, bundlePath):
+            return "Homebrew finished, but \(bundlePath) is at \(found ?? "an unreadable version") rather than \(expected). "
+                + "Homebrew may not offer \(expected) yet; run `brew update` and try again."
         }
     }
 }
@@ -53,14 +57,45 @@ public struct HomebrewInstaller: Sendable {
         return nil
     }
 
-    public func isCaskInstalled(name: String) throws -> Bool {
-        let result = try runner(brewURL, ["list", "--cask", name])
-        return result.status == 0
+    /// Whether `bundle` is the copy the installed cask put in place.
+    ///
+    /// An installed cask alone does not answer this: its receipt can outlive its app, or describe a
+    /// different copy. After moving an app to its target, Homebrew leaves a link to it at
+    /// `<caskroom>/<cask>/<version>/<Name>.app`, and that link is what this reads.
+    public func caskOwns(bundle: URL, cask name: String, fileManager: FileManager = .default) throws -> Bool {
+        let caskroom = try run(["--caskroom"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let caskDirectory = URL(fileURLWithPath: caskroom, isDirectory: true).appendingPathComponent(name).path
+        let bundlePath = bundle.resolvingSymlinksInPath().path
+        let versions = (try? fileManager.contentsOfDirectory(atPath: caskDirectory)) ?? []
+        return versions.contains { version in
+            let staged = "\(caskDirectory)/\(version)"
+            let entries = (try? fileManager.contentsOfDirectory(atPath: staged)) ?? []
+            return entries.contains { entry in
+                let link = "\(staged)/\(entry)"
+                return entry.hasSuffix(".app")
+                    && (try? fileManager.destinationOfSymbolicLink(atPath: link)) != nil
+                    && URL(fileURLWithPath: link).resolvingSymlinksInPath().path == bundlePath
+            }
+        }
     }
 
-    @discardableResult
-    public func upgradeCask(name: String) throws -> String {
-        let arguments = ["upgrade", "--cask", name]
+    /// Upgrades the cask that owns `bundle` and confirms the bundle on disk reached `version`.
+    ///
+    /// `brew upgrade` exits 0 without installing `version` when the tap lags the release or the
+    /// receipt is already current, so its status alone does not say the update happened.
+    public func upgradeCask(name: String, bundle: URL, to version: String) throws {
+        _ = try run(["upgrade", "--cask", name])
+        let installed = AppBundle.shortVersion(of: bundle)
+        guard installed == version else {
+            throw HomebrewInstallerError.versionNotInstalled(
+                expected: version,
+                found: installed,
+                bundlePath: bundle.path
+            )
+        }
+    }
+
+    private func run(_ arguments: [String]) throws -> String {
         let result = try runner(brewURL, arguments)
         guard result.status == 0 else {
             throw HomebrewInstallerError.commandFailed(

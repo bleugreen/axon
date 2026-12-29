@@ -8,28 +8,124 @@ import Testing
 struct HomebrewInstallerTests {
     private static let brewURL = URL(fileURLWithPath: "/opt/homebrew/bin/brew")
 
-    @Test func isCaskInstalledReturnsTrueOnExitZero() throws {
-        let installer = HomebrewInstaller(brewURL: Self.brewURL) { _, arguments in
-            #expect(arguments == ["list", "--cask", "axon"])
-            return .init(status: 0, stdout: "axon", stderr: "")
+    /// A Caskroom and app locations under one temporary directory.
+    private final class Machine {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("axon-homebrew-tests-\(UUID().uuidString)", isDirectory: true)
+        var caskroom: URL { root.appendingPathComponent("Caskroom", isDirectory: true) }
+
+        init() throws {
+            try FileManager.default.createDirectory(at: caskroom, withIntermediateDirectories: true)
         }
-        #expect(try installer.isCaskInstalled(name: "axon") == true)
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        func app(_ path: String, version: String) throws -> URL {
+            let bundle = root.appendingPathComponent(path, isDirectory: true)
+            try HomebrewInstallerTests.writeVersion(version, in: bundle)
+            return bundle
+        }
+
+        func receipt(version: String, linkingTo target: URL?) throws {
+            let staged = caskroom.appendingPathComponent("axon/\(version)", isDirectory: true)
+            try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+            if let target {
+                try FileManager.default.createSymbolicLink(
+                    at: staged.appendingPathComponent("Axon.app"),
+                    withDestinationURL: target
+                )
+            }
+        }
+
+        var installer: HomebrewInstaller {
+            let caskroom = caskroom.path
+            return HomebrewInstaller(brewURL: HomebrewInstallerTests.brewURL) { _, arguments in
+                #expect(arguments == ["--caskroom"])
+                return .init(status: 0, stdout: caskroom + "\n", stderr: "")
+            }
+        }
     }
 
-    @Test func isCaskInstalledReturnsFalseOnNonZero() throws {
+    private static func writeVersion(_ version: String, in bundle: URL) throws {
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization
+            .data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    @Test func caskOwnsTheBundleItsReceiptLinksTo() throws {
+        let machine = try Machine()
+        let app = try machine.app("Applications/Axon.app", version: "0.4.0")
+        try machine.receipt(version: "0.4.0", linkingTo: app)
+        #expect(try machine.installer.caskOwns(bundle: app, cask: "axon"))
+    }
+
+    @Test func caskDoesNotOwnARunningBundleElsewhere() throws {
+        let machine = try Machine()
+        let caskCopy = try machine.app("Applications/Axon.app", version: "0.1.7")
+        let running = try machine.app(".local/lib/axon/0.4.0/Axon.app", version: "0.4.0")
+        try machine.receipt(version: "0.1.7", linkingTo: caskCopy)
+        #expect(try !machine.installer.caskOwns(bundle: running, cask: "axon"))
+    }
+
+    @Test func caskOwnershipResolvesSymlinksOnBothSides() throws {
+        let machine = try Machine()
+        let app = try machine.app("Volumes/Apps/Axon.app", version: "0.4.0")
+        let alias = machine.root.appendingPathComponent("Applications")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: app.deletingLastPathComponent())
+        let aliased = alias.appendingPathComponent("Axon.app", isDirectory: true)
+
+        try machine.receipt(version: "0.4.0", linkingTo: aliased)
+        #expect(try machine.installer.caskOwns(bundle: app, cask: "axon"))
+
+        try FileManager.default.removeItem(at: machine.caskroom.appendingPathComponent("axon"))
+        try machine.receipt(version: "0.4.0", linkingTo: app)
+        #expect(try machine.installer.caskOwns(bundle: aliased, cask: "axon"))
+    }
+
+    @Test func caskOwnsNothingWithoutALinkedReceipt() throws {
+        let machine = try Machine()
+        let app = try machine.app("Applications/Axon.app", version: "0.4.0")
+        #expect(try !machine.installer.caskOwns(bundle: app, cask: "axon"))
+        try machine.receipt(version: "0.4.0", linkingTo: nil)
+        #expect(try !machine.installer.caskOwns(bundle: app, cask: "axon"))
+    }
+
+    @Test func caskOwnershipThrowsWhenBrewFails() throws {
         let installer = HomebrewInstaller(brewURL: Self.brewURL) { _, _ in
-            .init(status: 1, stdout: "", stderr: "Error: No such cask")
+            .init(status: 1, stdout: "", stderr: "broken")
         }
-        #expect(try installer.isCaskInstalled(name: "axon") == false)
+        #expect(throws: HomebrewInstallerError.self) {
+            try installer.caskOwns(bundle: URL(fileURLWithPath: "/Applications/Axon.app"), cask: "axon")
+        }
     }
 
-    @Test func upgradeCaskReturnsStdoutOnSuccess() throws {
+    @Test func upgradeCaskSucceedsWhenTheBundleReachesTheVersion() throws {
+        let machine = try Machine()
+        let app = try machine.app("Applications/Axon.app", version: "0.4.0")
         let installer = HomebrewInstaller(brewURL: Self.brewURL) { _, arguments in
             #expect(arguments == ["upgrade", "--cask", "axon"])
-            return .init(status: 0, stdout: "==> Upgrading axon\n", stderr: "")
+            try Self.writeVersion("0.4.1", in: app)
+            return .init(status: 0, stdout: "", stderr: "")
         }
-        let output = try installer.upgradeCask(name: "axon")
-        #expect(output.contains("Upgrading axon"))
+        try installer.upgradeCask(name: "axon", bundle: app, to: "0.4.1")
+    }
+
+    @Test func upgradeCaskThrowsWhenTheBundleKeepsItsVersion() throws {
+        let machine = try Machine()
+        let app = try machine.app("Applications/Axon.app", version: "0.4.0")
+        let installer = HomebrewInstaller(brewURL: Self.brewURL) { _, _ in
+            .init(status: 0, stdout: "", stderr: "")
+        }
+        do {
+            try installer.upgradeCask(name: "axon", bundle: app, to: "0.4.1")
+            Issue.record("Expected an unchanged bundle to throw")
+        } catch let HomebrewInstallerError.versionNotInstalled(expected, found, bundlePath) {
+            #expect(expected == "0.4.1")
+            #expect(found == "0.4.0")
+            #expect(bundlePath == app.path)
+        }
     }
 
     @Test func upgradeCaskThrowsOnFailureWithStderr() throws {
@@ -37,7 +133,11 @@ struct HomebrewInstallerTests {
             .init(status: 1, stdout: "", stderr: "permission denied")
         }
         do {
-            _ = try installer.upgradeCask(name: "axon")
+            try installer.upgradeCask(
+                name: "axon",
+                bundle: URL(fileURLWithPath: "/Applications/Axon.app"),
+                to: "0.4.1"
+            )
             Issue.record("Expected failure to throw")
         } catch let HomebrewInstallerError.commandFailed(arguments, status, stderr) {
             #expect(arguments == ["upgrade", "--cask", "axon"])
