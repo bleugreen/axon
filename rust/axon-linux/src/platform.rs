@@ -1372,7 +1372,7 @@ impl Actor {
     /// process query compares process identities first and reads the name of the match alone; a
     /// name query skips an unreadable application and reports the failure only when nothing else
     /// matched exactly, since the unreadable one might then have been the answer. Failing the whole
-    /// lookup on the first slow provider made every recorded click while it was slow disappear.
+    /// lookup on the first slow provider would hide the application that was asked for.
     async fn select(&self, q: &AppQuery) -> Result<Option<(ObjectRefOwned, String)>, BackendError> {
         let identities = if q.process_id.is_some() {
             self.identities().await?
