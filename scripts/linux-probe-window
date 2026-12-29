@@ -10,8 +10,8 @@ foreground from. A bench desktop routinely has exactly such a window up front (t
 a snap Firefox that is not on the bus), so a lane that wants activation to be proved, not refused,
 puts this window in front first.
 
-The lane also clicks its button at a screen point, which GTK 4's zeroed extents rule out for GNOME
-Calculator. The button writes into the entry, so a click that landed can be read back.
+The lane also clicks its button with the real pointer, which GTK 4's zeroed extents rule out for
+GNOME Calculator. The button writes into the entry, so a click that landed can be read back.
 
 The program name is fixed so the daemon finds the application by it: AT-SPI names a GTK
 application after `g_get_prgname()`, which would otherwise be this file's name. The entry takes

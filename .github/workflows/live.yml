@@ -1644,18 +1644,18 @@ jobs:
           fi
           echo 'Linux on X11 activated GNOME Calculator from the probe window, delivered 7 through XTEST, read 0 -> 07 back, and handed the foreground back'
 
-          # The pointer half of the same rung. Aimed at a point rather than at the button by name,
-          # because a named button takes the semantic rung and never touches the pointer. The probe
+          # The pointer half of the same rung. Linux `click` always travels as input, and GTK 3
+          # refuses a background click, so naming the button exercises the XTEST pointer. The probe
           # window's button writes into its entry, so the click is proved by what it did.
-          probe="$(mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"look","arguments":{"app":"axon-probe-window","screenshot":false,"frames":true}}}')"
-          button_point="$(printf '%s' "$probe" | jq -c '[.result.structuredContent.app.windows[]?.root | .. | objects | select(.label? == "Press me" and .frame? != null)][0].frame | {x: (.x + .width / 2), y: (.y + .height / 2)}')"
+          probe="$(mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"look","arguments":{"app":"axon-probe-window","screenshot":false}}}')"
+          button_name="$(printf '%s' "$probe" | jq -r '[.result.structuredContent.app.windows[]?.root | .. | objects | select(.label? == "Press me")][0].name // ""')"
           note_name="$(printf '%s' "$probe" | jq -r '[.result.structuredContent.app.windows[]?.root | .. | objects | select(.label? == "Probe note")][0].name // ""')"
-          if [ -z "$note_name" ]; then
-            echo '::error::the probe window did not publish its entry'
+          if [ -z "$button_name" ] || [ -z "$note_name" ]; then
+            echo '::error::the probe window did not publish its button and entry'
             printf '%s\n' "$probe" | jq '.result.structuredContent.app'
             exit 1
           fi
-          clicked="$(jq -cn --argjson point "$button_point" '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"click","arguments":{"target":($point + {"coordinateSpace":"screen","app":"axon-probe-window"}),"deliveryPolicy":"foregroundPermitted"}}}' | "$daemon" mcp)"
+          clicked="$(jq -cn --arg name "$button_name" '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"click","arguments":{"target":{"app":"axon-probe-window","name":$name},"deliveryPolicy":"foregroundPermitted"}}}' | "$daemon" mcp)"
           printf '%s' "$clicked" | jq -c '.result.structuredContent | {delivery, dispatchSuccess, dispatch, foreground}'
           if ! printf '%s' "$clicked" | jq -e '
             .result.isError == false
@@ -1663,7 +1663,7 @@ jobs:
             and .result.structuredContent.dispatchSuccess == true
             and .result.structuredContent.dispatch.mechanism == "XTest pointer"
           ' >/dev/null; then
-            echo '::error::click at a screen point under foregroundPermitted did not deliver through the XTEST pointer'
+            echo '::error::click on the probe window button under foregroundPermitted did not deliver through the XTEST pointer'
             printf '%s\n' "$clicked" | jq .
             exit 1
           fi
@@ -1673,7 +1673,7 @@ jobs:
             printf '%s\n' "$pressed" | jq .
             exit 1
           fi
-          echo 'Linux on X11 clicked the probe window button at its screen point through XTEST and read its effect back'
+          echo 'Linux on X11 clicked the probe window button through XTEST and read its effect back'
 
       - name: Install, report status, shut down, and uninstall
         working-directory: rust
