@@ -27,7 +27,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
 /// from "the API is disabled for this process" without any inference: `axIsProcessTrusted` and
 /// `axIsProcessTrustedWithOptions` are the cached verdicts, `systemWideStatus` is the raw `AXError`
 /// from a live system-wide read, and `pidStatus` is the raw `AXError` from the `AXTitle` read that
-/// application enumeration actually makes.
+/// settles the verdict when the system-wide one is inconclusive.
 fn trust(args: &[String]) -> io::Result<()> {
     let mut pid: Option<i32> = None;
     let mut interval = Duration::from_millis(1000);

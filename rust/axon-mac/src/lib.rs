@@ -2813,6 +2813,13 @@ fn backend_error(e: axon_core::BackendError) -> JsonRpcError {
                 json!({"kind":"capability-unavailable","capability":capability.key(),"code":code,"reason":reason,"diagnostic":diagnostic}),
             ),
         },
+        // Not `capability-unavailable`: capture works, and it is this one application that does not
+        // answer it.
+        axon_core::BackendError::ApplicationNotAnswering { process_id } => JsonRpcError {
+            code: -32000,
+            message: e.to_string(),
+            data: Some(json!({"kind":"application-not-answering","processId":process_id})),
+        },
         axon_core::BackendError::ActionFailed { kind, message } => JsonRpcError {
             code: -32000,
             message: format!("action failed ({}): {message}", kind.key()),
@@ -3254,6 +3261,21 @@ mod tests {
                 "reason": "Accessibility permission is not granted",
                 "diagnostic": "kAXErrorAPIDisabled (-25211)",
             })
+        );
+    }
+
+    #[test]
+    fn an_unresponsive_application_reaches_the_wire_as_running_but_not_answering() {
+        let error =
+            backend_error(axon_core::BackendError::ApplicationNotAnswering { process_id: 91213 });
+        assert_eq!(error.code, -32000);
+        assert_eq!(
+            error.message,
+            "application with pid 91213 is running but not answering accessibility requests"
+        );
+        assert_eq!(
+            error.data.unwrap(),
+            json!({"kind": "application-not-answering", "processId": 91213})
         );
     }
 

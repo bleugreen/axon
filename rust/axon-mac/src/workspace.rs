@@ -1,5 +1,5 @@
-//! The AppKit facts with no C equivalent: what a running application is called, whether it is
-//! still running, and the call that brings it forward. Reached through the Objective-C runtime so
+//! The AppKit facts with no C equivalent: which applications are running, what each is called, and
+//! the call that brings one forward. Reached through the Objective-C runtime so
 //! the daemon needs no AppKit bindings.
 
 use std::ffi::{CStr, c_char, c_void};
@@ -11,6 +11,27 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+unsafe extern "C" {
+    fn proc_listallpids(buffer: *mut c_void, buffersize: i32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+}
+const ESRCH: i32 = 3;
+
+/// Releases what AppKit autoreleases during one registry walk. The daemon's threads have no pool of
+/// their own, so without this every walk would leak an object per application.
+struct AutoreleasePool(*mut c_void);
+impl AutoreleasePool {
+    fn new() -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        unsafe { objc_autoreleasePoolPop(self.0) }
+    }
 }
 
 /// `objc_msgSend` is variadic in its declaration and exact in its ABI, so each call transmutes it
@@ -28,6 +49,12 @@ unsafe fn send_bool(receiver: *mut c_void, selector: &CStr) -> bool {
 }
 unsafe fn send_i32(receiver: *mut c_void, selector: &CStr) -> i32 {
     let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+        unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
+}
+
+unsafe fn send_isize(receiver: *mut c_void, selector: &CStr) -> isize {
+    let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize =
         unsafe { std::mem::transmute(objc_msgSend as *const ()) };
     unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
 }
@@ -61,6 +88,76 @@ fn running_application(pid: i32) -> *mut c_void {
             pid,
         )
     }
+}
+
+/// How an application presents itself, ordered from most to least prominent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ActivationPolicy {
+    /// An ordinary application, with a Dock icon and a menu bar.
+    Regular,
+    /// No Dock icon, but it may own windows: menu-bar extras and the agents behind system dialogs.
+    Accessory,
+    /// Background only: it may not create windows.
+    Prohibited,
+}
+
+/// One application as macOS registers it. `name` and `bundle_identifier` have the same meaning as
+/// the two fields of `RecordedAppIdentity`, drawn from the same source, so a recorded artifact
+/// calls an application what `look` calls it.
+#[derive(Clone, Debug)]
+pub struct RunningApplication {
+    pub process_id: i32,
+    pub name: String,
+    pub bundle_identifier: Option<String>,
+    pub policy: ActivationPolicy,
+}
+
+fn registered_application(pid: i32) -> Option<RunningApplication> {
+    let app = running_application(pid);
+    if app.is_null() || unsafe { send_bool(app, c"isTerminated") } {
+        return None;
+    }
+    let (name, bundle_identifier) = unsafe {
+        (
+            string_property(app, c"localizedName"),
+            string_property(app, c"bundleIdentifier"),
+        )
+    };
+    Some(RunningApplication {
+        process_id: pid,
+        name: name
+            .filter(|name| !name.is_empty())
+            .or_else(|| bundle_identifier.clone())
+            .unwrap_or_else(|| format!("pid {pid}")),
+        bundle_identifier,
+        policy: match unsafe { send_isize(app, c"activationPolicy") } {
+            0 => ActivationPolicy::Regular,
+            1 => ActivationPolicy::Accessory,
+            _ => ActivationPolicy::Prohibited,
+        },
+    })
+}
+
+/// Every application macOS has registered as running, in the kernel's process order.
+///
+/// The registry decides membership and the kernel only supplies the pids to ask it about.
+/// `NSWorkspace.runningApplications` would hand over the same set directly, but it is refreshed on a
+/// main run loop this daemon never spins, so it misses everything launched since its first read.
+pub fn registered_applications() -> Vec<RunningApplication> {
+    let _pool = AutoreleasePool::new();
+    let count = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    // Slack for processes started between the two calls.
+    let mut pids = vec![0i32; count.max(0) as usize + 64];
+    let returned = unsafe {
+        proc_listallpids(
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(pids.as_slice()) as i32,
+        )
+    };
+    pids.truncate(returned.max(0) as usize);
+    pids.into_iter()
+        .filter_map(registered_application)
+        .collect()
 }
 
 /// The localized name and bundle identifier `NSRunningApplication` reports for a process.
@@ -148,7 +245,13 @@ pub fn processes_with_bundle(bundle_identifier: &str) -> Vec<i32> {
 }
 
 /// Whether `pid` is a running application that has not terminated.
+///
+/// The kernel is asked as well as the registry, which hears about an exit after it happened.
 pub fn is_running(pid: i32) -> bool {
+    if unsafe { kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+    {
+        return false;
+    }
     let app = running_application(pid);
     !app.is_null() && !unsafe { send_bool(app, c"isTerminated") }
 }

@@ -21,6 +21,7 @@
 use std::{
     ffi::{CString, c_char, c_void},
     ptr::null,
+    time::{Duration, Instant},
 };
 
 type CFTypeRef = *const c_void;
@@ -115,19 +116,6 @@ impl AxAccess {
             Self::Unknown => "unknown",
         }
     }
-
-    /// Combine two observations from one sweep of AX calls.
-    ///
-    /// `Denied` wins, because a single `kAXErrorAPIDisabled` proves the API is off for the whole
-    /// process; a target that merely failed to answer cannot outvote it. `Granted` outranks
-    /// `Unknown` for the mirror reason: one served call proves the API is on.
-    pub(crate) fn fold(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Denied, _) | (_, Self::Denied) => Self::Denied,
-            (Self::Granted, _) | (_, Self::Granted) => Self::Granted,
-            _ => Self::Unknown,
-        }
-    }
 }
 
 /// What an `AXError` says about access, erring toward leaving today's answer in place.
@@ -153,7 +141,7 @@ fn cfstring(value: &str) -> Option<Owned> {
 }
 
 /// The raw `AXError` from reading an attribute off an element, releasing anything it hands back.
-fn read_status(element: AXUIElementRef, attribute: &str) -> i32 {
+fn read_status(element: AXUIElementRef, attribute: &str, timeout_seconds: f32) -> i32 {
     let Some(attribute) = cfstring(attribute) else {
         return AX_ERROR_CANNOT_COMPLETE;
     };
@@ -161,7 +149,7 @@ fn read_status(element: AXUIElementRef, attribute: &str) -> i32 {
         return AX_ERROR_CANNOT_COMPLETE;
     }
     let element = Owned(element);
-    unsafe { AXUIElementSetMessagingTimeout(element.0, PROBE_TIMEOUT_SECONDS) };
+    unsafe { AXUIElementSetMessagingTimeout(element.0, timeout_seconds) };
     let mut value = null();
     let status = unsafe { AXUIElementCopyAttributeValue(element.0, attribute.0, &mut value) };
     drop((!value.is_null()).then(|| Owned(value)));
@@ -173,12 +161,66 @@ pub(crate) fn system_wide_status() -> i32 {
     read_status(
         unsafe { AXUIElementCreateSystemWide() },
         "AXFocusedApplication",
+        PROBE_TIMEOUT_SECONDS,
     )
 }
 
-/// The raw `AXError` from the `AXTitle` read that application enumeration actually makes.
-pub(crate) fn application_title_status(pid: i32) -> i32 {
-    read_status(unsafe { AXUIElementCreateApplication(pid) }, "AXTitle")
+/// The raw `AXError` from the `AXTitle` read that settles an inconclusive system-wide probe.
+pub(crate) fn application_title_status(pid: i32, timeout_seconds: f32) -> i32 {
+    read_status(
+        unsafe { AXUIElementCreateApplication(pid) },
+        "AXTitle",
+        timeout_seconds,
+    )
+}
+
+/// How long [`access`] may spend asking applications, all of them together.
+const APPLICATION_SWEEP_BUDGET: Duration = Duration::from_millis(500);
+
+/// Whether the API is on for this process, asking `applications` when the system-wide probe cannot
+/// say.
+///
+/// The system-wide read answers `kAXErrorCannotComplete` whenever no application has focus, with or
+/// without the grant, while a read of any responsive application is conclusive. `applications` is
+/// asked in order, so it should lead with those likeliest to answer.
+pub(crate) fn access(applications: impl IntoIterator<Item = i32>) -> AxAccess {
+    match probe() {
+        AxAccess::Unknown => {
+            let started = Instant::now();
+            first_conclusive(
+                applications,
+                || started.elapsed(),
+                |pid, timeout| classify(application_title_status(pid, timeout.as_secs_f32())),
+            )
+        }
+        settled => settled,
+    }
+}
+
+/// The first conclusive verdict from `read`, within [`APPLICATION_SWEEP_BUDGET`].
+///
+/// One is enough: a single served call proves the API is on for this process, and a single
+/// `kAXErrorAPIDisabled` proves it is off.
+fn first_conclusive(
+    applications: impl IntoIterator<Item = i32>,
+    elapsed: impl Fn() -> Duration,
+    mut read: impl FnMut(i32, Duration) -> AxAccess,
+) -> AxAccess {
+    for pid in applications {
+        let left = APPLICATION_SWEEP_BUDGET.saturating_sub(elapsed());
+        // A zero timeout would mean the system default rather than none.
+        if left.is_zero() {
+            break;
+        }
+        let verdict = read(
+            pid,
+            left.min(Duration::from_secs_f32(PROBE_TIMEOUT_SECONDS)),
+        );
+        if verdict != AxAccess::Unknown {
+            return verdict;
+        }
+    }
+    AxAccess::Unknown
 }
 
 /// Ask the Accessibility API to do a trivial piece of work and classify what it says.
@@ -270,7 +312,7 @@ pub(crate) fn observe(pid: Option<i32>) -> TrustObservation {
         ax_is_process_trusted_with_options: trust_with_options(),
         system_wide_status,
         pid,
-        pid_status: pid.map(application_title_status),
+        pid_status: pid.map(|pid| application_title_status(pid, PROBE_TIMEOUT_SECONDS)),
         derived: derived.name(),
         granted: match derived {
             AxAccess::Granted => true,
@@ -302,15 +344,37 @@ mod tests {
     }
 
     #[test]
-    fn denied_wins_a_fold_and_granted_outranks_unknown() {
-        assert_eq!(
-            AxAccess::Granted.fold(AxAccess::Denied),
-            AxAccess::Denied,
-            "one disabled call proves the API is off for the process"
+    fn the_sweep_passes_silent_applications_and_stops_at_the_first_conclusive_one() {
+        for verdict in [AxAccess::Denied, AxAccess::Granted] {
+            let mut asked = Vec::new();
+            let settled = first_conclusive(
+                [1, 2, 3],
+                || Duration::ZERO,
+                |pid, _| {
+                    asked.push(pid);
+                    if pid == 1 { AxAccess::Unknown } else { verdict }
+                },
+            );
+            assert_eq!(settled, verdict);
+            assert_eq!(asked, [1, 2]);
+        }
+    }
+
+    /// Every application is hung: each read spends the whole timeout it is given.
+    #[test]
+    fn hung_applications_cannot_spend_more_than_the_sweep_budget() {
+        let spent = std::cell::Cell::new(Duration::from_millis(100));
+        let settled = first_conclusive(
+            1..=1000,
+            || spent.get(),
+            |_, timeout| {
+                assert!(!timeout.is_zero());
+                spent.set(spent.get() + timeout);
+                AxAccess::Unknown
+            },
         );
-        assert_eq!(AxAccess::Denied.fold(AxAccess::Granted), AxAccess::Denied);
-        assert_eq!(AxAccess::Unknown.fold(AxAccess::Granted), AxAccess::Granted);
-        assert_eq!(AxAccess::Unknown.fold(AxAccess::Unknown), AxAccess::Unknown);
+        assert_eq!(settled, AxAccess::Unknown);
+        assert_eq!(spent.get(), APPLICATION_SWEEP_BUDGET);
     }
 
     /// `permit` answers from the behavioural check, never from the prompt call's frozen verdict,
@@ -355,8 +419,9 @@ mod tests {
             "this process holds the Accessibility grant, so it cannot measure a denial; run the \
              test from a terminal whose responsible process is not in the Accessibility list"
         );
+        let applications = crate::workspace::registered_applications();
         assert_eq!(
-            probe(),
+            access(applications.iter().rev().map(|app| app.process_id)),
             AxAccess::Denied,
             "system-wide status {}",
             system_wide_status()
