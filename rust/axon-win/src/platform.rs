@@ -553,9 +553,6 @@ fn key_input(key: crate::keys::VirtualKey, key_up: bool) -> INPUT {
     // zero. MAPVK_VK_TO_VSC_EX also reports the E0/E1 prefix in the high byte.
     let mapped = unsafe { MapVirtualKeyW(key.code.into(), MAPVK_VK_TO_VSC_EX) };
     let mut flags = KEYEVENTF_SCANCODE;
-    // See `recording::SELF_DELIVERY_TAG`: this stamp is how the observer tells the daemon's own
-    // delivery from a person's, without filtering every injected event and making the recording
-    // capability untestable in the process.
     let prefix = mapped >> 8;
     if key.extended || prefix == 0xE0 || prefix == 0xE1 {
         flags |= KEYEVENTF_EXTENDEDKEY;
@@ -571,7 +568,7 @@ fn key_input(key: crate::keys::VirtualKey, key_up: bool) -> INPUT {
                 wScan: (mapped & 0xff) as u16,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: crate::recording::self_delivery_tag(),
+                dwExtraInfo: 0,
             },
         },
     }
@@ -2291,7 +2288,6 @@ fn probe_post_input(args: &[String]) -> Result<serde_json::Value, BackendError> 
     Ok(serde_json::json!({
         "schemaVersion": "post-input-v1",
         "processId": std::process::id(),
-        "deliveryTag": format!("0x{:X}", crate::recording::self_delivery_tag()),
         "activated": activated,
         "clicked": {"x": x, "y": y},
         "typed": text,
@@ -3069,7 +3065,7 @@ fn send_text(text: &str) -> Result<(), BackendError> {
                         wScan: unit,
                         dwFlags: flags,
                         time: 0,
-                        dwExtraInfo: crate::recording::self_delivery_tag(),
+                        dwExtraInfo: 0,
                     },
                 },
             })
@@ -3092,7 +3088,7 @@ fn send_click((x, y): (f64, f64)) -> Result<(), BackendError> {
                 mouseData: 0,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: crate::recording::self_delivery_tag(),
+                dwExtraInfo: 0,
             },
         },
     };

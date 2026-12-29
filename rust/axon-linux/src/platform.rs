@@ -1896,17 +1896,17 @@ impl Actor {
                         .await?,
                 );
             }
-            // The naming fields come from the same mapping recording evidence is built from, so a
-            // recorded target is matched against a capture that describes the element in the same
-            // words.
-            let described = crate::recording::ElementDescription {
-                role,
-                name,
-                description,
-                identifier: identity(&object),
-                actions,
-            };
             Ok(Node {
+                role,
+                subrole: None,
+                // AT-SPI publishes one name where this project has both a title and a label.
+                name: name.clone(),
+                title: None,
+                label: name,
+                description,
+                identifier: Some(identity(&object)),
+                actions,
+                checked: None,
                 value,
                 frame,
                 editable,
@@ -1919,7 +1919,6 @@ impl Actor {
                     depth_limit_reached,
                     dropped > 0,
                 ),
-                ..described.into_node()
             })
         })
     }
