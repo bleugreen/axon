@@ -65,14 +65,15 @@ mapping is locale-independent and does not remove diacritics. Implementations
 must not use the process or user locale when resolving a locator.
 
 The distinction between filtering and scoring is part of the contract. Role,
-subrole, title, label, description, identifier, non-editable value, window scope,
-and ancestors are hard filters. A `description` with no `label` beside it is also
-satisfied by the element's `label`, because a node's `label` holds the accessible
-name that macOS calls AXDescription, while its `description` holds help text; the
-element's own `description` is tried first, and the candidate's reasons say when
-the label matched. Actions, editable values, and nearby text are scoring signals: a match may improve confidence and explain a candidate, but their
-absence must not eliminate an otherwise stable candidate. Nearby text is never
-negative evidence. Frame proximity cannot overcome a semantic mismatch.
+subrole, title, label, description, identifier, non-editable value, window
+scope, and ancestors are hard filters. A `description` with no `label` beside it
+is also satisfied by the element's `label`, because a node's `label` holds the
+accessible name that macOS calls AXDescription, while its `description` holds
+help text; the element's own `description` is tried first, and the candidate's
+reasons say when the label matched. Actions, editable values, and nearby text
+are scoring signals: a match may improve confidence and explain a candidate, but
+their absence must not eliminate an otherwise stable candidate. Nearby text is
+never negative evidence. Frame proximity cannot overcome a semantic mismatch.
 
 ### Native vocabulary, shared structure
 
@@ -121,8 +122,9 @@ when a sole candidate wins without any semantic criterion.
 
 Action results distinguish **dispatch success** from **goal success**. Posting a
 native action or input event proves only that dispatch occurred. `success` means
-the intended semantic result was verified by direct readback. A backend that cannot verify the effect reports
-that honestly rather than promoting dispatch to success.
+the intended semantic result was verified by direct readback. A backend that
+cannot verify the effect reports that honestly rather than promoting dispatch to
+success.
 
 A rung's own conditions narrow that further and never substitute for it. The
 pixel rung additionally requires that the send completed, left the foreground
@@ -510,9 +512,10 @@ is active.
 ## Conformance
 
 The shared contract will be encoded as implementation-neutral fixtures covering
-tool schemas, strict `{app, name}` target decoding, locator filtering/scoring outcomes, result
-envelopes, capability failures, and honest action results. Every implementation that produces or consumes a shape must run its
-fixtures in addition to backend-specific integration tests.
+tool schemas, strict `{app, name}` target decoding, locator filtering/scoring
+outcomes, result envelopes, capability failures, and honest action results.
+Every implementation that produces or consumes a shape must run its fixtures in
+addition to backend-specific integration tests.
 
 The status contract already works this way: `schema/fixtures/health/` holds the
 healthy and degraded examples, and the Swift CLI and the Rust daemons are tested

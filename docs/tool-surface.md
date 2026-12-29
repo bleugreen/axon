@@ -510,13 +510,13 @@ an image. A `screenshot` point without it is malformed (`-32602`) rather than
 converted through whatever screenshot is newest.
 
 A token names an observation only inside the daemon instance that issued it. Each
-instance starts its observation numbering at an unpredictable point, so a daemon
-that restarts and captures in the same order does not re-issue an old token, and
-a point carried across a restart is refused rather than resolved against a newer
-image. For the same reason a screenshot point cannot be written into a script and
-used again: a step meant to repeat takes a fresh `look` first or acts on a
-semantic name. Converting the pixel to a screen point instead would produce exactly the unbound
-coordinate this contract exists to prevent.
+instance starts its observation numbering at an unpredictable point, so a daemon that
+restarts and captures in the same order does not re-issue an old token, and a point
+carried across a restart is refused rather than resolved against a newer image. For the
+same reason a screenshot point cannot be written into a script and used again: a step
+meant to repeat takes a fresh `look` first or acts on a semantic name. Converting the
+pixel to a screen point instead would produce exactly the unbound coordinate this
+contract exists to prevent.
 
 The daemon keeps each observation it returned for as long as it runs. When a
 `look` returns a screenshot, it also records the window server's number for the
