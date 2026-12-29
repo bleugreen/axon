@@ -65,7 +65,7 @@ fn dispatch_shared(
         request.method.as_str(),
         "wait_for_value" | "wait_for_stability"
     ) {
-        let response = poll_wait_request(request, |poll| router.lock().unwrap().request(poll));
+        let response = poll_wait_request(request, |poll| router.lock().unwrap().poll_wait(poll));
         (
             response
                 .map(|r| serde_json::to_value(r).unwrap())

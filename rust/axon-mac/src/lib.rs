@@ -5076,8 +5076,9 @@ mod tests {
                 let mut params = json!({
                     "app":"TextEdit","condition":condition,"stableMs":0,"timeoutMs":0
                 });
-                for private in [false, true] {
-                    params[axon_core::SINGLE_STABILITY_CAPTURE] = json!(private);
+                // Up to 0.4.1 this parameter asked a router for one raw capture.
+                for raw in [false, true] {
+                    params["_axonSingleStabilityCapture"] = json!(raw);
                     let answer = ok(&mut router, "wait_for_stability", params.clone());
                     assert_eq!(answer["wait"]["status"], status);
                     assert_withheld(&answer);

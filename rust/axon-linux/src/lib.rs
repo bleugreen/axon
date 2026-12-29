@@ -373,6 +373,27 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
         })
     }
 
+    /// One poll of the daemon's cooperative wait, [`axon_core::poll_wait_request`].
+    ///
+    /// A `wait_for_stability` poll answers with a single unredacted capture, which that wait
+    /// compares and then withholds. It is a separate method, not a request parameter, so that no
+    /// request can ask for it.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn poll_wait(&mut self, request: JsonRpcRequest) -> Option<JsonRpcResponse> {
+        if request.method != "wait_for_stability" {
+            return self.request(request);
+        }
+        let id = request.id?;
+        let params = match request.params {
+            Some(Value::Object(params)) => params,
+            _ => Map::new(),
+        };
+        Some(match self.wait_for_stability(&params, true) {
+            Ok(result) => JsonRpcResponse::success(id, result),
+            Err(error) => JsonRpcResponse::failure(id, error),
+        })
+    }
+
     fn dispatch_tool(
         &mut self,
         method: &str,
@@ -392,7 +413,7 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
         match method {
             "look" => self.look(params),
             "wait_for_value" => self.wait_for_value(params),
-            "wait_for_stability" => self.wait_for_stability(params),
+            "wait_for_stability" => self.wait_for_stability(params, false),
             "find" => {
                 let (handle, resolution) = self.resolve(params)?;
                 Ok(json!({"handle": handle, "resolution": resolution}))
@@ -1292,7 +1313,12 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
         }
     }
 
-    fn wait_for_stability(&mut self, params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
+    /// With `single_capture`, answers at once with one unredacted capture for [`Self::poll_wait`].
+    fn wait_for_stability(
+        &mut self,
+        params: &Map<String, Value>,
+        single_capture: bool,
+    ) -> Result<Value, JsonRpcError> {
         let app = app_query(params);
         if app.name.is_none() && app.identifier.is_none() {
             return Err(rpc_error(-32602, "wait_for_stability requires app"));
@@ -1318,11 +1344,7 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
         let first = self.backend.capture(&app).map_err(backend_error)?;
         let coverage = SemanticRegistrationCoverage::for_capture(&first, None);
         let first_names = self.register_snapshot(&first, coverage);
-        if params
-            .get(axon_core::SINGLE_STABILITY_CAPTURE)
-            .and_then(Value::as_bool)
-            == Some(true)
-        {
+        if single_capture {
             return Ok(
                 json!({"wait":{"success":false,"status":"polling","condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":0,"snapshot":first}}),
             );
@@ -2034,11 +2056,13 @@ mod tests {
             let group = &mut router.backend.snapshot.app.windows[0].root.children[0];
             group.children.clear();
             group.truncation_reason = Some("native safety limit".into());
-            let mut params = json!({"app":"App","condition":"stable","stableMs":0,"timeoutMs":100});
+            let params = json!({"app":"App","condition":"stable","stableMs":0,"timeoutMs":100});
             if single {
-                params[axon_core::SINGLE_STABILITY_CAPTURE] = json!(true);
+                let polled = router.poll_wait(request("wait_for_stability", params));
+                assert!(matches!(polled, Some(JsonRpcResponse::Success(_))));
+            } else {
+                coverage_call(&mut router, "wait_for_stability", params);
             }
-            coverage_call(&mut router, "wait_for_stability", params);
             router.backend.snapshot = coverage_router().backend.snapshot;
             coverage_invoke(&mut router, &name);
         }
@@ -3988,7 +4012,7 @@ mod tests {
                         router.backend.snapshot.app.windows[0].root.children[0].value =
                             Some("swordfish".into());
                     }
-                    router.request(poll)
+                    router.poll_wait(poll)
                 });
             let Some(JsonRpcResponse::Success(success)) = response else {
                 panic!("{response:?}")
@@ -3998,22 +4022,17 @@ mod tests {
 
         for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
             let mut params = json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0});
-            let in_router = coverage_call(&mut router, "wait_for_stability", params.clone());
-            assert_eq!(in_router["wait"]["status"], status);
-            assert_withheld(&in_router);
-            // A socket client may send the private parameter; the daemon's wait answers as ever.
-            for private in [false, true] {
-                params[axon_core::SINGLE_STABILITY_CAPTURE] = json!(private);
-                let answer = daemon_wait(&mut router, params.clone(), false);
-                assert_eq!(answer["wait"]["status"], status);
-                assert_withheld(&answer);
+            // Up to 0.4.1 this parameter asked a router for one raw capture.
+            for raw in [false, true] {
+                params["_axonSingleStabilityCapture"] = json!(raw);
+                for answer in [
+                    coverage_call(&mut router, "wait_for_stability", params.clone()),
+                    daemon_wait(&mut router, params.clone(), false),
+                ] {
+                    assert_eq!(answer["wait"]["status"], status);
+                    assert_withheld(&answer);
+                }
             }
-            axon_core::validate_tool_arguments(
-                axon_core::ToolBackend::Linux,
-                "wait_for_stability",
-                params,
-            )
-            .expect_err("MCP must refuse the private parameter");
         }
 
         let changed = daemon_wait(

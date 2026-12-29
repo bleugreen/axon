@@ -319,7 +319,7 @@ fn dispatch_request(
             request.method.as_str(),
             "wait_for_value" | "wait_for_stability"
         ) {
-            poll_wait_request(request, |poll| router.lock().unwrap().request(poll))
+            poll_wait_request(request, |poll| router.lock().unwrap().poll_wait(poll))
         } else {
             router.lock().unwrap().request(request)
         }

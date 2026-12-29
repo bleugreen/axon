@@ -3,11 +3,6 @@ use crate::{
     SemanticNameDeriver, Snapshot, classify_semantic_diff, redact_observation,
 };
 
-/// Private router parameter with which [`poll_wait_request`] asks for one atomic stability capture.
-///
-/// The router's answer to it is unredacted, so that a change between two withheld texts can be
-/// seen. It must only reach a client through [`poll_wait_request`], which withholds the text.
-pub const SINGLE_STABILITY_CAPTURE: &str = "_axonSingleStabilityCapture";
 use serde_json::{Map, Value, json};
 use std::{
     thread,
@@ -55,6 +50,9 @@ fn withhold_snapshot(result: &mut Value) {
 ///
 /// `poll` owns the router lock for one call. It has returned before `sleep` is entered, so ordinary
 /// requests may acquire the canonical router between polls without interleaving inside a poll.
+///
+/// For `wait_for_stability`, `poll` must answer with one capture and its original text, because a
+/// change between two withheld texts is visible only there. The answer returned here is withheld.
 pub fn poll_wait_request(
     request: JsonRpcRequest,
     mut poll: impl FnMut(JsonRpcRequest) -> Option<JsonRpcResponse>,
@@ -101,7 +99,6 @@ fn poll_wait_request_with(
         // Each router call contributes exactly one capture. The daemon helper retains the baseline,
         // last observation, and stable duration across those atomic calls.
         params.insert("stableMs".into(), json!(0));
-        params.insert(SINGLE_STABILITY_CAPTURE.into(), json!(true));
     }
     request.params = Some(Value::Object(params.clone()));
 
@@ -231,10 +228,6 @@ mod tests {
         let mut polls = 0;
         let mut sleeps = 0;
         let mut poll = |request: JsonRpcRequest| {
-            assert_eq!(
-                request.params.as_ref().unwrap()[SINGLE_STABILITY_CAPTURE],
-                true
-            );
             let current = captures[polls].clone();
             polls += 1;
             Some(JsonRpcResponse::success(
@@ -298,10 +291,6 @@ mod tests {
         let mut remaining = captures.iter();
         let mut current = Value::Null;
         let mut poll = |request: JsonRpcRequest| {
-            assert_eq!(
-                request.params.as_ref().unwrap()[SINGLE_STABILITY_CAPTURE],
-                true
-            );
             if let Some(next) = remaining.next() {
                 current = next.clone();
             }
@@ -331,19 +320,13 @@ mod tests {
             },
         );
         for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
-            // A client that sends the private parameter itself gets the same answer.
-            for private in [Value::Null, json!(false), json!(true)] {
-                let answer = stability_answer(
-                    json!({
-                        "app":"App","condition":condition,"stableMs":0,"timeoutMs":0,
-                        SINGLE_STABILITY_CAPTURE:private
-                    }),
-                    &[json!(snapshot)],
-                );
-                assert_eq!(answer["wait"]["status"], status);
-                assert_withheld(&answer);
-                assert_eq!(answer["wait"]["snapshot"], look);
-            }
+            let answer = stability_answer(
+                json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0}),
+                &[json!(snapshot)],
+            );
+            assert_eq!(answer["wait"]["status"], status);
+            assert_withheld(&answer);
+            assert_eq!(answer["wait"]["snapshot"], look);
         }
     }
 
