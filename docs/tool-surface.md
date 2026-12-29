@@ -72,6 +72,23 @@ For tasks with a clear result, ask the agent to wait for it:
 
 > Submit the form, then wait until the confirmation message appears.
 
+## What is not withheld
+
+The rules do not reach every place text can appear. In 0.5.0 these return it as it is:
+
+- `wait_for_value` returns the text that matched and the element's last observed text.
+- `type` returns the text it read back from the field.
+- `find`, `wait_for_value`, and action results carry the title of the element they
+  resolved, and of any other candidates.
+- An element's semantic name can be made from its value, so `name` can spell out a value
+  that the same observation withholds.
+- `windows`, `tabs`, and `navigate` return page titles and URLs.
+- Screenshots are not masked. They show whatever is on screen.
+
+The rule for secure fields recognizes them by role, and only macOS reports such a role.
+On Windows and Linux a password field is withheld only when its name, description, or
+identifier says what it is, or when its text matches a pattern.
+
 ## Script repeatable work
 
 A useful sequence can become a short script against the `axon-cmd` SDK, in Python or TypeScript. You can read it, change it, keep it in version control, and run it again. See [From a program](embedding.md#from-a-program).
@@ -166,23 +183,6 @@ structured identifiers, Luhn-valid cards, and known token shapes as
 `<redacted: financial-data>`. Numeric `AXValue` strings on position controls such
 as scroll bars, sliders, and value indicators are excluded from card detection;
 their digits describe control state rather than financial data.
-
-#### What is not withheld
-
-The rules do not reach every place text can appear. In 0.5.0 these return it as it is:
-
-- `wait_for_value` returns the text that matched and the element's last observed text.
-- `type` returns the text it read back from the field.
-- `find`, `wait_for_value`, and action results carry the title of the element they
-  resolved, and of any other candidates.
-- An element's semantic name can be made from its value, so `name` can spell out a value
-  that the same observation withholds.
-- `windows`, `tabs`, and `navigate` return page titles and URLs.
-- Screenshots are not masked. They show whatever is on screen.
-
-The rule for secure fields recognizes them by role, and only macOS reports such a role.
-On Windows and Linux a password field is withheld only when its name, description, or
-identifier says what it is, or when its text matches a pattern.
 
 On macOS an application observation carries the application's menu bars beside its
 windows, as `app.menuBars`, whether or not a window is open. They are not windows and
