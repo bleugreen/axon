@@ -144,8 +144,7 @@ pub(crate) fn redacted_label<'a>(
         .find(|field| meaningful(field(node)).is_some())
         .and_then(|field| field(redacted))
         .or_else(|| {
-            (status_item(node) && !redacted_app_name.trim().is_empty())
-                .then_some(redacted_app_name)
+            (status_item(node) && !redacted_app_name.trim().is_empty()).then_some(redacted_app_name)
         })
         .or(redacted.identifier.as_deref())
         .map(str::trim)

@@ -145,10 +145,8 @@ pub fn classify_semantic_diff(
         return Ok(DiffClassification::ThresholdExceeded);
     }
 
-    let baseline_redacted = redact_snapshot(&render_semantic_names(
-        baseline_snapshot,
-        baseline_names,
-    ));
+    let baseline_redacted =
+        redact_snapshot(&render_semantic_names(baseline_snapshot, baseline_names));
     let fresh_redacted = redact_snapshot(&render_semantic_names(fresh_snapshot, fresh_names));
     let baseline_nodes = preorder(&baseline_redacted);
     let fresh_nodes = preorder(&fresh_redacted);
@@ -509,14 +507,8 @@ mod tests {
 
     #[test]
     fn a_change_between_two_withheld_values_is_still_a_change() {
-        let before = snapshot(
-            "s1",
-            vec![field("AXTextField", "API key", Some("hunter2"))],
-        );
-        let after = snapshot(
-            "s2",
-            vec![field("AXTextField", "API key", Some("hunter3"))],
-        );
+        let before = snapshot("s1", vec![field("AXTextField", "API key", Some("hunter2"))]);
+        let after = snapshot("s2", vec![field("AXTextField", "API key", Some("hunter3"))]);
         let changed = diff(&before, &after).changed;
         assert_eq!(changed.len(), 1);
         assert_eq!(changed[0].from, CREDENTIAL);
