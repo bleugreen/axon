@@ -75,7 +75,6 @@ CANDIDATE_VERSION = "0.4.0"
 BACKEND = "rust-axon-mac"
 MANAGED_KEY = "AXON_DAEMON_MANAGED_BY_LAUNCHD"
 MENU_RELATIVE = "Contents/Library/Applications/Axon Menu.app"
-EDITOR_RELATIVE = "Contents/Library/Applications/Axon Editor.app"
 CLI_RELATIVE = "Contents/Resources/bin/axon"
 
 BENCH = HOME / "AxonBench/axn125"
@@ -770,9 +769,6 @@ def identities(state):
     for key in ("candidate", "installed", "prodBundle"):
         if state.get(key):
             names.append(str(state[key]))
-            editor = bundle_identifier(pathlib.Path(state[key]) / EDITOR_RELATIVE)
-            if editor and editor not in names:
-                names.append(editor)
     return names
 
 
@@ -1143,8 +1139,7 @@ def probe_recording(state):
     centres = {key: value for key, value in state.get("calcCentres", {}).items() if value and key in ("3", "4", "+", "=")}
     pause(f"A recording is running on the candidate ({QUAL_SOCKET}). With the hand tool only, click Calculator's "
           f"3, +, 4, = (for example `{HAND} click X Y`). The candidate reported these centres in screen points: "
-          f"{centres}. No type or key. If the candidate's editor opens a review window when the recording stops, "
-          f"that is its menu reacting; leave it.")
+          f"{centres}. No type or key.")
     stopped = rpc(QUAL_SOCKET, "recording.stop", {}, timeout=30)
     result = stopped.get("result") or {}
     script = result.get("script") or ""
@@ -1458,31 +1453,6 @@ def rollback_production(state):
             menuJob=job(PROD_MENU))
 
 
-def b5_menu_recording(state):
-    ensure_calculator(state)
-    pause("Click the Axon menu bar item, choose Start Recording..., pick Calculator in the picker, then click "
-          f"three Calculator buttons with the hand tool ({HAND} click X Y). Leave it recording.")
-    status = rpc(PROD_SOCKET, "recording.status").get("result") or {}
-    pause("Now choose Stop Recording... in the Axon menu.")
-    stopped = wait_for(lambda: (now := rpc(PROD_SOCKET, "recording.status").get("result")) and not now.get("recording") and now, 30)
-    sleep(3)
-    editors = processes("Axon Editor.app/Contents/MacOS/")
-    review = ask("Did Axon Editor open the recording in review mode?")
-    verdict("B5-menu-recording", status.get("recording") is True and bool(stopped) and review
-            and any(str(state["installed"]) in command for _, command in editors),
-            status=status, editors=editors)
-
-
-def b5_editor(state):
-    pause("In the editor, use record-from-here: pick Calculator in the picker, click one Calculator button with the "
-          "hand tool, then stop.")
-    verdict("B5-editor-record-from-here", ask("Did the new step land in the document at the insertion point?"))
-    pause("Press Run in the editor.")
-    verdict("B5-editor-run", ask("Did the document replay to the end without an error?"))
-    verdict("B5-editor-debugger-disabled", ask("Are the editor's debugger controls disabled, explaining "
-                                              "'Step debugging isn't available with this Axon daemon yet'?"))
-
-
 def registered(pid):
     """Whether LaunchServices lists this daemon process as a running application, which is what
     makes an open of the bundle a reopen event to it rather than a new process."""
@@ -1609,10 +1579,8 @@ def b5_menu_holds_nothing(state):
     verdict("B5-menu-holds-nothing", not held, menuRows=held)
 
 
-def stepB5_shell_and_editor(state):
+def stepB5_shell(state):
     verdict("B5-menu-visible", ask("Click the Axon menu bar item. Does it read the daemon as ready, with no 'not granted' lines?"))
-    b5_menu_recording(state)
-    b5_editor(state)
     b5_quit_and_reopen(state)
     b5_shutdown_and_start(state)
     b5_crash_recovery(state)
@@ -1643,7 +1611,7 @@ def upgrade(state):
         rollback_production(state)
         if not ARGS.dry_run:
             return
-    stepB5_shell_and_editor(state)
+    stepB5_shell(state)
     stepB6_browser_consent(state)
     log("B7-left-on-candidate", installed=str(state.get("installed")), production=production_state())
 

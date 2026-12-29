@@ -66,7 +66,7 @@ Contributor references, design rationale, and historical records remain in [`doc
 
 ## Current Shape
 
-- signed `Axon.app` holding the Rust daemon, its menu bar app, the `.axn` editor, and the bundled `axon` CLI, installed directly or via Homebrew cask
+- signed `Axon.app` holding the Rust daemon, its menu bar app, and the bundled `axon` CLI, installed directly or via Homebrew cask
 - compact app snapshots with per-snapshot handles
 - opt-in embedded screenshots returned as MCP image content
 - scored locator resolution over role, subrole, title, value, description, identifier, actions, window scope, nearby text, frame hints, and ancestors

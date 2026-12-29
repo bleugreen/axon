@@ -6,10 +6,9 @@ On macOS the install is one application, `Axon.app`, containing:
 
 - the Axon daemon, the bundle's main executable at `Contents/MacOS/Axon`. It serves the local socket and is the one process macOS grants Accessibility and Screen Recording to,
 - `Axon Menu.app`, the menu bar app, nested at `Contents/Library/Applications`. It shows the daemon's state and holds no permission of its own,
-- `Axon Editor.app`, for opening and editing `.axn` files, nested beside the menu,
 - `axon`, the command-line and MCP entrypoint, at `Contents/Resources/bin/axon`. `axon mcp` runs the daemon's own MCP facade: it replaces itself with `Contents/MacOS/Axon mcp` from the same bundle, so MCP clients on macOS get the same tool list and result shapes as on Windows and Linux.
 
-One application means the release archive extracts to a single bundle you drag into `/Applications`, replacing any copy already there, and the daemon, the menu, and the editor can never reach different versions.
+One application means the release archive extracts to a single bundle you drag into `/Applications`, replacing any copy already there, and the daemon and the menu can never reach different versions.
 
 ## Install
 
@@ -31,11 +30,13 @@ The installer registers a per-user Task Scheduler entry and both steady-state in
 
 The installers verify the release checksum, install into a permanent versioned directory, register the daemon from that immutable location, and put a stable CLI entry point on `PATH`. Linux maintains `~/.local/lib/axon/current`; Windows maintains `%LOCALAPPDATA%\Axon\current` and the stable command name `axon.exe`. Upgrades repoint these aliases, so external MCP configurations do not retain an older bridge. Pin a release with `AXON_VERSION=0.3.1` on macOS or Linux. In PowerShell, set `$env:AXON_VERSION = '0.3.1'` before running the installer.
 
-On macOS, `Axon.app` and the apps nested inside it are one versioned unit. Axon opens only the editor shipped inside the same bundle with the same version and bundle identities; it never falls back to an older Launch Services registration. If the nested menu is missing, or either nested app is mismatched, reinstall Axon rather than copying applications around by hand.
+On macOS, `Axon.app` and the menu nested inside it are one versioned unit. If the nested menu is missing or mismatched, reinstall Axon rather than copying applications around by hand.
 
 ### Updating
 
-The menu bar's **Check for Updates** performs the update itself on every install that Homebrew does not manage. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across without a new prompt. A release may leave out the editor, but one that includes it must include it at the same version. If any check fails, nothing is replaced and the menu offers both another attempt and the release page.
+The menu bar's **Check for Updates** performs the update itself on every install that Homebrew does not manage. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across without a new prompt. If any check fails, nothing is replaced and the menu offers both another attempt and the release page.
+
+Versions before 0.4.1 cannot update themselves to 0.5.0 or later. Their **Check for Updates** reports that the archive "has no matching nested Axon Editor.app" and changes nothing, because they still look for an editor that Axon no longer includes. Run the install command above again instead, or replace `Axon.app` with the one from the release page and run `axon start`. The approvals carry across either way.
 
 A Homebrew-managed install still updates through `brew upgrade --cask bleugreen/tap/axon`, which the menu item runs for you.
 
@@ -192,8 +193,7 @@ bundle's `Contents/Resources/bin/axon daemon install` by hand, and it keeps both
 because the grants follow the bundle identifier rather than the path.
 
 The menu also says **Login item points at ...** when the copy launchd starts at login is not the
-copy the menu belongs to, and names a leftover standalone `Axon Editor.app` from before the editor
-shipped nested.
+copy the menu belongs to.
 
 **Incompatible daemon at ...** means the daemon answering does not speak the menu's contract. A
 daemon from before 0.4.0 publishes no contract at all, so this is what a 0.4.0 menu shows over a

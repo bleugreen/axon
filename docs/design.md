@@ -84,8 +84,6 @@ Depth and child limits apply at different layers. `childDepth` is a capture-mode
 
 Locator consumers do not reuse a previously displayed observation. `AXLiveLocatorResolver.resolve(app:locator:scrollToVisible:)`, used by `find` and locator-targeted primitive actions, first tries a live fast path: cached elements, host predicate search, and bounded descendant scans inside narrowed scopes. If those fail, `AXLiveLocatorResolver.captureSnapshot(app:)` calls `AXFullTreeCapturer.capture(app:screenshot:)` and runs `LocatorResolver` over that fresh snapshot. The `run` command uses the same long-lived resolver through `CommandRouter.batchSnapshotProvider`, so debug pause snapshots and changed-fact verification also capture fresh app state with `AXFullTreeCapturer` rather than relying on an earlier `look` tree.
 
-The editor AX tree sidebar currently participates in this same shipped pipeline. `AXTreeInspector.FullAXTreeReader` sends a JSON-RPC `look` request with `target` and `tree: true`, so its primary tree is whatever `CommandRouter` and `AXFullTreeCapturer` return for an app snapshot. Its acted-on-target cue sends `find`, which goes through `AXLiveLocatorResolver`. The open design issue `docs/issues/2026-05-17-live-ax-inspector-sidebar.md` deliberately calls this out as not yet being the future live inspector architecture.
-
 `SnapshotObservationFormatter` is not a capturer. It renders captured snapshot JSON and children-page JSON into the observation DSL used by MCP and the CLI. `MCPRouter` applies MCP defaults for `look`, routes app snapshots, app lists, and handle-child pages through the formatter unless `format: "debug"` is requested, and the CLI `look` command uses the same formatter for non-JSON output.
 
 Full app observations request a screenshot by default. App lists, `look(since:)` change checks, and semantic-target child pages do not, because those shapes either precede an observation or refine one the caller already holds. `screenshot: false` and `--no-screenshot` opt a full observation out. Every backend applies the shared axon-core image budget before transport: PNG, lossless, with the long edge bounded to 1280 pixels and no upscaling. Capture unavailability does not discard an accessibility observation; the image field stays absent and `screenshotUnavailable` carries a stable machine-readable code plus the backend reason.
@@ -243,7 +241,7 @@ The implementation path was Swift first:
 - good fit for a long-running macOS service
 - simpler permission and app lifecycle integration than Python
 
-Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, the runner, and recording are implemented once. Swift remains the language of the macOS clients: the CLI, the menu bar app, and the editor.
+Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, the runner, and recording are implemented once. Swift remains the language of the macOS clients: the CLI and the menu bar app.
 
 The daemon uses `ApplicationServices` directly. Direct `ApplicationServices` is more verbose than AXSwift, but the extra work is bounded: the hardest parts are still tree modeling, locator resolution, daemon lifecycle, screenshots, and action verification.
 
