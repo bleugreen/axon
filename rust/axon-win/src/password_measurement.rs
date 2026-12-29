@@ -126,33 +126,19 @@ fn what_password_controls_return() {
         }
     });
     let (hwnd, window_thread) = rx.recv().unwrap();
-    report(&mut state, "Win32 EDIT (ES_PASSWORD, then ordinary)", hwnd);
+    let mut after = None;
+    while let Ok(edit) =
+        unsafe { FindWindowExW(Some(HWND(hwnd as *mut c_void)), after, w!("EDIT"), None) }
+    {
+        after = Some(edit);
+        report(
+            &mut state,
+            "Win32 EDIT (ES_PASSWORD first, then ordinary)",
+            edit.0 as isize,
+        );
+    }
     unsafe { PostThreadMessageW(window_thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.unwrap();
     window.join().unwrap();
-
-    // The same two controls, hosted by Windows Forms, whose text boxes are Win32 edits.
-    let script = "Add-Type -AssemblyName System.Windows.Forms; \
-        $f = New-Object Windows.Forms.Form; $f.Text = 'axn316forms'; \
-        $p = New-Object Windows.Forms.TextBox; $p.UseSystemPasswordChar = $true; $p.Text = 'plainzebra'; \
-        $t = New-Object Windows.Forms.TextBox; $t.Text = 'plainzebra'; $t.Top = 40; \
-        $f.Controls.Add($p); $f.Controls.Add($t); $f.Show(); \
-        [Console]::Out.WriteLine(\"hwnd=$($f.Handle.ToInt64())\"); [Console]::Out.Flush(); \
-        [Windows.Forms.Application]::Run($f)";
-    let mut child = Process::new("powershell.exe")
-        .args(["-NoProfile", "-STA", "-Command", script])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap();
-    let hwnd = BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .map_while(Result::ok)
-        .find_map(|line| line.trim().strip_prefix("hwnd=")?.parse::<isize>().ok());
-    if let Some(hwnd) = hwnd {
-        report(&mut state, "Win32 through Windows Forms", hwnd);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 
     for (shell, what) in [
         ("powershell.exe", "WPF on .NET Framework"),

@@ -639,7 +639,8 @@ mod password_tests {
     /// A dialog holding a password edit above an ordinary one, neither with any label, served from
     /// its own thread until dropped.
     struct EditDialog {
-        window: isize,
+        password: isize,
+        ordinary: isize,
         thread_id: u32,
         thread: Option<thread::JoinHandle<()>>,
     }
@@ -671,18 +672,21 @@ mod password_tests {
                 let dialog = create(w!("#32770"), w!("Dialog"), WS_OVERLAPPEDWINDOW, 0, None);
                 let child = WS_CHILD | WS_VISIBLE;
                 let password = child | WINDOW_STYLE(ES_PASSWORD as u32);
-                create(w!("EDIT"), text, password, 10, Some(dialog));
-                create(w!("EDIT"), text, child, 50, Some(dialog));
-                tx.send((dialog.0 as isize, unsafe { GetCurrentThreadId() }))
-                    .expect("the test waits for the dialog");
+                let password = create(w!("EDIT"), text, password, 10, Some(dialog));
+                let ordinary = create(w!("EDIT"), text, child, 50, Some(dialog));
+                tx.send((password.0 as isize, ordinary.0 as isize, unsafe {
+                    GetCurrentThreadId()
+                }))
+                .expect("the test waits for the dialog");
                 let mut message = MSG::default();
                 while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
                     unsafe { DispatchMessageW(&message) };
                 }
             });
-            let (window, thread_id) = rx.recv().expect("the dialog opens");
+            let (password, ordinary, thread_id) = rx.recv().expect("the dialog opens");
             Self {
-                window,
+                password,
+                ordinary,
                 thread_id,
                 thread: Some(thread),
             }
@@ -699,34 +703,31 @@ mod password_tests {
 
     #[test]
     fn a_captured_password_edit_is_marked_and_withheld_without_a_label() {
-        fn edits(node: &mut Node) -> Vec<&mut Node> {
-            if node.role == "Edit" {
-                return vec![node];
-            }
-            node.children.iter_mut().flat_map(edits).collect()
-        }
-
         let dialog = EditDialog::open(w!("plainzebra"));
         let mut state = UiaState::new(|_| {}).expect("UI Automation starts");
         let cache = state.capture_cache_request().unwrap();
-        let element = unsafe {
+        // Each edit is reached by its own handle because UI Automation does not walk from a window to
+        // its child windows in a session without a desktop, which is where the checks run.
+        let mut capture = |window: isize| {
+            let element = unsafe {
+                state
+                    .automation
+                    .ElementFromHandleBuildCache(HWND(window as *mut c_void), &cache)
+            }
+            .expect("UI Automation reaches the edit");
             state
-                .automation
-                .ElementFromHandleBuildCache(HWND(dialog.window as *mut c_void), &cache)
-        }
-        .expect("UI Automation reaches the dialog");
-        let mut root = state
-            .capture_node(&element, &cache, 0, MAX_DEPTH, &mut 0)
-            .expect("the dialog captures");
-
-        let mut fields = edits(&mut root);
-        assert_eq!(fields.len(), 2);
-        fields.sort_by_key(|field| field.frame.map(|frame| frame.y as i64));
-        assert_eq!(fields[0].subrole.as_deref(), Some(UIA_PASSWORD_SUBROLE));
-        assert_eq!(fields[1].subrole, None);
-        assert_eq!(fields[1].value.as_deref(), Some("plainzebra"));
+                .capture_node(&element, &cache, 0, MAX_DEPTH, &mut 0)
+                .expect("the edit captures")
+        };
+        let mut password = capture(dialog.password);
+        let ordinary = capture(dialog.ordinary);
+        assert_eq!(password.role, "Edit");
+        assert_eq!(password.subrole.as_deref(), Some(UIA_PASSWORD_SUBROLE));
+        assert_eq!(ordinary.role, "Edit");
+        assert_eq!(ordinary.subrole, None);
+        assert_eq!(ordinary.value.as_deref(), Some("plainzebra"));
         // Windows may refuse or mask this value, so the text the mark has to withhold is put there.
-        fields[0].value = Some("swordfish".into());
+        password.value = Some("swordfish".into());
 
         let answer = format_snapshot(
             &Snapshot::new(Application {
@@ -734,7 +735,9 @@ mod password_tests {
                 name: "Dialog".into(),
                 identifier: None,
                 menu_bars: vec![],
-                windows: vec![Window { title: None, root }],
+                windows: [password, ordinary]
+                    .map(|root| Window { title: None, root })
+                    .to_vec(),
             }),
             &LookDisplayOptions {
                 depth: None,
