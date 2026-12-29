@@ -8,7 +8,7 @@ use axon_core::{
     AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
     ChildPageCapture, ChildPageRequest, Key, KeyboardIntent, Modifier, Node, Observation,
     PlatformBackend, RecognizedText, Rect, Screenshot, Snapshot, SnapshotHandle,
-    TextRecognitionProvider, Window,
+    TextRecognitionProvider, UIA_PASSWORD_SUBROLE, Window,
 };
 use serde::Serialize;
 
@@ -47,12 +47,12 @@ use windows::{
                 IUIAutomationStructureChangedEventHandler_Impl, IUIAutomationValuePattern,
                 ScrollAmount, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement,
                 ScrollAmount_SmallIncrement, StructureChangeType, TreeScope_Children,
-                TreeScope_Descendants, TreeScope_Element, UIA_AutomationIdPropertyId,
+                TreeScope_Descendants, TreeScope_Element, UIA_AutomationIdPropertyId, UIA_CONTROLTYPE_ID,
                 UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
                 UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
                 UIA_CustomControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
                 UIA_GroupControlTypeId, UIA_HelpTextPropertyId, UIA_HyperlinkControlTypeId,
-                UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_ListControlTypeId,
+                UIA_ImageControlTypeId, UIA_InvokePatternId, UIA_IsPasswordPropertyId, UIA_ListControlTypeId,
                 UIA_ListItemControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
                 UIA_NamePropertyId, UIA_PaneControlTypeId, UIA_ProgressBarControlTypeId,
                 UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_ScrollItemPatternId,
@@ -79,7 +79,7 @@ use windows::{
             },
         },
     },
-    core::{BSTR, Interface, Ref, Result as WinResult, implement},
+    core::{BOOL, BSTR, Interface, Ref, Result as WinResult, implement},
 };
 
 const MAX_DEPTH: usize = 18;
@@ -842,6 +842,19 @@ impl Drop for WindowsBackend {
     }
 }
 
+/// Marks an element whose `IsPassword` property is set.
+///
+/// An edit control whose property cannot be read is taken for a password. Any other element is not,
+/// so that one failed read cannot withhold what is inside a container.
+fn password_subrole(
+    control_type: UIA_CONTROLTYPE_ID,
+    is_password: WinResult<BOOL>,
+) -> Option<String> {
+    is_password
+        .map_or(control_type == UIA_EditControlTypeId, bool::from)
+        .then(|| UIA_PASSWORD_SUBROLE.to_owned())
+}
+
 fn immediate_node(e: &IUIAutomationElement) -> Result<Node, BackendError> {
     let ct = unsafe { e.CurrentControlType() }.map_err(|e| operation("read hit ControlType", e))?;
     let text = |value: windows::core::Result<BSTR>| {
@@ -851,7 +864,7 @@ fn immediate_node(e: &IUIAutomationElement) -> Result<Node, BackendError> {
     let r = unsafe { e.CurrentBoundingRectangle() }.ok();
     Ok(Node {
         role: control_type_name(ct.0).into(),
-        subrole: None,
+        subrole: password_subrole(ct, unsafe { e.CurrentIsPassword() }),
         name: name.clone(),
         title: name.clone(),
         label: name,
@@ -1452,6 +1465,7 @@ impl UiaState {
                 UIA_AutomationIdPropertyId,
                 UIA_BoundingRectanglePropertyId,
                 UIA_HelpTextPropertyId,
+                UIA_IsPasswordPropertyId,
             ] {
                 cache
                     .AddProperty(property)
@@ -1552,7 +1566,7 @@ impl UiaState {
                 .map(|x| x.to_string());
         Ok(Node {
             role: control_type_name(ct.0).into(),
-            subrole: None,
+            subrole: password_subrole(ct, unsafe { e.CachedIsPassword() }),
             name: name.clone(),
             title: name.clone(),
             label: name,

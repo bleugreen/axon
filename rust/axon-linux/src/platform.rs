@@ -8,7 +8,7 @@ use crate::{
     x11::{X11Session, coordinate},
 };
 use atspi::{
-    CoordType, ObjectRefOwned, State,
+    CoordType, ObjectRefOwned, Role, State,
     proxy::{
         accessible::{AccessibleProxy, ObjectRefExt},
         bus::BusProxy,
@@ -22,7 +22,7 @@ use atspi::{
     },
 };
 use axon_core::{
-    AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
+    ATSPI_PASSWORD_SUBROLE, AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
     ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation, PlatformBackend, Rect,
     Screenshot, Snapshot, SnapshotHandle, Window, reason,
 };
@@ -1626,6 +1626,17 @@ impl Actor {
             )
             .await?;
             let role = timeout("role", proxy.get_role_name()).await?;
+            let password = match role.as_str() {
+                ATSPI_PASSWORD_SUBROLE => true,
+                // GTK 4 names a password entry "text box" and Qt 6 names it "text", as they do an
+                // ordinary one; only the role number tells them apart. It is asked of text entries
+                // alone because one more call to every element slows a browser capture by over 10%.
+                // A text entry that does not answer is taken for a password.
+                "entry" | "text" | "text box" => timeout("role number", proxy.get_role())
+                    .await
+                    .map_or(true, |number| number == Role::PasswordText),
+                _ => false,
+            };
             let name = timeout("name", proxy.name())
                 .await
                 .ok()
@@ -1705,7 +1716,7 @@ impl Actor {
             }
             Ok(Node {
                 role,
-                subrole: None,
+                subrole: password.then(|| ATSPI_PASSWORD_SUBROLE.to_owned()),
                 // AT-SPI publishes one name where this project has both a title and a label.
                 name: name.clone(),
                 title: None,

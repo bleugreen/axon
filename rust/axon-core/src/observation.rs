@@ -92,8 +92,25 @@ fn redact_recursive(
     }
 }
 
+/// The subrole a Windows backend gives an element whose UI Automation `IsPassword` property is set.
+pub const UIA_PASSWORD_SUBROLE: &str = "IsPassword";
+
+/// The subrole a Linux backend gives an element whose AT-SPI role is `PASSWORD_TEXT`, whatever role
+/// name its toolkit publishes.
+pub const ATSPI_PASSWORD_SUBROLE: &str = "password text";
+
+/// Whether a role or subrole is the platform's own mark for a password field. macOS reports
+/// `AXSecureTextField` as the subrole of an ordinary `AXTextField`.
+fn marks_secure_field(role: &str) -> bool {
+    role == UIA_PASSWORD_SUBROLE
+        || role == ATSPI_PASSWORD_SUBROLE
+        || role.to_ascii_lowercase().contains("secure")
+}
+
 #[derive(Clone, Debug, Default)]
 struct DeterministicRedactionContext {
+    /// Whether this element, or one it sits inside, is a password field.
+    secure_field: bool,
     role: Option<String>,
     title: Option<String>,
     label: Option<String>,
@@ -108,6 +125,13 @@ impl DeterministicRedactionContext {
             object.get(key).and_then(Value::as_str).map(str::to_owned)
         }
         Self {
+            secure_field: inherited.secure_field
+                || ["role", "subrole"].into_iter().any(|key| {
+                    object
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(marks_secure_field)
+                }),
             role: string(object, "role").or_else(|| inherited.role.clone()),
             title: string(object, "title").or_else(|| inherited.title.clone()),
             label: string(object, "label").or_else(|| inherited.label.clone()),
@@ -123,10 +147,7 @@ fn deterministic_tag(
     value: &str,
     context: &DeterministicRedactionContext,
 ) -> Option<&'static str> {
-    let secret_role = field == "value"
-        && context.role.as_deref().is_some_and(|role| {
-            role == "AXSecureTextField" || role.to_ascii_lowercase().contains("secure")
-        });
+    let secret_role = field == "value" && context.secure_field;
     let secret_label = field == "value"
         && [
             context.title.as_deref(),
