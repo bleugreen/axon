@@ -68,10 +68,16 @@ struct Draft {
     candidate_label: Option<String>,
 }
 impl Draft {
-    fn needs_withheld_text(&self) -> bool {
+    fn name_holds_placeholder(&self) -> bool {
         self.segments
             .iter()
             .any(|segment| segment.contains(PLACEHOLDER))
+    }
+    fn holds_placeholder(&self) -> bool {
+        self.lineage
+            .iter()
+            .chain(&self.identifier)
+            .any(|text| text.contains(PLACEHOLDER))
     }
 }
 
@@ -85,7 +91,7 @@ struct Lineage {
 /// What a draft holds where an element's text is withheld.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Withheld {
-    /// A placeholder no other element shares, so that nothing depends on what the text says.
+    /// A placeholder no other element shares, so that it collides with nothing.
     Placeholder,
     /// The text that is shown, or failing that the element's role.
     Omitted,
@@ -93,17 +99,16 @@ enum Withheld {
 /// Starts a placeholder. No slug can contain it.
 const PLACEHOLDER: char = '\0';
 
-/// A draft for every nameable element of `snapshot`, whose redaction is `redacted`.
-fn drafts(snapshot: &Snapshot, redacted: &Snapshot, withheld: Withheld) -> Vec<Draft> {
+/// A draft for every nameable element of `redacted`.
+fn drafts(redacted: &Snapshot, withheld: Withheld) -> Vec<Draft> {
     let mut drafts = Vec::new();
     let mut index = 0;
-    for ((root, _), (redacted_root, _)) in snapshot.app.roots().zip(redacted.app.roots()) {
+    for (root, _) in redacted.app.roots() {
         collect(
             root,
-            redacted_root,
             None,
             &Lineage::default(),
-            (&snapshot.app.name, &redacted.app.name),
+            &redacted.app.name,
             withheld,
             &mut index,
             &mut drafts,
@@ -116,26 +121,28 @@ fn drafts(snapshot: &Snapshot, redacted: &Snapshot, withheld: Withheld) -> Vec<D
 pub struct SemanticNameDeriver;
 impl SemanticNameDeriver {
     pub fn derive(snapshot: &Snapshot) -> Vec<SemanticElementName> {
-        Self::derive_redacted(snapshot, &crate::redact_snapshot(snapshot))
+        Self::derive_redacted(&crate::redact_snapshot(snapshot))
     }
 
-    /// Names `snapshot`, whose redaction is `redacted`.
+    /// Names the elements of a snapshot that has been redacted.
+    ///
+    /// Only the redacted snapshot is taken, so no name can change with what a withheld text says.
+    /// That would both reveal the text and lose a target when it changes.
     ///
     /// The names are first settled with a placeholder for each withheld text, and every name that
-    /// needs no placeholder is kept. The rest are derived again without the withheld text and
-    /// fitted around those. No name can then change with what a withheld text says, which would
-    /// both reveal it and lose a target when it changes.
-    fn derive_redacted(snapshot: &Snapshot, redacted: &Snapshot) -> Vec<SemanticElementName> {
-        let mut drafts = self::drafts(snapshot, redacted, Withheld::Placeholder);
+    /// needs no placeholder is kept. The rest are derived again from the text that is shown and
+    /// fitted around those.
+    fn derive_redacted(redacted: &Snapshot) -> Vec<SemanticElementName> {
+        let mut drafts = self::drafts(redacted, Withheld::Placeholder);
         disambiguate(&mut drafts, &HashSet::new());
-        if snapshot != redacted {
+        if drafts.iter().any(Draft::holds_placeholder) {
             let mut settled: HashMap<_, _> = drafts
                 .into_iter()
-                .filter(|draft| !draft.needs_withheld_text())
+                .filter(|draft| !draft.name_holds_placeholder())
                 .map(|draft| (draft.index, (draft.segments, draft.disambiguation)))
                 .collect();
             let (kept, mut renamed): (Vec<_>, Vec<_>) =
-                self::drafts(snapshot, redacted, Withheld::Omitted)
+                self::drafts(redacted, Withheld::Omitted)
                     .into_iter()
                     .partition(|draft| settled.contains_key(&draft.index));
             drafts = kept;
@@ -183,11 +190,14 @@ impl SemanticNameDeriver {
     }
 }
 
+fn filled(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+fn is_marker(value: &str) -> bool {
+    value.starts_with("<redacted:")
+}
 fn meaningful(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|v| !v.is_empty() && !v.starts_with("<redacted:"))
-        .map(str::to_owned)
+    filled(value).filter(|v| !is_marker(v)).map(str::to_owned)
 }
 /// The fields an element takes its label from, most preferred first.
 const LABEL_FIELDS: [fn(&crate::Node) -> Option<&str>; 4] = [
@@ -196,20 +206,15 @@ const LABEL_FIELDS: [fn(&crate::Node) -> Option<&str>; 4] = [
     |node| node.value.as_deref(),
     |node| node.description.as_deref(),
 ];
-fn human_label(node: &crate::Node, app_name: &str) -> Option<String> {
+/// The texts an element can take its label from, most preferred first, withheld ones included.
+fn label_texts<'a>(node: &'a crate::Node, app_name: &'a str) -> impl Iterator<Item = &'a str> {
     LABEL_FIELDS
         .iter()
-        .find_map(|field| meaningful(field(node)))
+        .map(move |field| field(node))
         // Many status items carry no text of their own, only an image; the application they
         // belong to is the name a person knows them by.
-        .or_else(|| {
-            status_item(node)
-                .then(|| meaningful(Some(app_name)))
-                .flatten()
-        })
-}
-fn naming_identifier(node: &crate::Node) -> Option<String> {
-    meaningful(node.identifier.as_deref()).filter(|v| !generated(v))
+        .chain([status_item(node).then_some(app_name)])
+        .filter_map(filled)
 }
 fn generated(v: &str) -> bool {
     let b = v.as_bytes();
@@ -261,14 +266,12 @@ fn status_item(node: &crate::Node) -> bool {
     node.role == "AXMenuBarItem" && node.subrole.as_deref() == Some("AXMenuExtra")
 }
 
-/// Drafts a name for `node` and everything beneath it. `redacted` is the same element redacted.
-#[allow(clippy::too_many_arguments)]
+/// Drafts a name for `node` and everything beneath it.
 fn collect(
     node: &crate::Node,
-    redacted: &crate::Node,
     parent_role: Option<&str>,
     above: &Lineage,
-    (app_name, redacted_app_name): (&str, &str),
+    app_name: &str,
     mode: Withheld,
     index: &mut usize,
     out: &mut Vec<Draft>,
@@ -289,26 +292,27 @@ fn collect(
         (above.segments.clone(), above.human.clone())
     };
     let (lineage, human) = (lineage.as_slice(), human.as_slice());
-    let raw_identifier = naming_identifier(node);
-    let raw_label = human_label(node, app_name);
-    let shown_identifier = naming_identifier(redacted);
-    let shown_label = human_label(redacted, redacted_app_name);
-    let identifier_withheld = raw_identifier != shown_identifier;
-    let shown = shown_label.clone().or_else(|| shown_identifier.clone());
-    let withheld = raw_label.clone().or(raw_identifier) != shown;
-    let slug = shown.as_deref().and_then(|v| semantic_slug(v, 32));
+    let any_identifier = filled(node.identifier.as_deref()).filter(|v| !generated(v));
+    let preferred_label = label_texts(node, app_name).next();
+    let shown_label = label_texts(node, app_name).find(|v| !is_marker(v));
+    let withheld = preferred_label.or(any_identifier).is_some_and(is_marker);
+    let shown_identifier = any_identifier.filter(|v| !is_marker(v));
+    let shown = shown_label.or(shown_identifier);
+    let slug = shown.and_then(|v| semantic_slug(v, 32));
     let placeholder = || Some(format!("{PLACEHOLDER}{own}"));
     let (human_label, identifier) = match mode {
-        Withheld::Placeholder if identifier_withheld => (raw_label, placeholder()),
-        Withheld::Placeholder => (raw_label, shown_identifier),
-        Withheld::Omitted => (shown_label, shown_identifier),
+        Withheld::Placeholder if any_identifier.is_some_and(is_marker) => {
+            (preferred_label, placeholder())
+        }
+        Withheld::Placeholder => (preferred_label, shown_identifier.map(str::to_owned)),
+        Withheld::Omitted => (shown_label, shown_identifier.map(str::to_owned)),
     };
     let (raw, leaf) = match mode {
         Withheld::Placeholder if withheld => (Some(role.clone()), placeholder()),
         Withheld::Omitted if withheld && slug.is_none() => {
             (Some(role.clone()), semantic_slug(&role, 32))
         }
-        _ => (shown, slug),
+        _ => (shown.map(str::to_owned), slug),
     };
     let landmark = matches!(
         role.as_str(),
@@ -382,17 +386,8 @@ fn collect(
         segments: next,
         human: next_human,
     };
-    for (child, redacted_child) in node.children.iter().zip(&redacted.children) {
-        collect(
-            child,
-            redacted_child,
-            Some(&node.role),
-            &below,
-            (app_name, redacted_app_name),
-            mode,
-            index,
-            out,
-        );
+    for child in &node.children {
+        collect(child, Some(&node.role), &below, app_name, mode, index, out);
     }
 }
 fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
@@ -865,7 +860,7 @@ impl SemanticNameRegistry {
         }
 
         let redacted = crate::redact_snapshot(snapshot);
-        let names = SemanticNameDeriver::derive_redacted(snapshot, &redacted);
+        let names = SemanticNameDeriver::derive_redacted(&redacted);
         let shown = crate::diff::preorder(&redacted);
         let mut contexts = Vec::new();
         for (root, title) in snapshot.app.roots() {
@@ -1553,6 +1548,8 @@ mod tests {
                     button("Share", Some(&format!("{secret} ada@example.com"))),
                     button("Share", Some("other-ada-example-com")),
                     button("Share", None),
+                    button("Copy", None),
+                    described("Copy", text("AXSecureTextField", secret)),
                 ],
             );
             SemanticNameDeriver::derive(&observed)
@@ -1576,6 +1573,8 @@ mod tests {
                 "main/share-button",
                 "main/share-other-ada-example-com",
                 "main/share",
+                "main/copy",
+                "main/copy-AXSecureTextField",
             ]
         );
         for secret in [
@@ -1584,6 +1583,8 @@ mod tests {
             "Main",
             "AXSecureTextField",
             "other",
+            "Copy",
+            " ",
             "\u{2022}\u{2022}\u{2022}",
         ] {
             assert_eq!(names(secret), expected, "{secret}");
