@@ -63,8 +63,9 @@ fi
 # Leading zeros are refused because the editor rule below compares the version as text.
 release_version() {
   case "$1" in
-    *[!0-9A-Za-z.-]* | *-) return 1 ;;
+    *[!0-9A-Za-z.-]*) return 1 ;;
   esac
+  [ -n "${1#*-}" ] || return 1 # a hyphen with no pre-release after it
   case ".${1%%-*}" in
     *[!0-9.]* | *..* | *. | *.0[0-9]* | .*.*.*.*) return 1 ;;
     .*.*.*) return 0 ;;

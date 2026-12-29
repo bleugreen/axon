@@ -186,7 +186,7 @@ class InstallScript(unittest.TestCase):
         self.assert_refused(self.install(), "invalid version 'nightly'")
 
     def test_only_releases_from_0_5_0_onward_may_omit_the_editor(self):
-        required = ["0.3.1", "0.4.0", "0.4.1", "0.4.10", "0.4.1-rc.1", "0.5.0-rc.1", "0.5.0-alpha-2"]
+        required = ["0.3.1", "0.4.0", "0.4.1", "0.4.10", "0.4.1-rc.1", "0.5.0-rc.1", "0.5.0-alpha-2", "0.5.0-rc-"]
         optional = ["0.5.0", "0.5.1-rc.1", "0.5.1", "0.10.0", "0.40.0", "1.0.0-rc.1", "1.0.0", "10.4.1"]
         for version in required + optional:
             for pin in (version, f"v{version}"):
@@ -200,7 +200,7 @@ class InstallScript(unittest.TestCase):
                         self.assert_installed(result, version)
 
     def test_both_published_layouts_install_and_are_not_downloaded_twice(self):
-        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0-rc.1", NESTED), ("0.5.0", None)):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0-rc.1", NESTED), ("0.5.0-rc-", NESTED), ("0.5.0", None)):
             with self.subTest(version=version):
                 self.reset()
                 self.publish_macos(version, macos_tree(version, editor))
