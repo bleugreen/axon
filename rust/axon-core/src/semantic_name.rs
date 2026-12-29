@@ -62,51 +62,90 @@ struct Draft {
     identifier: Option<String>,
     lineage: Vec<String>,
     human: Vec<bool>,
+    /// For each segment of `lineage`, whether withheld text decided it.
+    withheld: Vec<bool>,
+    identifier_withheld: bool,
     segments: Vec<String>,
-    /// Whether withheld text was left out of the name, so it gives way to names that lost nothing.
-    yields: bool,
     collision_free: bool,
     disambiguation: Option<String>,
     candidate_label: Option<String>,
 }
+impl Draft {
+    /// Whether withheld text decided any part of the name as it stands.
+    fn uses_withheld_text(&self) -> bool {
+        self.withheld
+            .iter()
+            .rev()
+            .take(self.segments.len())
+            .any(|withheld| *withheld)
+            || (self.identifier_withheld && self.disambiguation.as_deref() == Some("identifier"))
+    }
+}
 
-/// The segments above an element, each with whether a person would recognise it.
+/// The segments above an element, each with whether a person would recognise it and whether
+/// withheld text decided it.
 #[derive(Clone, Default)]
 struct Lineage {
     segments: Vec<String>,
     human: Vec<bool>,
-    /// Whether any segment stands in for withheld text.
-    yields: bool,
+    withheld: Vec<bool>,
+}
+
+/// A draft for every nameable element of `snapshot`. `other` is the same tree on the other side
+/// of redaction, and tells which text is withheld.
+fn drafts(snapshot: &Snapshot, other: &Snapshot, role_stands_in: bool) -> Vec<Draft> {
+    let mut drafts = Vec::new();
+    let mut index = 0;
+    for ((root, _), (other_root, _)) in snapshot.app.roots().zip(other.app.roots()) {
+        collect(
+            root,
+            other_root,
+            None,
+            &Lineage::default(),
+            (&snapshot.app.name, &other.app.name),
+            role_stands_in,
+            &mut index,
+            &mut drafts,
+        );
+    }
+    drafts
 }
 
 /// Derives names from the text a full look of the snapshot shows, never from text it withholds.
 pub struct SemanticNameDeriver;
 impl SemanticNameDeriver {
     pub fn derive(snapshot: &Snapshot) -> Vec<SemanticElementName> {
-        let redacted = crate::redact_snapshot(snapshot);
-        let mut drafts = Vec::new();
-        let mut index = 0;
-        for ((root, _), (redacted_root, _)) in snapshot.app.roots().zip(redacted.app.roots()) {
-            collect(
-                root,
-                redacted_root,
-                None,
-                &Lineage::default(),
-                (&snapshot.app.name, &redacted.app.name),
-                &mut index,
-                &mut drafts,
-            );
-        }
-        // Names that lost withheld text are settled last and around the others, so that no other
-        // element is renamed to make room for them.
-        let (mut yielding, mut drafts): (Vec<_>, Vec<_>) =
-            drafts.into_iter().partition(|draft| draft.yields);
+        Self::derive_redacted(snapshot, &crate::redact_snapshot(snapshot))
+    }
+
+    /// Names `snapshot`, whose redaction is `redacted`.
+    ///
+    /// The names are first settled as though nothing were withheld, and every name that withheld
+    /// text had no part in is kept. The rest are derived again from the redacted text and fitted
+    /// around those, so withholding one element's text never renames another.
+    fn derive_redacted(snapshot: &Snapshot, redacted: &Snapshot) -> Vec<SemanticElementName> {
+        let mut drafts = self::drafts(snapshot, redacted, false);
         disambiguate(&mut drafts, &HashSet::new());
-        let taken = groups(&drafts).into_keys().collect();
-        disambiguate(&mut yielding, &taken);
-        number_collisions(&mut yielding, &taken);
-        drafts.append(&mut yielding);
-        drafts.sort_by_key(|draft| draft.index);
+        if snapshot != redacted {
+            let mut settled: HashMap<_, _> = drafts
+                .into_iter()
+                .filter(|draft| !draft.uses_withheld_text())
+                .map(|draft| (draft.index, (draft.segments, draft.disambiguation)))
+                .collect();
+            let (kept, mut renamed): (Vec<_>, Vec<_>) = self::drafts(redacted, snapshot, true)
+                .into_iter()
+                .partition(|draft| settled.contains_key(&draft.index));
+            drafts = kept;
+            for draft in &mut drafts {
+                (draft.segments, draft.disambiguation) =
+                    settled.remove(&draft.index).expect("kept drafts are settled");
+            }
+            let taken = groups(&drafts).into_keys().collect();
+            disambiguate(&mut renamed, &taken);
+            number_collisions(&mut renamed, &taken);
+            drafts.append(&mut renamed);
+            drafts.sort_by_key(|draft| draft.index);
+        }
         report_ambiguity(&mut drafts);
         drafts
             .into_iter()
@@ -218,14 +257,17 @@ fn status_item(node: &crate::Node) -> bool {
     node.role == "AXMenuBarItem" && node.subrole.as_deref() == Some("AXMenuExtra")
 }
 
-/// Names `redacted` and everything beneath it. `node` is the same element before redaction, and
-/// only tells whether the text it would have been named from is withheld.
+/// Drafts a name for `node` and everything beneath it. `other` is the same element on the other
+/// side of redaction. With `role_stands_in`, an element whose naming text is withheld and that has
+/// no other is named by its role, so that it can still be targeted.
+#[allow(clippy::too_many_arguments)]
 fn collect(
     node: &crate::Node,
-    redacted: &crate::Node,
+    other: &crate::Node,
     parent_role: Option<&str>,
     above: &Lineage,
-    (app_name, redacted_app_name): (&str, &str),
+    (app_name, other_app_name): (&str, &str),
+    role_stands_in: bool,
     index: &mut usize,
     out: &mut Vec<Draft>,
 ) {
@@ -239,24 +281,27 @@ fn collect(
     // Deck's status item and its application menu are both "Stream Deck"). A status item that is
     // the root of a child page keeps page-relative naming like any other paged node.
     let on_status_bar = status && parent_role == Some("AXMenuBar");
-    let (lineage, human) = if on_status_bar {
-        (vec!["status".to_owned()], vec![true])
+    let (lineage, human, withheld_above) = if on_status_bar {
+        (vec!["status".to_owned()], vec![true], vec![false])
     } else {
-        (above.segments.clone(), above.human.clone())
+        (
+            above.segments.clone(),
+            above.human.clone(),
+            above.withheld.clone(),
+        )
     };
     let (lineage, human) = (lineage.as_slice(), human.as_slice());
-    let identifier = naming_identifier(redacted);
-    let human_label = human_label(redacted, redacted_app_name);
-    let shown = human_label.clone().or_else(|| identifier.clone());
-    let withheld = shown != self::human_label(node, app_name).or_else(|| naming_identifier(node));
-    let yields = withheld || (above.yields && !on_status_bar);
-    let slug = shown.as_deref().and_then(|v| semantic_slug(v, 32));
-    // An element that was named from withheld text and has no other text is named by its role, so
-    // that it can still be targeted.
-    let (raw, leaf) = if withheld && slug.is_none() {
+    let identifier = naming_identifier(node);
+    let other_identifier = naming_identifier(other);
+    let identifier_withheld = identifier != other_identifier;
+    let human_label = human_label(node, app_name);
+    let text = human_label.clone().or_else(|| identifier.clone());
+    let withheld = text != self::human_label(other, other_app_name).or(other_identifier);
+    let slug = text.as_deref().and_then(|v| semantic_slug(v, 32));
+    let (raw, leaf) = if role_stands_in && withheld && slug.is_none() {
         (Some(role.clone()), semantic_slug(&role, 32))
     } else {
-        (shown, slug)
+        (text, slug)
     };
     let landmark = matches!(
         role.as_str(),
@@ -268,6 +313,10 @@ fn collect(
         .clone()
         .map(|s| append_distinct(lineage.to_vec(), s))
         .unwrap_or_else(|| lineage.to_vec());
+    let mut next_withheld = withheld_above.clone();
+    if next.len() > lineage.len() {
+        next_withheld.push(withheld && leaf.is_some());
+    }
     let next_human = segment
         .map(|s| {
             if lineage.last() == Some(&s) {
@@ -281,16 +330,20 @@ fn collect(
         .unwrap_or_else(|| human.to_vec());
     // A menu bar restarts the lineage at `menu`, so its items are named `menu/<bar item>/<item>`
     // whatever the root above it: the vocabulary the Swift daemon named menus with.
-    let (next, next_human) = if role_keeps_lineage(&node.role) {
-        (next, next_human)
+    let (next, next_human, next_withheld) = if role == "AXMenuBar" {
+        (vec!["menu".to_owned()], vec![true], vec![false])
     } else {
-        (vec!["menu".to_owned()], vec![true])
+        (next, next_human, next_withheld)
     };
     // The namespace and the status item are two segments even when they are spelled alike: a
     // status item called "Status" must not fold into `status` and leave its items unqualified.
-    let (next, next_human) = match (on_status_bar, &leaf) {
-        (true, Some(leaf)) => (vec!["status".to_owned(), leaf.clone()], vec![true, true]),
-        _ => (next, next_human),
+    let (next, next_human, next_withheld) = match (on_status_bar, &leaf) {
+        (true, Some(leaf)) => (
+            vec!["status".to_owned(), leaf.clone()],
+            vec![true, true],
+            vec![false, withheld],
+        ),
+        _ => (next, next_human, next_withheld),
     };
     if let (Some(label), Some(leaf)) = (raw, leaf)
         && !matches!(
@@ -320,8 +373,13 @@ fn collect(
                 h.push(human_label.is_some());
                 h
             },
+            withheld: {
+                let mut w = withheld_above;
+                w.push(withheld);
+                w
+            },
+            identifier_withheld,
             segments,
-            yields,
             collision_free: true,
             disambiguation: None,
             candidate_label: None,
@@ -330,23 +388,20 @@ fn collect(
     let below = Lineage {
         segments: next,
         human: next_human,
-        // A menu bar restarted the lineage, so nothing withheld above it is left out of it.
-        yields: yields && role_keeps_lineage(&node.role),
+        withheld: next_withheld,
     };
-    for (child, redacted_child) in node.children.iter().zip(&redacted.children) {
+    for (child, other_child) in node.children.iter().zip(&other.children) {
         collect(
             child,
-            redacted_child,
+            other_child,
             Some(&node.role),
             &below,
-            (app_name, redacted_app_name),
+            (app_name, other_app_name),
+            role_stands_in,
             index,
             out,
         );
     }
-}
-fn role_keeps_lineage(role: &str) -> bool {
-    role != "AXMenuBar"
 }
 fn groups(d: &[Draft]) -> HashMap<String, Vec<usize>> {
     let mut g = HashMap::new();
@@ -811,7 +866,9 @@ impl SemanticNameRegistry {
             self.order.retain(|key| self.processes.contains_key(key));
         }
 
-        let names = SemanticNameDeriver::derive(snapshot);
+        let redacted = crate::redact_snapshot(snapshot);
+        let names = SemanticNameDeriver::derive_redacted(snapshot, &redacted);
+        let shown = crate::diff::preorder(&redacted);
         let mut contexts = Vec::new();
         for (root, title) in snapshot.app.roots() {
             walk_context(root, &[], title, &mut contexts)
@@ -821,19 +878,27 @@ impl SemanticNameRegistry {
             .filter_map(|name| {
                 contexts
                     .get(name.source_index)
-                    .map(|(node, ancestors, window)| Record {
+                    .map(|(node, ancestors, window)| {
                         // `window` is already borrowed from the observation, so nothing here
                         // copies out of the tree.
-                        target: WireElementTarget {
-                            app: snapshot.app.name.clone(),
-                            name: name.name.clone(),
-                        },
-                        app: RecordedApp::from(&snapshot.app),
-                        candidate_label: name.candidate_label.clone(),
-                        role: name.role.clone(),
-                        label: name.label.clone(),
-                        locator: locator(node, ancestors, *window),
-                        handle: snapshot.handle(name.source_index),
+                        let mut locator = locator(node, ancestors, *window);
+                        // An editable value outscores position, so a secret that moved to another
+                        // field would take the name with it, and no caller could see that it had.
+                        if node.editable && shown[name.source_index].value != node.value {
+                            locator.value = None;
+                        }
+                        Record {
+                            target: WireElementTarget {
+                                app: snapshot.app.name.clone(),
+                                name: name.name.clone(),
+                            },
+                            app: RecordedApp::from(&snapshot.app),
+                            candidate_label: name.candidate_label.clone(),
+                            role: name.role.clone(),
+                            label: name.label.clone(),
+                            locator,
+                            handle: snapshot.handle(name.source_index),
+                        }
                     })
             })
             .collect();
@@ -1452,6 +1517,45 @@ mod tests {
             &["main/save", "main/save-other"],
             &[email],
         );
+        assert_names(
+            vec![button("Save", Some(email)), button("Save", None)],
+            &["main/save-button", "main/save"],
+            &[email],
+        );
+    }
+
+    #[test]
+    fn withheld_text_outside_a_name_leaves_that_name_alone() {
+        let mut titled = snapshot(
+            "titled",
+            vec![Node {
+                role: "toolbar".into(),
+                title: Some("Tools".into()),
+                children: vec![Node {
+                    role: "group".into(),
+                    title: Some("Format".into()),
+                    children: vec![button("Bold", None), button("Bold", None)],
+                    ..empty_node()
+                }],
+                ..empty_node()
+            }],
+        );
+        titled.app.windows[0].title = Some("ada@example.com".into());
+        titled.app.windows[0].root.title = Some("ada@example.com".into());
+        let names = SemanticNameDeriver::derive(&titled);
+        let actual: Vec<_> = names
+            .iter()
+            .map(|name| (name.name.as_str(), name.collision_free))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("window", true),
+                ("window/tools", true),
+                ("tools/format/bold", false),
+                ("tools/format/bold", false),
+            ]
+        );
     }
 
     #[test]
@@ -1555,6 +1659,7 @@ mod tests {
         for live in [
             capture("same", "swordfish", "hunter2"),
             capture("retyped", "correct horse", "battery staple"),
+            capture("swapped", "hunter2", "swordfish"),
         ] {
             for name in &names[1..] {
                 match registry.resolve(&target("App", name.name.clone()), &live) {

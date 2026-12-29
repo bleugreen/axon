@@ -187,7 +187,7 @@ fn rendered_name(node: &Node) -> String {
 }
 
 /// Every node in the order `source_index` counts them.
-fn preorder(snapshot: &Snapshot) -> Vec<&Node> {
+pub(crate) fn preorder(snapshot: &Snapshot) -> Vec<&Node> {
     fn collect<'a>(node: &'a Node, nodes: &mut Vec<&'a Node>) {
         nodes.push(node);
         for child in &node.children {
