@@ -137,8 +137,9 @@ impl SemanticNameDeriver {
                 .partition(|draft| settled.contains_key(&draft.index));
             drafts = kept;
             for draft in &mut drafts {
-                (draft.segments, draft.disambiguation) =
-                    settled.remove(&draft.index).expect("kept drafts are settled");
+                (draft.segments, draft.disambiguation) = settled
+                    .remove(&draft.index)
+                    .expect("kept drafts are settled");
             }
             let taken = groups(&drafts).into_keys().collect();
             disambiguate(&mut renamed, &taken);
