@@ -399,7 +399,7 @@ class ScrollParamsTarget4(TypedDict, total=False):
 class ScrollParams(TypedDict, total=False):
     """Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result."""
 
-    # Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta and then restores the previous app.
+    # Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.
     app: NotRequired[str]
     # backgroundOnly (default) forbids activation, focus changes, real pointer movement, global keyboard input, and the clipboard, and returns a structured refusal instead. foregroundPermitted allows this one action to escalate; it is never inherited by later actions.
     deliveryPolicy: NotRequired[str]

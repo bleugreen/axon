@@ -507,7 +507,7 @@ export type KeyboardParams = {
  */
 export interface ScrollParams {
   /**
-   * Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta and then restores the previous app.
+   * Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.
    */
   app?: string;
   /**
