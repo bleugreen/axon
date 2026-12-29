@@ -3997,8 +3997,7 @@ mod tests {
         };
 
         for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
-            let mut params =
-                json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0});
+            let mut params = json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0});
             let in_router = coverage_call(&mut router, "wait_for_stability", params.clone());
             assert_eq!(in_router["wait"]["status"], status);
             assert_withheld(&in_router);
