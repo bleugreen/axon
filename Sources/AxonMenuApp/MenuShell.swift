@@ -367,10 +367,9 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Hands a URL to the editor nested in the same `Axon.app`, through Launch Services.
     private func openEditor(url: URL) throws {
         guard let enclosingBundle, let editor = AppBundle.pairedEditorURL(beside: enclosingBundle) else {
-            let expected = enclosingBundle?.appendingPathComponent(AppBundle.nestedEditorRelativePath).path
-                ?? AppBundle.nestedEditorRelativePath
             throw CocoaError(.executableNotLoadable, userInfo: [
-                NSLocalizedDescriptionKey: "The matching Axon Editor.app was not found at \(expected). Reinstall Axon to restore the paired applications."
+                NSLocalizedDescriptionKey: enclosingBundle.map { AppBundle.editorUnavailableMessage(beside: $0) }
+                    ?? "This menu is not inside an Axon.app, so there is no editor to open."
             ])
         }
         let process = Process()

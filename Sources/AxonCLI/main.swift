@@ -341,10 +341,7 @@ private func openAxnEditor(arguments: [String]) throws {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     if let daemonURL = bundledAxonAppURL() {
         guard let editorURL = AppBundle.pairedEditorURL(beside: daemonURL) else {
-            let expected = daemonURL.appendingPathComponent(AppBundle.nestedEditorRelativePath, isDirectory: true)
-            throw CLIError.missingArguments(
-                "The matching Axon Editor.app was not found at \(expected.path). Reinstall Axon to restore the paired applications."
-            )
+            throw CLIError.missingArguments(AppBundle.editorUnavailableMessage(beside: daemonURL))
         }
         process.arguments = ["-a", editorURL.path, editURL.absoluteString]
     } else {

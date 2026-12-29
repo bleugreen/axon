@@ -83,10 +83,15 @@ case "$OS" in
     ;;
 esac
 
-# An Axon install directory is complete only with an editor in it, in whichever place the release
-# it came from put one.
-macos_editor_present() {
-  [ -x "$1/$RELATIVE_EDITOR_NESTED" ] || [ -x "$1/$RELATIVE_EDITOR_SIBLING" ]
+# A release may ship no editor at all. One that does, in either place releases have put it, must
+# ship it executable.
+macos_editor_usable() {
+  for RELATIVE_EDITOR in "$RELATIVE_EDITOR_NESTED" "$RELATIVE_EDITOR_SIBLING"; do
+    EDITOR_APP="$1/${RELATIVE_EDITOR%/Contents/MacOS/AxonEditor}"
+    if [ -e "$EDITOR_APP" ] || [ -L "$EDITOR_APP" ]; then
+      [ -x "$1/$RELATIVE_EDITOR" ] || return 1
+    fi
+  done
 }
 
 INSTALL_DIR="$HOME/.local/lib/axon/$VERSION"
@@ -99,7 +104,7 @@ CLI="$INSTALL_DIR/$RELATIVE_CLI"
 ALREADY_INSTALLED=0
 if [ -f "$MARKER" ] && [ -x "$CLI" ]; then
   ALREADY_INSTALLED=1
-  if [ "$OS" = macos ] && ! macos_editor_present "$INSTALL_DIR"; then
+  if [ "$OS" = macos ] && ! macos_editor_usable "$INSTALL_DIR"; then
     ALREADY_INSTALLED=0
   fi
 fi
@@ -165,7 +170,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   fi
   [ -x "$SOURCE_DIR/$RELATIVE_CLI" ] || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
   if [ "$OS" = macos ]; then
-    macos_editor_present "$SOURCE_DIR" || fail "$ARCHIVE did not contain an Axon Editor.app executable"
+    macos_editor_usable "$SOURCE_DIR" || fail "$ARCHIVE contained an Axon Editor.app without its executable"
   fi
 
   STAGED_INSTALL="$INSTALL_DIR.installing"
@@ -174,7 +179,7 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   cp -R "$SOURCE_DIR"/. "$STAGED_INSTALL"/ || fail "could not stage Axon beside permanent install directory $INSTALL_DIR"
   [ -x "$STAGED_INSTALL/$RELATIVE_CLI" ] || fail "the staged CLI is not executable"
   if [ "$OS" = macos ]; then
-    macos_editor_present "$STAGED_INSTALL" || fail "the staged editor is not executable"
+    macos_editor_usable "$STAGED_INSTALL" || fail "the staged editor is not executable"
   fi
   if [ -e "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR" || fail "could not replace incomplete install directory $INSTALL_DIR"

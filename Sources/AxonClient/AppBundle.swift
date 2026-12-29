@@ -70,6 +70,29 @@ public struct AppBundle: Equatable, Sendable {
         pairedNestedURL(nestedEditorRelativePath, identifier: axonEditorIdentifier, beside: daemonBundleURL, fileManager: fileManager)
     }
 
+    /// Whether anything at all sits where the nested editor belongs, matching or not.
+    ///
+    /// This tells a release that ships no editor from one whose editor is broken. It does not
+    /// follow symlinks, so a dangling link counts as a broken editor rather than an absent one.
+    public static func containsNestedEditor(_ daemonBundleURL: URL, fileManager: FileManager = .default) -> Bool {
+        let editorURL = daemonBundleURL.appendingPathComponent(nestedEditorRelativePath)
+        return (try? fileManager.attributesOfItem(atPath: editorURL.path)) != nil
+    }
+
+    /// What to tell someone who asked for the editor when `pairedEditorURL` found none.
+    ///
+    /// Reinstalling repairs a mismatched editor, but cannot produce one the release does not ship.
+    public static func editorUnavailableMessage(
+        beside daemonBundleURL: URL,
+        fileManager: FileManager = .default
+    ) -> String {
+        guard containsNestedEditor(daemonBundleURL, fileManager: fileManager) else {
+            return "The Axon at \(daemonBundleURL.path) does not include Axon Editor.app, so it cannot open .axn files in an editor."
+        }
+        let expected = daemonBundleURL.appendingPathComponent(nestedEditorRelativePath)
+        return "The matching Axon Editor.app was not found at \(expected.path). Reinstall Axon to restore the paired applications."
+    }
+
     /// The menu shell nested inside a daemon bundle, by the same rule as the editor: both halves
     /// identify as Axon and declare the same version.
     public static func pairedMenuURL(
