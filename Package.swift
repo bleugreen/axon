@@ -9,14 +9,10 @@ let package = Package(
     ],
     products: [
         .executable(name: "axon", targets: ["AxonCLI"]),
-        .executable(name: "AxonEditorApp", targets: ["AxonEditorApp"]),
         .executable(name: "AxonMenuApp", targets: ["AxonMenuApp"]),
         .library(name: "AxonClient", targets: ["AxonClient"]),
         .library(name: "AxonCore", targets: ["AxonCore"]),
         .executable(name: "tool-surface-exporter", targets: ["ToolSurfaceExporter"])
-    ],
-    dependencies: [
-        .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.1")
     ],
     targets: [
         // The unprivileged half of Axon: the socket client, health and contract models, bundle and
@@ -27,10 +23,7 @@ let package = Package(
         ),
         .target(
             name: "AxonCore",
-            dependencies: [
-                "AxonClient",
-                .product(name: "Yams", package: "Yams")
-            ]
+            dependencies: ["AxonClient"]
         ),
         .executableTarget(
             name: "ToolSurfaceExporter",
@@ -38,10 +31,6 @@ let package = Package(
         ),
         .executableTarget(
             name: "AxonCLI",
-            dependencies: ["AxonClient", "AxonCore"]
-        ),
-        .executableTarget(
-            name: "AxonEditorApp",
             dependencies: ["AxonClient", "AxonCore"]
         ),
         // The menu shell. It depends on AxonClient alone, so nothing that calls a privacy-gated API

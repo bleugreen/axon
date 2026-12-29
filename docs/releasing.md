@@ -14,24 +14,20 @@ Axon-<version>-macos-aarch64.zip
         │   └── Axon                  the Rust daemon (axon-mac), the only TCC subject
         ├── Library
         │   └── Applications
-        │       ├── Axon Menu.app     the unprivileged menu bar shell
-        │       │   └── Contents
-        │       │       └── MacOS
-        │       │           └── AxonMenu
-        │       └── Axon Editor.app   the .axn editor
+        │       └── Axon Menu.app     the unprivileged menu bar shell
         │           └── Contents
         │               └── MacOS
-        │                   └── AxonEditor
+        │                   └── AxonMenu
         └── Resources
             └── bin
                 └── axon              the Swift CLI, a client of the daemon
 ```
 
 The archive root is the application itself, so extracting it yields one `Axon.app` to drag into
-`/Applications`, where Finder offers to replace an existing install. The menu and the editor are
-nested rather than shipped beside it: one bundle to move, one bundle for the in-app updater to swap,
-and no way for the daemon, the menu, and the editor to reach different versions. Each nested app is
-a TCC subject of its own that asks macOS for nothing; the outer bundle keeps the identity every
+`/Applications`, where Finder offers to replace an existing install. The menu is nested
+rather than shipped beside it: one bundle to move, one bundle for the in-app updater to swap, and no
+way for the daemon and the menu to reach different versions. The menu is a TCC subject of its own
+that asks macOS for nothing; the outer bundle keeps the identity every
 grant is recorded against, and nothing but the daemon sits in `Contents/MacOS`, where a second
 executable would become a path-keyed privacy subject. The outer bundle is signed last so its
 signature seals the nested code, and only the outer bundle is stapled — its notarization ticket
@@ -39,8 +35,8 @@ covers everything inside.
 
 `scripts/check-app-layout` is the one definition of this shape. It requires the main executable to
 be the Rust daemon at the release version (it answers `version` itself and links no Swift runtime),
-the CLI to report the same version, both nested apps to carry their identifiers and the version,
-nothing else in `Contents/MacOS`, and the entitlements below; with `--team` it also requires the
+the CLI to report the same version, the menu to carry its identifier and the version, no other
+nested app, nothing else in `Contents/MacOS`, and the entitlements below; with `--team` it also requires the
 designated requirement to be `com.bleugreen.axon` anchored to that Developer ID team, which is what
 the grants are recorded against.
 
@@ -48,15 +44,14 @@ The Homebrew cask installs the one app and links `Axon.app/Contents/Resources/bi
 
 The archive layout and its consumers — `site/public/install.sh`, the tap cask written by
 `release.yml`, and the site's instructions — must ship in one release cut. `install.sh` accepts both
-this layout and the older `Axon-<version>/` directory holding two apps, so a pinned `AXON_VERSION`
+this layout and the older `Axon-<version>/` directory holding the app, so a pinned `AXON_VERSION`
 still resolves.
 
-That script judges the version being built, so it requires everything that version ships. What an
-installed copy requires of an incoming release is `ReleaseInstaller.verifiedBundle` followed by
-`verifyMatchesRunningCode`, and it is fixed when that copy ships. From 0.4.1 the nested editor is
-optional there; 0.3.6 and 0.4.0 refuse a release without one. `install.sh` requires an editor for
-versions before 0.5.0, including 0.5.0's own pre-releases, so rerunning it repairs an install that lost one, and lets later versions
-omit it.
+`check-app-layout` judges the version being built. What an installed copy requires of an incoming
+release is `ReleaseInstaller.verifiedBundle` followed by `verifyMatchesRunningCode`, and it is fixed
+when that copy ships. 0.3.6 and 0.4.0 refuse a release without the editor that releases before 0.5.0
+nested beside the menu, so those installs cannot update themselves to 0.5.0 or later: they go
+through 0.4.1, Homebrew, or `install.sh`.
 
 `Axon.app` uses bundle id:
 
@@ -68,11 +63,10 @@ That bundle id, under team `JBS95V8M7P`, is the stable macOS Accessibility and S
 trust identity. It did not change when the main executable became the Rust daemon in 0.4.0, which is
 what lets grants from earlier releases carry across.
 
-`Axon Menu.app` and `Axon Editor.app` use bundle ids:
+`Axon Menu.app` uses bundle id:
 
 ```text
 com.bleugreen.axon.menu
-com.bleugreen.axon.editor
 ```
 
 ## Building a Release Artifact
@@ -85,7 +79,7 @@ make package-app
 
 `scripts/package-app` needs both toolchains. It builds the daemon with
 `cargo build --release --locked -p axon-mac` (for the same minimum macOS the bundle declares), then
-the Swift CLI, menu, and editor products with SwiftPM, and assembles them into the layout above. It
+the Swift CLI and menu products with SwiftPM, and assembles them into the layout above. It
 writes:
 
 ```text
@@ -137,9 +131,9 @@ hardened runtime otherwise closes. `scripts/package-app` runs it immediately aft
 workflow's package smoke step runs it beside the `Info.plist` assertions, and the release job runs it
 again on the stapled bundle, which is the last look at the bytes users install.
 
-Only the daemon carries the entitlement. The CLI, the menu, and the editor send no Apple events, so
-they keep the empty entitlement set the hardened runtime gives them by default, and
-`scripts/check-app-entitlements` refuses a nested menu or editor that carries any entitlement.
+Only the daemon carries the entitlement. The CLI and the menu send no Apple events, so they
+keep the empty entitlement set the hardened runtime gives them by default, and
+`scripts/check-app-entitlements` refuses a nested menu that carries any entitlement.
 
 For notarization, configure a notarytool keychain profile and pass it during packaging:
 
@@ -345,7 +339,7 @@ end
 
 ## Development
 
-On macOS the daemon is the Rust `axon-mac` binary, and the Swift CLI, menu, and editor are its
+On macOS the daemon is the Rust `axon-mac` binary, and the Swift CLI and menu are its
 clients. Run a development daemon with cargo, and give it a socket path of its own, because the
 default one is owned by whatever is already installed and running:
 

@@ -23,9 +23,10 @@ from pathlib import Path
 INSTALLER = Path(__file__).resolve().parent.parent / "site/public/install.sh"
 
 CLI = "Axon.app/Contents/Resources/bin/axon"
+# Releases before 0.5.0 carried an editor app: nested in Axon.app, or before that beside it in a
+# version-named directory. The script installs those releases without looking at it.
 NESTED = "Axon.app/Contents/Library/Applications/Axon Editor.app"
 SIBLING = "Axon Editor.app"
-BINARY = "Contents/MacOS/AxonEditor"
 
 DIRECTORY = "directory"
 DELETED = "deleted"
@@ -55,13 +56,13 @@ if [ -n "$output" ]; then cp "$file" "$output"; else cat "$file"; fi
 RECORDING_CLI = b'#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_CLI_CALLS"\n'
 
 
-def macos_tree(version, editor=NESTED):
+def macos_tree(version, editor=None):
     """The archive of a macOS release as {path: mode}. A path ending in / is a directory."""
     root = f"Axon-{version}/" if editor == SIBLING else ""
-    tree = {f"{root}{CLI}": 0o755}
+    tree = {f"{root}Axon.app/Contents/Info.plist": 0o644, f"{root}{CLI}": 0o755}
     if editor:
         tree[f"{root}{editor}/Contents/Info.plist"] = 0o644
-        tree[f"{root}{editor}/{BINARY}"] = 0o755
+        tree[f"{root}{editor}/Contents/MacOS/AxonEditor"] = 0o755
     return tree
 
 
@@ -185,22 +186,16 @@ class InstallScript(unittest.TestCase):
         (self.releases / "latest").write_text('{"tag_name": "nightly"}\n')
         self.assert_refused(self.install(), "invalid version 'nightly'")
 
-    def test_only_releases_from_0_5_0_onward_may_omit_the_editor(self):
-        required = ["0.3.1", "0.4.0", "0.4.1", "0.4.10", "0.4.1-rc.1", "0.5.0-rc.1", "0.5.0-alpha-2", "0.5.0-rc-"]
-        optional = ["0.5.0", "0.5.1-rc.1", "0.5.1", "0.10.0", "0.40.0", "1.0.0-rc.1", "1.0.0", "10.4.1"]
-        for version in required + optional:
+    def test_release_and_pre_release_versions_install_with_or_without_a_leading_v(self):
+        for version in ("0.4.10", "0.5.0-rc.1", "0.5.0-alpha-2", "0.5.0-rc-", "0.5.0", "0.10.0", "1.0.0", "10.4.1"):
             for pin in (version, f"v{version}"):
                 with self.subTest(pin=pin):
                     self.reset()
-                    self.publish_macos(version, macos_tree(version, editor=None))
-                    result = self.install(pin)
-                    if version in required:
-                        self.assert_refused(result, "did not contain a usable Axon Editor.app")
-                    else:
-                        self.assert_installed(result, version)
+                    self.publish_macos(version, macos_tree(version))
+                    self.assert_installed(self.install(pin), version)
 
-    def test_both_published_layouts_install_and_are_not_downloaded_twice(self):
-        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0-rc.1", NESTED), ("0.5.0-rc-", NESTED), ("0.5.0", None)):
+    def test_every_published_layout_installs_and_is_not_downloaded_twice(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
             with self.subTest(version=version):
                 self.reset()
                 self.publish_macos(version, macos_tree(version, editor))
@@ -211,47 +206,33 @@ class InstallScript(unittest.TestCase):
                 self.assert_installed(self.install(version), version)
                 self.assertEqual(self.requests.read_text(), "")
 
-    def test_an_archive_with_a_damaged_executable_is_refused(self):
-        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", NESTED)):
+    def test_an_archive_with_a_damaged_cli_is_refused(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
             root = f"Axon-{version}/" if editor == SIBLING else ""
-            for path, message in (
-                (f"{root}{editor}/{BINARY}", "did not contain a usable Axon Editor.app"),
-                (f"{root}{CLI}", "did not contain the expected executable"),
-            ):
-                for damage in DAMAGE:
-                    with self.subTest(version=version, path=path, damage=damage):
-                        self.reset()
-                        self.publish_macos(version, damaged(macos_tree(version, editor), path, damage))
-                        self.assert_refused(self.install(version), message)
+            for damage in DAMAGE:
+                with self.subTest(version=version, damage=damage):
+                    self.reset()
+                    self.publish_macos(version, damaged(macos_tree(version, editor), f"{root}{CLI}", damage))
+                    self.assert_refused(self.install(version), "did not contain the expected executable")
 
-    def test_rerunning_repairs_a_marked_install_with_a_damaged_executable(self):
-        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", NESTED)):
-            for path in (f"{editor}/{BINARY}", CLI):
-                for damage in DAMAGE:
-                    with self.subTest(version=version, path=path, damage=damage):
-                        self.reset()
-                        self.publish_macos(version, macos_tree(version, editor))
-                        self.assert_installed(self.install(version), version)
-                        binary = self.installed(version) / path
-                        if damage == NOT_EXECUTABLE:
-                            binary.chmod(0o644)
-                        else:
-                            binary.unlink()
-                        if damage == DIRECTORY:
-                            binary.mkdir()
+    def test_rerunning_repairs_a_marked_install_with_a_damaged_cli(self):
+        for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
+            for damage in DAMAGE:
+                with self.subTest(version=version, damage=damage):
+                    self.reset()
+                    self.publish_macos(version, macos_tree(version, editor))
+                    self.assert_installed(self.install(version), version)
+                    binary = self.installed(version) / CLI
+                    if damage == NOT_EXECUTABLE:
+                        binary.chmod(0o644)
+                    else:
+                        binary.unlink()
+                    if damage == DIRECTORY:
+                        binary.mkdir()
 
-                        self.assert_installed(self.install(version), version)
-                        self.assertIn(f"/v{version}/", self.requests.read_text())
-                        self.assertTrue(binary.is_file() and os.access(binary, os.X_OK))
-
-    def test_rerunning_restores_an_editor_missing_from_a_0_5_0_pre_release(self):
-        version = "0.5.0-rc.1"
-        self.publish_macos(version, macos_tree(version))
-        self.assert_installed(self.install(version), version)
-        shutil.rmtree(self.installed(version) / NESTED)
-
-        self.assert_installed(self.install(version), version)
-        self.assertTrue((self.installed(version) / NESTED / BINARY).is_file())
+                    self.assert_installed(self.install(version), version)
+                    self.assertIn(f"/v{version}/", self.requests.read_text())
+                    self.assertTrue(binary.is_file() and os.access(binary, os.X_OK))
 
     def test_a_linux_archive_with_a_directory_for_its_cli_is_refused(self):
         self.publish_linux("0.4.0", damage=DIRECTORY)

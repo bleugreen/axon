@@ -141,12 +141,9 @@ should be discoverable here first.
   0.4.0; the CLI and SDKs keep the verb, and `axon-mac` refuses it with
   `-32004` and capability `PointerDrag`. No Rust facade lists it, so an MCP
   `drag` call is refused at the facade with `-32602`.
-- The editor's step debugger (`debug.*`) on macOS: refused with `-32004` and
+- The step debugger (`debug.*`) on macOS: refused with `-32004` and
   capability `DebugSession` since 0.4.0, when the Swift daemon that ran the
-  session was deleted. On the first refusal the editor disables Debug and Run
-  to Selected with an explanation, keeps breakpoints in the document, and
-  records Record From Here before the selected step instead of at a paused
-  position. Porting the session into `axon-core`, which would give Windows
+  session was deleted. Porting the session into `axon-core`, which would give Windows
   and Linux the debugger too, is follow-up work.
 - Change observation as an event stream: no backend has one behind the v1
   surface. `axon-mac` has no Accessibility event observer, so `look(since:)`
@@ -1574,7 +1571,7 @@ runner returns; observations from `look` outlive the batch. At the semantic rung
 typing uses `AXValue`, invoke uses the requested AX action (defaulting to
 `AXPress`), and a zero-delta scroll uses `AXScrollToVisible`; the application
 and foreground rungs are described in the [platform spec](platform-spec.md) and
-the [capability census](platform-capability-matrix.md). `drag` and the editor's
+the [capability census](platform-capability-matrix.md). `drag` and the
 `debug.*` methods fail before native dispatch with capability errors.
 
 Full application observations capture the first Accessibility window through
@@ -1873,7 +1870,7 @@ transaction (see [Embedding Axon](embedding.md#two-jobs-on-macos)).
 The daemon publishes `shellContract` in its `health` answer (`SHELL_CONTRACT_VERSION` in
 `rust/axon-core/src/health.rs`, `ShellContract.version` in `Sources/AxonClient/ShellContract.swift`).
 This is shell-v1. A shell that reads a missing or different value shows "Incompatible daemon at
-<path>" and disables everything but Open .axn, updates, and Quit. That includes a 0.3.x Swift
+<path>" and offers only updates and Quit. That includes a 0.3.x Swift
 daemon, which publishes no `shellContract`; a rollback that leaves the menu job in place produces
 exactly that state. A change to any method, shape, or error below is a new contract version.
 
@@ -1886,19 +1883,9 @@ marked stale, and the shell never falls back to doing the work itself.
 | Method | Params | Result | Shell timeout | Answered on |
 | --- | --- | --- | --- | --- |
 | `health` | none | `DaemonReport` with `provenance` and `shellContract` | 2 s, polled every 2 s | connection thread |
-| `recording.status` | none | `{recording, sessionId?, scope?, destination?}` | 2 s, polled every 2 s | backend worker |
-| `recording.start` | `{scope}`, either `{scope:"application", app:{name, bundleIdentifier?}}` or `{scope:"allApplications"}` | as `recording.status` | 30 s | backend worker |
-| `recording.stop` | none | `{sessionId, destination, script, actionCount}`, `destination` `null` when none | 30 s | backend worker |
 | `permit` | none | `{accessibility: "trusted"\|"denied", prompted: true}` | 30 s | connection thread |
 | `automation.status` | none | `{need: "none"\|"request"\|"explain", browsers:[{app, bundleIdentifier, running, status?, leg?, detail?}]}` | 2 s, when the menu opens | connection thread |
 | `automation.request` | none | `{need, outcomes:[{app, bundleIdentifier, granted, detail?}]}` | 300 s | connection thread |
-
-`recording.status` polling is also how the shell picks up a recording the editor started with
-`editor.recordFromHere`, and how a restarted shell recovers the state. The shell writes a stopped
-recording to `~/Library/Application Support/Axon/Recordings` and opens the editor in insert mode
-when the result carries a destination, review mode otherwise. That folder is outside the Files and
-Folders protections, so writing there costs the shell no grant, and unlike `$TMPDIR` it is not
-purged. A recording scope carries no pid, so the picker lists each application once.
 
 `permit` calls `AXIsProcessTrustedWithOptions` with the prompt option, discards its return value
 (the per-process verdict, frozen at launch), and reports what `health` would report, read through
@@ -1923,13 +1910,10 @@ determination. One consent request runs at a time.
 
 | Error | Meaning | Shell behaviour |
 | --- | --- | --- |
-| `-32004`, `data.kind: capability-unavailable`, `data.code: accessibility-denied` | `recording.start` refused: the daemon lacks Accessibility | alert offering Request Accessibility, which calls `permit` |
-| `-32005`, `data.reason: recording-active` | a recording is already running (perhaps from the editor) | alert, then re-poll |
-| `-32005`, `data.reason: recording-inactive` | `recording.stop` with nothing running | alert |
 | `-32005`, `data.reason: consent-in-progress` | a consent dialog is already waiting on a person | alert |
 | socket absent | no daemon | "Axon daemon not running (<socket>)"; actions disabled |
 
-All of these shapes, both start requests, and every result are pinned in `schema/fixtures/shell`.
+All of these shapes are pinned in `schema/fixtures/shell`.
 Each fixture is produced by the code path the daemon answers with
 (`rust/axon-core/tests/shell_contract.rs`, and in `axon-mac` for the accessibility refusal and the
 consent service), and decoded and re-encoded by the shell's models
@@ -1940,8 +1924,7 @@ consent service), and decoded and re-encoded by the shell's models
 To update, and for Use This Copy, the shell arms the one-shot `dev.axon.updater` job with exactly
 `<enclosing Axon.app>/Contents/Resources/bin/axon daemon install`. That is a path and two words, with
 no flag or behaviour only the Swift CLI has, so a Rust CLI can later stand at that path without the
-shell changing. Opening the editor with `/usr/bin/open -a` is a Launch Services handoff, not a
-dependency on any Axon binary.
+shell changing.
 
 The updater stays in the shell because it needs no grant. It anchors a downloaded bundle to the
 running code's Team ID and to the outer bundle's fixed identifier, `com.bleugreen.axon`, never to

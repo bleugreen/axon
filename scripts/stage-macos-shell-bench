@@ -50,9 +50,8 @@ if [[ "$MODE" == "--teardown" ]]; then
     /bin/launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
     rm -f "$AGENTS/$label.plist"
   done
-  # The protocol opens Calculator to record and Safari to consent to; the clean-desktop rule is
-  # that whatever a bench run opened, it closes.
-  /usr/bin/pkill -x Calculator 2>/dev/null || true
+  # The protocol opens Safari to consent to; the clean-desktop rule is that whatever a bench run
+  # opened, it closes.
   /usr/bin/pkill -x Safari 2>/dev/null || true
   printf 'torn down: %s %s\n' "$DAEMON_LABEL" "$MENU_LABEL"
   exit 0

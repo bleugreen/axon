@@ -9,8 +9,7 @@ staged (default ~/AxonBench/axn249), with someone at the Mac's screen:
 It does every step that a program can do itself: launchctl, socket calls on the bench socket, the
 TCC dumps (the system database directly, or through `sudo -n`, recording which), kill/kickstart,
 and the TCC diff. It stops and
-asks only for what needs a person: reading the menu, recording in Calculator, and answering the
-Automation dialog. Every step lands in transcript.jsonl beside the bundle, and the run ends by
+asks only for what needs a person: reading the menu and answering the Automation dialog. Every step lands in transcript.jsonl beside the bundle, and the run ends by
 tearing the bench down whatever happened.
 
 It never touches dev.axon.daemon, dev.axon.updater, or /tmp/axon.sock.
@@ -30,7 +29,6 @@ SOCKET = "/tmp/axon-bench249.sock"
 DAEMON = "dev.axon.bench249.daemon"
 MENU = "dev.axon.bench249.menu"
 DOMAIN = f"gui/{os.getuid()}"
-RECORDINGS = pathlib.Path.home() / "Library/Application Support/Axon/Recordings"
 TRANSCRIPT = BENCH / "transcript.jsonl"
 STAGE = BENCH / "stage-macos-shell-bench"
 TCC_QUERY = (
@@ -139,11 +137,6 @@ def healthy():
     return response.get("result")
 
 
-def newest_recording():
-    files = sorted(RECORDINGS.glob("*.axn"), key=lambda path: path.stat().st_mtime) if RECORDINGS.exists() else []
-    return files[-1] if files else None
-
-
 def running(name):
     return run("/usr/bin/pgrep", "-x", name).returncode == 0
 
@@ -151,9 +144,7 @@ def running(name):
 def protocol():
     production_before = job("dev.axon.daemon")
     safari_was_running = running("Safari")
-    calculator_was_running = running("Calculator")
-    log("start", bench=str(BENCH), productionDaemon=production_before,
-        safariWasRunning=safari_was_running, calculatorWasRunning=calculator_was_running)
+    log("start", bench=str(BENCH), productionDaemon=production_before, safariWasRunning=safari_was_running)
 
     # 1. TCC before.
     before = tcc_dump("tcc-before.tsv")
@@ -189,7 +180,7 @@ def protocol():
     run("/bin/launchctl", "bootout", f"{DOMAIN}/{DAEMON}")
     gone = wait_for(lambda: "transport" in rpc("health", timeout=2), 10)
     time.sleep(3)
-    verdict("4b-daemon-gone", bool(gone) and ask(f"Open the menu again. Does it read 'Axon daemon not running ({SOCKET})', with Record... disabled?"))
+    verdict("4b-daemon-gone", bool(gone) and ask(f"Open the menu again. Does it read 'Axon daemon not running ({SOCKET})', offering only updates and Quit?"))
     run("/bin/launchctl", "bootstrap", DOMAIN, str(pathlib.Path.home() / f"Library/LaunchAgents/{DAEMON}.plist"))
     back = wait_for(healthy, 20)
     time.sleep(3)
@@ -201,24 +192,6 @@ def protocol():
     relaunched = wait_for(lambda: (p := job(DAEMON).get("pid")) and p != old and healthy() and p, 30)
     time.sleep(3)
     verdict("4d-recovers-after-crash", bool(relaunched) and ask("Open the menu. Is it 'ready' again?"), killed=old, relaunched=relaunched)
-
-    # 5. Recording.
-    before_file = newest_recording()
-    pause("Open Calculator. In the Axon menu choose Record..., pick Calculator, then press a few Calculator keys (for example 1 2 + 3). Leave it recording.")
-    seen = wait_for(lambda: (r := rpc("recording.status").get("result")) and r.get("recording") and r, 30)
-    red = ask("Is the Axon menu bar icon red?")
-    pause("Now choose Stop Recording... in the Axon menu. If an 'Unable to Stop Recording' alert says the matching Axon Editor.app was not found, that is expected on the bench identity: dismiss it.")
-    stopped = wait_for(lambda: (r := rpc("recording.status").get("result")) and not r.get("recording"), 30)
-    after_file = newest_recording()
-    body = after_file.read_text() if after_file and after_file != before_file else ""
-    verdict("5a-menu-recording", bool(seen) and red and bool(stopped) and body.startswith("version: 2") and "Calculator" in body,
-            status=seen, file=str(after_file), script=body[:400])
-    started = rpc("recording.start", {"scope": {"scope": "application", "app": {"name": "Calculator", "bundleIdentifier": "com.apple.calculator"}}})
-    time.sleep(4)
-    red = ask("A recording was just started over the socket, not from the menu. Is the icon red, and does the menu offer 'Stop Recording...'?")
-    pause("Choose Stop Recording... (dismiss the editor alert if it appears).")
-    restored = wait_for(lambda: (r := rpc("recording.status").get("result")) and not r.get("recording"), 30)
-    verdict("5b-restored-from-daemon-state", "result" in started and red and bool(restored), started=started, newestFile=str(newest_recording()))
 
     # 6. Consent.
     pause("Open Safari (any window). Leave it running.")
@@ -295,14 +268,14 @@ def protocol():
     production_after = job("dev.axon.daemon")
     verdict("production-untouched", production_after.get("pid") == production_before.get("pid"),
             before=production_before, after=production_after)
-    return safari_was_running, calculator_was_running
+    return safari_was_running
 
 
 def main():
     BENCH.mkdir(parents=True, exist_ok=True)
-    safari_was_running = calculator_was_running = True
+    safari_was_running = True
     try:
-        safari_was_running, calculator_was_running = protocol()
+        safari_was_running = protocol()
     except Exception as error:  # the teardown below must run whatever happened
         log("aborted", error=repr(error))
     finally:
@@ -310,8 +283,6 @@ def main():
         for label in (MENU, DAEMON):
             run("/bin/launchctl", "bootout", f"{DOMAIN}/{label}")
             (pathlib.Path.home() / f"Library/LaunchAgents/{label}.plist").unlink(missing_ok=True)
-        if not calculator_was_running:
-            run("/usr/bin/pkill", "-x", "Calculator")
         if not safari_was_running:
             run("/usr/bin/pkill", "-x", "Safari")
         log("11-teardown", menu=job(MENU), daemon=job(DAEMON))

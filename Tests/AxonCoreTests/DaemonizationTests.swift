@@ -21,70 +21,34 @@ import Testing
     }
 }
 
-@Test func pairedEditorRequiresTheShippedIdentityVersionAndExecutable() throws {
+@Test func pairedMenuRequiresTheShippedIdentityVersionAndExecutable() throws {
     let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("axon-paired-editor-\(UUID().uuidString)")
+        .appendingPathComponent("axon-paired-menu-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let daemonURL = root.appendingPathComponent("Axon.app")
-    let editorURL = daemonURL.appendingPathComponent(AppBundle.nestedEditorRelativePath)
+    let menuURL = daemonURL.appendingPathComponent(AppBundle.nestedMenuRelativePath)
 
     try makeAppBundle(at: daemonURL, identifier: AppBundle.axonDaemonIdentifier, version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: editorURL, identifier: AppBundle.axonEditorIdentifier, version: "0.3.4", executable: "AxonEditor")
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL)?.path == editorURL.path)
+    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL)?.path == menuURL.path)
 
-    try makeAppBundle(at: editorURL, identifier: AppBundle.axonEditorIdentifier, version: "0.1.7", executable: "AxonEditor")
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
+    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.1.7", executable: "AxonMenu")
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
 
     try makeAppBundle(at: daemonURL, identifier: "com.example.daemon", version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: editorURL, identifier: AppBundle.axonEditorIdentifier, version: "0.3.4", executable: "AxonEditor")
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
+    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
 
     try makeAppBundle(at: daemonURL, identifier: AppBundle.axonDaemonIdentifier, version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: editorURL, identifier: "com.example.editor", version: "0.3.4", executable: "AxonEditor")
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
+    try makeAppBundle(at: menuURL, identifier: "com.example.menu", version: "0.3.4", executable: "AxonMenu")
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
 
-    try makeAppBundle(at: editorURL, identifier: AppBundle.axonEditorIdentifier, version: "0.3.4", executable: "AxonEditor")
-    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: editorURL.appendingPathComponent("Contents/MacOS/AxonEditor").path)
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
+    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: menuURL.appendingPathComponent("Contents/MacOS/AxonMenu").path)
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
 
-    try FileManager.default.removeItem(at: editorURL)
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
-
-    // A sibling editor is the pre-nesting layout and is no longer the pair.
-    try makeAppBundle(
-        at: root.appendingPathComponent("Axon Editor.app"),
-        identifier: AppBundle.axonEditorIdentifier,
-        version: "0.3.4",
-        executable: "AxonEditor"
-    )
-    #expect(AppBundle.pairedEditorURL(beside: daemonURL) == nil)
-}
-
-@Test func pairedDaemonCLIWalksOutOfTheNestedEditorToTheEnclosingAxonApp() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("axon-paired-cli-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let daemonURL = root.appendingPathComponent("Axon.app")
-    let editorURL = daemonURL.appendingPathComponent(AppBundle.nestedEditorRelativePath)
-    let cliURL = daemonURL.appendingPathComponent(AppBundle.bundledCLIRelativePath)
-
-    try makeAppBundle(at: daemonURL, identifier: AppBundle.axonDaemonIdentifier, version: "0.3.6", executable: "Axon")
-    try makeAppBundle(at: editorURL, identifier: AppBundle.axonEditorIdentifier, version: "0.3.6", executable: "AxonEditor")
-
-    // Without the CLI in place there is nothing to return, even though the bundle is Axon's.
-    #expect(AppBundle.pairedDaemonCLIURL(from: editorURL) == nil)
-
-    try FileManager.default.createDirectory(at: cliURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    FileManager.default.createFile(atPath: cliURL.path, contents: Data())
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cliURL.path)
-    #expect(AppBundle.pairedDaemonCLIURL(from: editorURL)?.path == cliURL.path)
-
-    // A consumer embedding the editor in their own app is not Axon and gets nothing.
-    let foreignURL = root.appendingPathComponent("Consumer.app")
-    let foreignEditor = foreignURL.appendingPathComponent(AppBundle.nestedEditorRelativePath)
-    try makeAppBundle(at: foreignURL, identifier: "com.example.consumer", version: "1.0", executable: "Consumer")
-    try makeAppBundle(at: foreignEditor, identifier: AppBundle.axonEditorIdentifier, version: "0.3.6", executable: "AxonEditor")
-    #expect(AppBundle.pairedDaemonCLIURL(from: foreignEditor) == nil)
+    try FileManager.default.removeItem(at: menuURL)
+    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
 }
 
 private func makeAppBundle(at url: URL, identifier: String, version: String, executable: String) throws {
@@ -242,9 +206,8 @@ private func makeReleaseBundle(
 
     let found = AppBundle.enclosing(cli)
 
-    // `axon edit` finds the sibling editor app by walking to the enclosing bundle, and needs the
-    // path even when the plist tells it nothing. Making this initializer failable would silently
-    // send that lookup to its LaunchServices fallback instead.
+    // The walk answers with the path even when the plist tells it nothing, so a caller can tell a
+    // damaged bundle from no bundle at all.
     #expect(found?.path == bundle.path)
     #expect(found?.identifier == nil)
     #expect(found?.mainExecutablePath == nil)

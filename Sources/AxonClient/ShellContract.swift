@@ -15,9 +15,9 @@ public enum ShellContract {
 
     /// How long the shell waits for each kind of call before keeping what it last knew.
     public enum Timeout {
-        /// `health`, `recording.status`, and `automation.status`, which the shell polls.
+        /// `health`, which the shell polls, and `automation.status`.
         public static let poll: TimeInterval = 2
-        /// `recording.start`, `recording.stop`, and `permit`.
+        /// `permit`.
         public static let action: TimeInterval = 30
         /// `automation.request`, which blocks while a person answers a consent dialog.
         public static let consentRequest: TimeInterval = 300
@@ -27,142 +27,6 @@ public enum ShellContract {
     /// `Contents/Resources/bin/axon`. This is the shell's one process-spawning dependency in the
     /// contract, so it is a path and a command and nothing that only one CLI implementation has.
     public static let finisherArguments = ["daemon", "install"]
-}
-
-// MARK: - Recording
-
-/// The application a recording is scoped to, by the identity the daemon resolves it with.
-public struct RecordingApp: Codable, Equatable, Sendable {
-    public let name: String
-    public let bundleIdentifier: String?
-
-    public init(name: String, bundleIdentifier: String?) {
-        self.name = name
-        self.bundleIdentifier = bundleIdentifier
-    }
-}
-
-/// `{scope:"application", app:{...}}` or `{scope:"allApplications"}`.
-///
-/// There is no pid: the daemon does not take one, so the shell cannot single out one instance of an
-/// application and its picker lists each application once.
-public enum RecordingScope: Codable, Equatable, Sendable {
-    case application(RecordingApp)
-    case allApplications
-
-    private enum CodingKeys: String, CodingKey {
-        case scope
-        case app
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        switch try container.decode(String.self, forKey: .scope) {
-        case "application":
-            self = .application(try container.decode(RecordingApp.self, forKey: .app))
-        case "allApplications":
-            self = .allApplications
-        case let other:
-            throw DecodingError.dataCorruptedError(
-                forKey: .scope, in: container, debugDescription: "unknown recording scope \(other)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-        case let .application(app):
-            try container.encode("application", forKey: .scope)
-            try container.encode(app, forKey: .app)
-        case .allApplications:
-            try container.encode("allApplications", forKey: .scope)
-        }
-    }
-
-    public var displayName: String {
-        switch self {
-        case let .application(app): return app.name
-        case .allApplications: return "All Running Apps"
-        }
-    }
-
-    /// The recording picker the menu and the editor both show: each running application once,
-    /// then every application.
-    ///
-    /// The daemon scopes a recording by name and bundle identifier and takes no pid, so two
-    /// instances of one application are one choice.
-    public static func pickerScopes(for apps: [AppIdentity]) -> [RecordingScope] {
-        var seen = Set<String>()
-        var scopes: [RecordingScope] = []
-        for app in apps {
-            let key = app.bundleIdentifier ?? "name:\(app.name)"
-            guard seen.insert(key).inserted else { continue }
-            scopes.append(.application(RecordingApp(name: app.name, bundleIdentifier: app.bundleIdentifier)))
-        }
-        return scopes + [.allApplications]
-    }
-
-    /// This scope as the `scope` value of `recording.start` and `editor.recordFromHere`.
-    public func jsonValue() throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
-    }
-}
-
-/// The editor document a recording started from the editor is inserted into.
-public struct RecordingDestination: Codable, Equatable, Sendable {
-    public let documentId: String
-    public let beforeBlockId: String?
-
-    public init(documentId: String, beforeBlockId: String?) {
-        self.documentId = documentId
-        self.beforeBlockId = beforeBlockId
-    }
-}
-
-/// The result of `recording.start` and `recording.status`.
-public struct RecordingStatus: Codable, Equatable, Sendable {
-    public let recording: Bool
-    public let sessionId: String?
-    public let scope: RecordingScope?
-    public let destination: RecordingDestination?
-
-    public init(recording: Bool, sessionId: String? = nil, scope: RecordingScope? = nil, destination: RecordingDestination? = nil) {
-        self.recording = recording
-        self.sessionId = sessionId
-        self.scope = scope
-        self.destination = destination
-    }
-
-    public static let idle = RecordingStatus(recording: false)
-}
-
-/// The result of `recording.stop`.
-public struct RecordingResult: Codable, Equatable, Sendable {
-    public let sessionId: String
-    /// Present as `null` for a recording with no editor destination, which is reviewed instead.
-    public let destination: RecordingDestination?
-    public let script: String
-    public let actionCount: Int
-
-    public init(sessionId: String, destination: RecordingDestination?, script: String, actionCount: Int) {
-        self.sessionId = sessionId
-        self.destination = destination
-        self.script = script
-        self.actionCount = actionCount
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case sessionId, destination, script, actionCount
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(sessionId, forKey: .sessionId)
-        try container.encode(destination, forKey: .destination)
-        try container.encode(script, forKey: .script)
-        try container.encode(actionCount, forKey: .actionCount)
-    }
 }
 
 // MARK: - Permissions
@@ -245,36 +109,17 @@ public struct AutomationRequestReport: Codable, Equatable, Sendable {
 
 // MARK: - Errors the shell renders
 
-/// The typed refusals shell-v1 names, read off a JSON-RPC error.
+/// The typed refusals the shell answers differently from any other error, read off a JSON-RPC error.
 public enum DaemonRefusal: Equatable, Sendable {
-    /// `-32004` with `code: accessibility-denied`: the daemon lacks the Accessibility grant.
-    case accessibilityDenied
-    /// `-32005` `recording-active`.
-    case recordingActive
-    /// `-32005` `recording-inactive`.
-    case recordingInactive
     /// `-32005` `consent-in-progress`.
     case consentInProgress
-    /// `-32004` `capability-unavailable`: the daemon has no code path for this tool at all, such as
-    /// `DebugSession` for the `debug.*` methods or `PointerDrag` for `drag` on macOS.
-    case notImplemented(capability: String)
 
     public init?(_ error: JSONRPCError) {
-        switch (error.code, error.data?["code"]?.stringValue, error.data?["reason"]?.stringValue) {
-        case (-32004, "accessibility-denied", _): self = .accessibilityDenied
-        case (-32004, "capability-unavailable", _):
-            guard let capability = error.data?["capability"]?.stringValue else { return nil }
-            self = .notImplemented(capability: capability)
-        case (-32005, _, "recording-active"): self = .recordingActive
-        case (-32005, _, "recording-inactive"): self = .recordingInactive
-        case (-32005, _, "consent-in-progress"): self = .consentInProgress
-        default: return nil
+        guard error.code == -32005, error.data?["reason"]?.stringValue == "consent-in-progress" else {
+            return nil
         }
+        self = .consentInProgress
     }
-
-    /// The capability the editor's debugger needs; a daemon without it answers every `debug.*`
-    /// method with `.notImplemented(capability: debugSessionCapability)`.
-    public static let debugSessionCapability = "DebugSession"
 }
 
 /// Why a call to the daemon produced no result.
@@ -325,18 +170,6 @@ public struct DaemonClient: Sendable {
 
     public func health() throws -> DaemonReport {
         try call("health", timeout: ShellContract.Timeout.poll)
-    }
-
-    public func recordingStatus() throws -> RecordingStatus {
-        try call("recording.status", timeout: ShellContract.Timeout.poll)
-    }
-
-    public func startRecording(scope: RecordingScope) throws -> RecordingStatus {
-        try call("recording.start", params: .object(["scope": try scope.jsonValue()]), timeout: ShellContract.Timeout.action)
-    }
-
-    public func stopRecording() throws -> RecordingResult {
-        try call("recording.stop", timeout: ShellContract.Timeout.action)
     }
 
     public func permit() throws -> PermitResult {

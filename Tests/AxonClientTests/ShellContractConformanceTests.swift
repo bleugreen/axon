@@ -55,36 +55,6 @@ private func roundTrips<T: Codable>(_ type: T.Type, _ name: String) throws -> T 
     #expect(report.provenance?.backend == "rust-axon-mac")
 }
 
-@Test func recordingShapesRoundTrip() throws {
-    #expect(try roundTrips(RecordingStatus.self, "recording-status-idle.json") == .idle)
-    let application = try roundTrips(RecordingStatus.self, "recording-status-application.json")
-    #expect(application.scope == .application(RecordingApp(name: "Calculator", bundleIdentifier: "com.apple.calculator")))
-    let editor = try roundTrips(RecordingStatus.self, "recording-status-editor.json")
-    #expect(editor.destination == RecordingDestination(documentId: "doc-7F3A", beforeBlockId: "block-12"))
-    let stopped = try roundTrips(RecordingResult.self, "recording-stop.json")
-    #expect(stopped.destination == nil)
-    #expect(stopped.actionCount == 1)
-}
-
-/// What the shell sends is what the daemon was pinned accepting.
-@Test func theShellSendsThePinnedStartRequests() throws {
-    for (name, scope) in [
-        ("recording-start-application.request.json", RecordingScope.application(RecordingApp(name: "Calculator", bundleIdentifier: "com.apple.calculator"))),
-        ("recording-start-all.request.json", .allApplications)
-    ] {
-        let pinned = try JSONDecoder().decode(JSONRPCRequest.self, from: fixtureData(name))
-        let sent = SentRequests()
-        let client = DaemonClient(socketPath: "/tmp/test.sock") { request, timeout in
-            sent.append(request, timeout)
-            return JSONRPCResponse(id: request.id, result: ["recording": .bool(true)])
-        }
-        _ = try client.startRecording(scope: scope)
-        #expect(sent.requests.first?.method == pinned.method)
-        #expect(sent.requests.first?.params == pinned.params, "\(name)")
-        #expect(sent.timeouts.first == ShellContract.Timeout.action)
-    }
-}
-
 @Test func permissionShapesRoundTrip() throws {
     #expect(try roundTrips(PermitResult.self, "permit.json").accessibility == .trusted)
     let status = try roundTrips(AutomationStatusReport.self, "automation-status.json")
@@ -94,17 +64,12 @@ private func roundTrips<T: Codable>(_ type: T.Type, _ name: String) throws -> T 
     #expect(try roundTrips(AutomationRequestReport.self, "automation-request-no-browser.json").outcomes.isEmpty)
 }
 
-@Test func theRefusalsTheShellRendersAreRecognized() throws {
-    for (name, refusal) in [
-        ("error-accessibility-denied.json", DaemonRefusal.accessibilityDenied),
-        ("error-recording-active.json", .recordingActive),
-        ("error-recording-inactive.json", .recordingInactive),
-        ("error-consent-in-progress.json", .consentInProgress)
-    ] {
-        let error = try roundTrips(JSONRPCError.self, name)
-        #expect(DaemonRefusal(error) == refusal, "\(name)")
-        #expect(DaemonCallError.rejected(error).refusal == refusal)
-    }
+@Test func onlyTheRefusalTheShellRendersIsRecognized() throws {
+    let pending = try roundTrips(JSONRPCError.self, "error-consent-in-progress.json")
+    #expect(DaemonRefusal(pending) == .consentInProgress)
+    #expect(DaemonCallError.rejected(pending).refusal == .consentInProgress)
+    let other = try roundTrips(JSONRPCError.self, "error-accessibility-denied.json")
+    #expect(DaemonRefusal(other) == nil)
 }
 
 @Test func anAbsentSocketReadsAsNotRunning() throws {
@@ -121,13 +86,11 @@ private func roundTrips<T: Codable>(_ type: T.Type, _ name: String) throws -> T 
         return JSONRPCResponse(id: request.id, error: JSONRPCError(code: -32601, message: "x"))
     }
     _ = try? client.health()
-    _ = try? client.recordingStatus()
     _ = try? client.automationStatus()
     _ = try? client.permit()
-    _ = try? client.stopRecording()
     _ = try? client.requestAutomation()
-    #expect(sent.requests.map(\.method) == ["health", "recording.status", "automation.status", "permit", "recording.stop", "automation.request"])
-    #expect(sent.timeouts == [2, 2, 2, 30, 30, 300])
+    #expect(sent.requests.map(\.method) == ["health", "automation.status", "permit", "automation.request"])
+    #expect(sent.timeouts == [2, 2, 30, 300])
 }
 
 private final class SentRequests: @unchecked Sendable {

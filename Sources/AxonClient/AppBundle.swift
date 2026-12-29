@@ -3,10 +3,10 @@ import Foundation
 /// A macOS `.app` bundle on disk, found from a path inside it.
 ///
 /// Axon ships one bundle. It holds two executables — the Rust daemon at `Contents/MacOS/Axon` and
-/// the Swift CLI at `Contents/Resources/bin/axon` — and two nested apps under
-/// `Contents/Library/Applications`: `Axon Menu.app`, the menu bar shell, and `Axon Editor.app`. More than one decision depends on finding one
-/// of these from another — locating the editor from the daemon, the CLI from the editor, and the
-/// identity `daemon install` registers — so the walks live here rather than once per caller.
+/// the Swift CLI at `Contents/Resources/bin/axon` — and one nested app, the menu bar shell at
+/// `Contents/Library/Applications/Axon Menu.app`. More than one decision depends on finding one of
+/// these from another — the menu from the daemon, the CLI from the menu, and the identity
+/// `daemon install` registers — so the walks live here rather than once per caller.
 public struct AppBundle: Equatable, Sendable {
     /// The identifier of Axon's own daemon app bundle.
     ///
@@ -15,23 +15,17 @@ public struct AppBundle: Equatable, Sendable {
     /// inherit — so it lives in one place rather than three that can drift apart.
     public static let axonDaemonIdentifier = "com.bleugreen.axon"
 
-    /// The identifier of the sibling editor app bundle.
-    public static let axonEditorIdentifier = "com.bleugreen.axon.editor"
-
-    /// Where the editor lives inside the daemon bundle.
-    ///
-    /// `Contents/Library/Applications` is the location macOS reserves for a nested application, and
-    /// nesting is what makes the pair inseparable: one bundle to drag, one bundle to replace, and
-    /// no way for the recorder and the editor to reach different versions.
-    public static let nestedEditorRelativePath = "Contents/Library/Applications/Axon Editor.app"
-
     /// The relative path of the CLI inside the daemon bundle.
     public static let bundledCLIRelativePath = "Contents/Resources/bin/axon"
 
     /// The identifier of the nested menu shell bundle.
     public static let axonMenuIdentifier = "com.bleugreen.axon.menu"
 
-    /// Where the menu shell lives inside the daemon bundle, beside the editor.
+    /// Where the menu shell lives inside the daemon bundle.
+    ///
+    /// `Contents/Library/Applications` is the location macOS reserves for a nested application, and
+    /// nesting is what makes the pair inseparable: one bundle to drag, one bundle to replace, and
+    /// no way for the daemon and the menu to reach different versions.
     ///
     /// Not in `Contents/MacOS`: a second executable there is attributed to the outer bundle's
     /// identity by nothing, and becomes a privacy subject keyed by its path. A nested application
@@ -40,9 +34,8 @@ public struct AppBundle: Equatable, Sendable {
 
     /// The `.app` that encloses a bundle nested at `Contents/Library/Applications`, by shape alone.
     ///
-    /// Identity is left to the caller, because callers want different things: the editor accepts
-    /// only Axon's own outer bundle, while the menu shell must also run inside a bench bundle that
-    /// carries a different identifier.
+    /// Identity is left to the caller, because the menu shell must also run inside a bench bundle
+    /// that carries a different identifier.
     public static func enclosingApp(ofNested nestedBundleURL: URL) -> URL? {
         var enclosing = nestedBundleURL.standardizedFileURL
         // <Nested>.app / Applications / Library / Contents -> the enclosing .app
@@ -58,36 +51,6 @@ public struct AppBundle: Equatable, Sendable {
         return enclosing
     }
 
-    /// Returns the editor nested inside a daemon bundle only when both halves identify as Axon and
-    /// declare the same release version. Launch Services can retain older registrations for years,
-    /// so falling back by bundle identifier would silently pair a current recorder with an
-    /// incompatible editor. Nesting makes version skew impossible to produce by installation, but
-    /// the guards still catch a bundle that was corrupted or assembled by hand.
-    public static func pairedEditorURL(
-        beside daemonBundleURL: URL,
-        fileManager: FileManager = .default
-    ) -> URL? {
-        pairedNestedURL(nestedEditorRelativePath, identifier: axonEditorIdentifier, beside: daemonBundleURL, fileManager: fileManager)
-    }
-
-    /// Whether anything at all sits where the nested editor belongs, matching or not.
-    ///
-    /// This tells a release that ships no editor from one whose editor is broken. It does not
-    /// follow symlinks, so a dangling link counts as a broken editor rather than an absent one.
-    /// Absence lets an update through, so only "no such file" proves it: a lookup that fails any
-    /// other way counts as an editor that is there.
-    public static func containsNestedEditor(_ daemonBundleURL: URL, fileManager: FileManager = .default) -> Bool {
-        let editorURL = daemonBundleURL.appendingPathComponent(nestedEditorRelativePath)
-        do {
-            _ = try fileManager.attributesOfItem(atPath: editorURL.path)
-            return true
-        } catch CocoaError.fileReadNoSuchFile {
-            return false
-        } catch {
-            return true
-        }
-    }
-
     /// Whether `path` is a regular file this user may execute, following symlinks.
     ///
     /// `FileManager.isExecutableFile` alone also accepts a searchable directory, which would let a
@@ -98,77 +61,31 @@ public struct AppBundle: Equatable, Sendable {
         return type == .typeRegular && fileManager.isExecutableFile(atPath: resolved)
     }
 
-    /// What to tell someone who asked for the editor when `pairedEditorURL` found none.
-    ///
-    /// Reinstalling repairs a mismatched editor, but cannot produce one the release does not ship.
-    public static func editorUnavailableMessage(
-        beside daemonBundleURL: URL,
-        fileManager: FileManager = .default
-    ) -> String {
-        guard containsNestedEditor(daemonBundleURL, fileManager: fileManager) else {
-            return "The Axon at \(daemonBundleURL.path) does not include Axon Editor.app, so it cannot open .axn files in an editor."
-        }
-        let expected = daemonBundleURL.appendingPathComponent(nestedEditorRelativePath)
-        return "The matching Axon Editor.app was not found at \(expected.path). Reinstall Axon to restore the paired applications."
-    }
-
-    /// The menu shell nested inside a daemon bundle, by the same rule as the editor: both halves
-    /// identify as Axon and declare the same version.
+    /// The menu shell nested inside a daemon bundle, only when both halves identify as Axon and
+    /// declare the same release version. Nesting makes version skew impossible to produce by
+    /// installation, but the guards still catch a bundle that was corrupted or assembled by hand.
     public static func pairedMenuURL(
         beside daemonBundleURL: URL,
         fileManager: FileManager = .default
     ) -> URL? {
-        pairedNestedURL(nestedMenuRelativePath, identifier: axonMenuIdentifier, beside: daemonBundleURL, fileManager: fileManager)
-    }
-
-    private static func pairedNestedURL(
-        _ relativePath: String,
-        identifier: String,
-        beside daemonBundleURL: URL,
-        fileManager: FileManager
-    ) -> URL? {
-        let nestedURL = daemonBundleURL.appendingPathComponent(relativePath, isDirectory: true)
-        guard fileManager.fileExists(atPath: nestedURL.path),
+        let menuURL = daemonBundleURL.appendingPathComponent(nestedMenuRelativePath, isDirectory: true)
+        guard fileManager.fileExists(atPath: menuURL.path),
               let daemonInfo = infoDictionary(at: daemonBundleURL.appendingPathComponent("Contents/Info.plist")),
-              let nestedInfo = infoDictionary(at: nestedURL.appendingPathComponent("Contents/Info.plist")),
+              let menuInfo = infoDictionary(at: menuURL.appendingPathComponent("Contents/Info.plist")),
               daemonInfo["CFBundleIdentifier"] as? String == axonDaemonIdentifier,
-              nestedInfo["CFBundleIdentifier"] as? String == identifier,
+              menuInfo["CFBundleIdentifier"] as? String == axonMenuIdentifier,
               let daemonVersion = daemonInfo["CFBundleShortVersionString"] as? String,
               !daemonVersion.isEmpty,
-              nestedInfo["CFBundleShortVersionString"] as? String == daemonVersion,
-              let executable = nestedInfo["CFBundleExecutable"] as? String,
+              menuInfo["CFBundleShortVersionString"] as? String == daemonVersion,
+              let executable = menuInfo["CFBundleExecutable"] as? String,
               isExecutableRegularFile(
-                  atPath: nestedURL.appendingPathComponent("Contents/MacOS/\(executable)").path,
+                  atPath: menuURL.appendingPathComponent("Contents/MacOS/\(executable)").path,
                   fileManager: fileManager
               )
         else {
             return nil
         }
-        return nestedURL
-    }
-
-    /// Returns the CLI of the daemon bundle that encloses a nested editor.
-    ///
-    /// The editor's only reliable route to a matching CLI is the bundle it was shipped inside. It
-    /// cannot ask Launch Services, which happily answers with whichever Axon it saw most recently,
-    /// and it cannot look for a sibling, which is the pre-nesting layout. Identity is checked on
-    /// the enclosing bundle for the same reason `DaemonProgram.resolved` checks it: any consumer
-    /// may embed the editor, and that layout is indistinguishable from Axon's own by shape alone.
-    public static func pairedDaemonCLIURL(
-        from editorBundleURL: URL,
-        fileManager: FileManager = .default
-    ) -> URL? {
-        guard let daemonBundleURL = enclosingApp(ofNested: editorBundleURL),
-              let bundle = AppBundle(bundleURL: daemonBundleURL, fileManager: fileManager),
-              bundle.identifier == axonDaemonIdentifier
-        else {
-            return nil
-        }
-        let cliURL = daemonBundleURL.appendingPathComponent(bundledCLIRelativePath)
-        guard isExecutableRegularFile(atPath: cliURL.path, fileManager: fileManager) else {
-            return nil
-        }
-        return cliURL
+        return menuURL
     }
 
     /// `CFBundleShortVersionString` of the bundle at `bundleURL`, when it declares one.

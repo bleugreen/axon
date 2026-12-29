@@ -2,15 +2,13 @@ import AppKit
 import AxonClient
 import Darwin
 import Foundation
-import UniformTypeIdentifiers
 
 /// The Axon menu bar item: a presentation of the daemon, holding no privacy grant of its own.
 ///
 /// Everything it shows comes from the daemon over the socket (shell-v1, `ShellContract`), and
-/// everything it does that needs a grant (recording, the Accessibility prompt, Automation consent)
-/// is a request the daemon carries out under its own identity. What is left here needs none:
-/// menus and alerts, reading launchd plists and bundle Info.plists, writing the user's recordings
-/// under `~/Library`, handing files to the editor, and the updater.
+/// everything it does that needs a grant (the Accessibility prompt, Automation consent) is a request
+/// the daemon carries out under its own identity. What is left here needs none: menus and alerts,
+/// reading launchd plists and bundle Info.plists, and the updater.
 @MainActor
 final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nonisolated private static let homebrewCaskName = "axon"
@@ -21,7 +19,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let enclosingBundle = AppBundle.enclosingApp(ofNested: Bundle.main.bundleURL)
     private let updateChecker = ReleaseUpdateChecker()
     private let homebrewInstaller: HomebrewInstaller? = HomebrewInstaller.locate().map { HomebrewInstaller(brewURL: $0) }
-    private let appRecency = RecordingAppRecencyStore()
     private var inputs: MenuInputs
     private var pollInFlight = false
     private var pollTimer: Timer?
@@ -42,8 +39,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
-        appRecency.start()
-        statusItem.button?.imagePosition = .imageOnly
+        configureStatusButton()
         // Whatever started this copy, an update's scaffolding is the successor's to clear. A menu
         // on a private socket (a bench or qualification candidate) leaves the production
         // updater's label alone.
@@ -51,7 +47,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             LaunchAgentManager.reapUpdateFinisher()
         }
         inputs.registrationWarning = registrationWarning()
-        inputs.strayEditorNotice = strayEditorNotice()
         render()
         poll()
         pollTimer = Timer.scheduledTimer(withTimeInterval: ShellContract.Timeout.poll, repeats: true) { [weak self] _ in
@@ -61,27 +56,25 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         pollTimer?.invalidate()
-        appRecency.stop()
     }
 
     // MARK: - Polling
 
-    /// `health` and `recording.status`, off the main thread, one round at a time. A round that
-    /// times out keeps what the shell last knew rather than replacing it with a guess.
+    /// `health`, off the main thread, one round at a time. A round that times out keeps what the
+    /// shell last knew rather than replacing it with a guess.
     private func poll() {
         guard !pollInFlight else { return }
         pollInFlight = true
         let client = client
         Task.detached(priority: .utility) {
             let health = Result { try client.health() }
-            let recording = Result { try client.recordingStatus() }
             await MainActor.run { [weak self] in
-                self?.apply(health: health, recording: recording)
+                self?.apply(health: health)
             }
         }
     }
 
-    private func apply(health: Result<DaemonReport, Error>, recording: Result<RecordingStatus, Error>) {
+    private func apply(health: Result<DaemonReport, Error>) {
         pollInFlight = false
         switch health {
         case let .success(report):
@@ -98,14 +91,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 inputs.daemon = .answered(report, stale: true)
             default:
                 inputs.daemon = .unreachable(String(describing: error))
-            }
-        }
-        switch recording {
-        case let .success(status):
-            inputs.recording = status
-        case let .failure(error):
-            if case .notRunning? = error as? DaemonCallError {
-                inputs.recording = .idle
             }
         }
         inputs.registrationWarning = registrationWarning()
@@ -129,7 +114,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         populate(menu)
         statusItem.menu = menu
-        updateStatusImage()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -186,9 +170,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .useThisCopy: useThisCopy()
         case .requestAccessibility: requestAccessibility()
         case .browserAutomation: requestBrowserAutomation()
-        case .openAxnFile: openAxnFile()
-        case .record: startRecording()
-        case .stopRecording: stopRecording()
         case .checkForUpdates: checkForUpdates()
         case .performUpdate: performAvailableUpdate()
         case .openReleasePage: openReleasePage()
@@ -196,33 +177,19 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateStatusImage() {
+    /// The icon, or the name when the bundle has lost its image: without either, the item would be
+    /// an invisible gap in the menu bar.
+    private func configureStatusButton() {
         guard let button = statusItem.button else { return }
-        let recording = MenuModel.isRecording(inputs)
-        button.title = ""
-        button.image = statusImage(recording: recording)
-        button.toolTip = recording ? "Axon Recording" : "Axon"
-    }
-
-    private func statusImage(recording: Bool) -> NSImage? {
-        guard let base = NSImage(named: "AxonMenuBarTemplate") else {
-            statusItem.button?.title = recording ? "REC" : "Axon"
-            return nil
+        button.toolTip = "Axon"
+        guard let image = NSImage(named: "AxonMenuBarTemplate") else {
+            button.title = "Axon"
+            return
         }
-        base.size = NSSize(width: 22, height: 22)
-        guard recording else {
-            base.isTemplate = true
-            return base
-        }
-        let image = NSImage(size: NSSize(width: 22, height: 22))
-        image.lockFocus()
-        NSColor.systemRed.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 20, height: 20)).fill()
-        base.isTemplate = true
-        base.draw(in: NSRect(x: 3, y: 3, width: 16, height: 16), from: .zero, operation: .destinationOut, fraction: 1)
-        image.unlockFocus()
-        image.isTemplate = false
-        return image
+        image.size = NSSize(width: 22, height: 22)
+        image.isTemplate = true
+        button.image = image
+        button.imagePosition = .imageOnly
     }
 
     // MARK: - Permissions
@@ -275,113 +242,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: - Recording
-
-    private func startRecording() {
-        let apps = AppResolver().recordableApps(recency: appRecency.snapshot())
-            .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
-        let scopes = RecordingScope.pickerScopes(for: apps)
-        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
-        scopes.forEach { picker.addItem(withTitle: $0.displayName) }
-        let alert = NSAlert()
-        alert.messageText = "Running Apps (with UI)"
-        alert.informativeText = "Choose the app whose actions Axon should record."
-        alert.accessoryView = picker
-        alert.addButton(withTitle: "Record")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let scope = scopes[picker.indexOfSelectedItem]
-        let client = client
-        Task.detached(priority: .userInitiated) {
-            let result = Result { try client.startRecording(scope: scope) }
-            await MainActor.run { [weak self] in self?.recordingStarted(result) }
-        }
-    }
-
-    private func recordingStarted(_ result: Result<RecordingStatus, Error>) {
-        switch result {
-        case let .success(status):
-            inputs.recording = status
-            render()
-        case let .failure(error):
-            switch (error as? DaemonCallError)?.refusal {
-            case .accessibilityDenied?:
-                let alert = NSAlert()
-                alert.messageText = "Accessibility Required"
-                alert.informativeText = "The Axon daemon needs Accessibility permission before it can record user actions."
-                alert.addButton(withTitle: "Request Accessibility")
-                alert.addButton(withTitle: "Cancel")
-                NSApp.activate()
-                if alert.runModal() == .alertFirstButtonReturn {
-                    requestAccessibility()
-                }
-            case .recordingActive?:
-                showAlert(title: "Recording Already Active", message: "Stop the current recording before starting another.")
-                poll()
-            default:
-                showAlert(title: "Unable to Start Recording", message: String(describing: error))
-            }
-        }
-    }
-
-    private func stopRecording() {
-        let scope = inputs.recording.scope
-        let client = client
-        Task.detached(priority: .userInitiated) {
-            let result = Result { try client.stopRecording() }
-            await MainActor.run { [weak self] in self?.recordingStopped(result, scope: scope) }
-        }
-    }
-
-    private func recordingStopped(_ result: Result<RecordingResult, Error>, scope: RecordingScope?) {
-        inputs.recording = .idle
-        render()
-        do {
-            let recording = try result.get()
-            try RecordingHandoff(openEditor: { [weak self] url in try self?.openEditor(url: url) })
-                .deliver(recording, scope: scope)
-        } catch {
-            showAlert(title: "Unable to Stop Recording", message: String(describing: error))
-        }
-        poll()
-    }
-
-    // MARK: - Editor
-
-    private func openAxnFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Open .axn File"
-        panel.allowedContentTypes = [UTType(filenameExtension: "axn") ?? .yaml, .yaml]
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try openEditor(url: AxonEditorURL.url(forEditing: url))
-        } catch {
-            showAlert(title: "Unable to Open Editor", message: String(describing: error))
-        }
-    }
-
-    /// Hands a URL to the editor nested in the same `Axon.app`, through Launch Services.
-    private func openEditor(url: URL) throws {
-        guard let enclosingBundle, let editor = AppBundle.pairedEditorURL(beside: enclosingBundle) else {
-            throw CocoaError(.executableNotLoadable, userInfo: [
-                NSLocalizedDescriptionKey: enclosingBundle.map { AppBundle.editorUnavailableMessage(beside: $0) }
-                    ?? "This menu is not inside an Axon.app, so there is no editor to open."
-            ])
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-a", editor.path, url.absoluteString]
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw CocoaError(.executableNotLoadable)
-        }
-    }
-
     // MARK: - Registration
 
     /// Says so when launchd's daemon registration points outside the bundle this menu is in.
@@ -395,28 +255,14 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return "Login item points at \(registered)"
     }
 
-    /// Names an `Axon Editor.app` standing on its own outside the bundle: residue from releases
-    /// that shipped two apps, and another Launch Services claimant on `.axn`.
-    private func strayEditorNotice() -> String? {
-        var candidates = [URL(fileURLWithPath: "/Applications/Axon Editor.app")]
-        if let enclosingBundle {
-            candidates.append(enclosingBundle.deletingLastPathComponent().appendingPathComponent("Axon Editor.app"))
-        }
-        for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
-            let version = AppBundle.shortVersion(of: candidate).map { " \($0)" } ?? ""
-            return "Leftover Axon Editor\(version) at \(candidate.path)"
-        }
-        return nil
-    }
-
-    /// Makes the enclosing bundle the registered one, through the same finisher an update uses,
-    /// then quits: launchd owns the registration now, and it points here.
     /// Whether this menu presents a daemon on a socket other than the production one, as a bench or
     /// qualification candidate does. Registration and update scaffolding belong to production.
     private var servesPrivateSocket: Bool {
         socketPath != AxonEnvironment.defaultSocketPath
     }
 
+    /// Makes the enclosing bundle the registered one, through the same finisher an update uses,
+    /// then quits: launchd owns the registration now, and it points here.
     private func useThisCopy() {
         guard !servesPrivateSocket else {
             showAlert(
@@ -553,70 +399,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 /// A menu item that carries the model's action, so one selector serves every entry.
 private final class ActionItem: NSMenuItem {
     var menuAction: MenuAction?
-}
-
-/// Which applications were used most recently, so the recording picker lists them first.
-///
-/// NSWorkspace activation notifications only; reading them needs no grant.
-@MainActor
-private final class RecordingAppRecencyStore {
-    private let defaultsKey = "recordingAppRecency"
-    private let maxEntries = 24
-    private var entries: [AppRecencyEntry] = []
-    private var activationObserver: NSObjectProtocol?
-
-    func start() {
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let snapshot = try? JSONDecoder().decode(AppRecencySnapshot.self, from: data) {
-            entries = snapshot.entries
-        }
-        if let frontmost = NSWorkspace.shared.frontmostApplication {
-            record(frontmost)
-        }
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            MainActor.assumeIsolated { self?.record(app) }
-        }
-    }
-
-    func stop() {
-        if let activationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
-        }
-        activationObserver = nil
-    }
-
-    func snapshot() -> AppRecencySnapshot {
-        AppRecencySnapshot(entries: entries)
-    }
-
-    private func record(_ app: NSRunningApplication) {
-        guard !app.isTerminated, app.activationPolicy == .regular else { return }
-        let bundleIdentifier = app.bundleIdentifier
-        let processIdentifier = app.processIdentifier
-        entries.removeAll { entry in
-            entry.processIdentifier == processIdentifier
-                || (bundleIdentifier != nil && entry.bundleIdentifier == bundleIdentifier)
-        }
-        entries.insert(
-            AppRecencyEntry(
-                bundleIdentifier: bundleIdentifier,
-                processIdentifier: processIdentifier,
-                lastActivatedAt: Date().timeIntervalSince1970
-            ),
-            at: 0
-        )
-        entries = Array(entries.prefix(maxEntries))
-        if let data = try? JSONEncoder().encode(AppRecencySnapshot(entries: entries)) {
-            UserDefaults.standard.set(data, forKey: defaultsKey)
-        }
-    }
 }
 
 @main

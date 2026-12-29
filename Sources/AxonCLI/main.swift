@@ -7,8 +7,6 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let command = arguments.first ?? "bootstrap"
 let socketPath = AxonEnvironment.socketPath()
 let jsonEncoder = JSONEncoder()
-let axonAppBundleIdentifier = AppBundle.axonDaemonIdentifier
-let axonEditorBundleIdentifier = AppBundle.axonEditorIdentifier
 
 do {
     switch command {
@@ -20,9 +18,6 @@ do {
 
     case "start":
         try startAxon()
-
-    case "edit":
-        try openAxnEditor(arguments: arguments)
 
     case "status":
         try printStatus(arguments: arguments)
@@ -190,8 +185,6 @@ do {
           doctor   report the running daemon's permissions
           mcp      run the daemon's MCP stdio facade (this Axon.app's Contents/MacOS/Axon mcp)
           start    register this Axon.app if needed, then start the daemon and its menu
-          edit <path.axn>
-                  open an axn file in the visual editor
           setup    start Axon and request permissions when needed
           permit   ask macOS to approve the running daemon identity
           \(ToolSurfaceSpec.cliUsageBlock.replacingOccurrences(of: "\n", with: "\n          "))
@@ -323,45 +316,12 @@ private func startAxon() throws {
 private func axonBundle() -> AppBundle? {
     guard let executable = try? resolvedExecutablePath(),
           let bundle = AppBundle.enclosing(executable),
-          bundle.identifier == axonAppBundleIdentifier,
+          bundle.identifier == AppBundle.axonDaemonIdentifier,
           bundle.mainExecutablePath != nil
     else {
         return nil
     }
     return bundle
-}
-
-private func openAxnEditor(arguments: [String]) throws {
-    guard arguments.count == 2 else {
-        throw CLIError.missingArguments("edit requires a path")
-    }
-    let fileURL = URL(fileURLWithPath: arguments[1]).standardizedFileURL
-    let editURL = AxonEditorURL.url(forEditing: fileURL)
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    if let daemonURL = bundledAxonAppURL() {
-        guard let editorURL = AppBundle.pairedEditorURL(beside: daemonURL) else {
-            throw CLIError.missingArguments(AppBundle.editorUnavailableMessage(beside: daemonURL))
-        }
-        process.arguments = ["-a", editorURL.path, editURL.absoluteString]
-    } else {
-        process.arguments = ["-b", axonEditorBundleIdentifier, editURL.absoluteString]
-    }
-    try process.run()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-        throw CLIError.missingArguments("Could not open axn file editor for \(fileURL.path)")
-    }
-}
-
-private func bundledAxonAppURL() -> URL? {
-    guard
-        let executable = try? resolvedExecutablePath(),
-        let bundle = AppBundle.enclosing(executable)
-    else {
-        return nil
-    }
-    return URL(fileURLWithPath: bundle.path, isDirectory: true)
 }
 
 /// The CLI-managed embedding lifecycle: two LaunchAgents, the daemon and its menu, both pointing

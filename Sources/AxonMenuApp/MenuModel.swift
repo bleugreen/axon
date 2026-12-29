@@ -34,13 +34,11 @@ struct MenuInputs: Equatable {
     /// The daemon's executable: health provenance when it reports one, otherwise the kernel's
     /// answer for its pid.
     var daemonExecutablePath: String?
-    var recording: RecordingStatus = .idle
     /// Resolved when the menu opens. Unknown counts as something to offer: an item with nothing
     /// left to do is a smaller failure than a grant with no way to mint it.
     var consentNeed: ConsentNeed?
     var update: UpdateState = .idle
     var registrationWarning: String?
-    var strayEditorNotice: String?
     /// The `Axon.app` this shell is nested in, when it is nested in one.
     var enclosingBundlePath: String?
     var shellVersion: String
@@ -51,9 +49,6 @@ enum MenuAction: Equatable {
     case useThisCopy
     case requestAccessibility
     case browserAutomation
-    case openAxnFile
-    case record
-    case stopRecording
     case checkForUpdates
     case performUpdate
     case openReleasePage
@@ -107,12 +102,6 @@ enum MenuModel {
         }
     }
 
-    /// Whether the status icon shows the recording variant.
-    static func isRecording(_ inputs: MenuInputs) -> Bool {
-        guard case .compatible = standing(inputs) else { return false }
-        return inputs.recording.recording
-    }
-
     static func entries(_ inputs: MenuInputs) -> [MenuEntry] {
         var entries: [MenuEntry] = [.label("Axon")]
         let standing = standing(inputs)
@@ -156,26 +145,13 @@ enum MenuModel {
         if let warning = inputs.registrationWarning {
             entries.append(.label(warning))
         }
-        if let notice = inputs.strayEditorNotice {
-            entries.append(.label(notice))
-        }
         entries.append(.separator)
 
-        let live = report != nil
         if let report, report.permissions.contains(where: { $0.name == HealthPermission.accessibility && !$0.granted }) {
             entries.append(.action("Request Accessibility", .requestAccessibility))
         }
-        if live, inputs.consentNeed != ConsentNeed.none {
+        if report != nil, inputs.consentNeed != ConsentNeed.none {
             entries.append(.action("Browser Automation...", .browserAutomation))
-        }
-        entries.append(.action("Open .axn File...", .openAxnFile))
-        if live, inputs.recording.recording {
-            let scope = inputs.recording.scope?.displayName ?? ""
-            let target = inputs.recording.destination == nil ? "" : " for the editor"
-            entries.append(.label("Recording \(scope)\(target)"))
-            entries.append(.action("Stop Recording...", .stopRecording))
-        } else {
-            entries.append(.action("Record...", .record, enabled: live))
         }
         entries += updateEntries(inputs.update)
         entries += [.separator, .action(quitTitle, .quit, keyEquivalent: "q")]

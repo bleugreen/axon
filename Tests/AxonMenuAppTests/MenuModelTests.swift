@@ -53,25 +53,29 @@ private func action(_ entries: [MenuEntry], _ wanted: MenuAction) -> (title: Str
     return nil
 }
 
-@Test func anAbsentDaemonDisablesEverythingButOpenUpdatesAndQuit() {
+@Test func anAbsentDaemonLeavesOnlyUpdatesAndQuit() {
     let entries = MenuModel.entries(inputs(.notRunning(socketPath: "/tmp/axon.sock")))
-    #expect(titles(entries).contains("Axon daemon not running (/tmp/axon.sock)"))
-    #expect(action(entries, .record)?.enabled == false)
-    #expect(action(entries, .openAxnFile)?.enabled == true)
+    #expect(titles(entries) == [
+        "Axon",
+        "Axon daemon not running (/tmp/axon.sock)",
+        "Check for Updates...",
+        "Quit Axon Menu"
+    ])
     #expect(action(entries, .checkForUpdates)?.enabled == true)
-    #expect(action(entries, .quit)?.title == "Quit Axon Menu")
-    #expect(action(entries, .browserAutomation) == nil)
-    #expect(action(entries, .requestAccessibility) == nil)
 }
 
 @Test func aPresentDaemonDrivesTheMenuAndRecoveryNeedsNoRestart() {
     var state = inputs(.notRunning(socketPath: "/tmp/axon.sock"))
-    #expect(action(MenuModel.entries(state), .record)?.enabled == false)
+    #expect(action(MenuModel.entries(state), .browserAutomation) == nil)
     state = inputs(.answered(report(), stale: false))
-    let entries = MenuModel.entries(state)
-    #expect(titles(entries).contains("Daemon 0.4.0: ready"))
-    #expect(action(entries, .record)?.enabled == true)
-    #expect(action(entries, .browserAutomation) != nil, "unknown need offers the item")
+    // Whether consent is needed is unknown until the menu opens, and unknown offers the item.
+    #expect(titles(MenuModel.entries(state)) == [
+        "Axon",
+        "Daemon 0.4.0: ready",
+        "Browser Automation...",
+        "Check for Updates...",
+        "Quit Axon Menu"
+    ])
 }
 
 @Test func aStaleAnswerSaysSoAndKeepsTheLastState() {
@@ -88,8 +92,8 @@ private func action(_ entries: [MenuEntry], _ wanted: MenuAction) -> (title: Str
         }
         let entries = MenuModel.entries(state)
         #expect(titles(entries).contains { $0.hasPrefix("Incompatible daemon at \(bundle)/Contents/MacOS/Axon") })
-        #expect(action(entries, .record)?.enabled == false)
-        #expect(action(entries, .openAxnFile)?.enabled == true)
+        #expect(action(entries, .browserAutomation) == nil)
+        #expect(action(entries, .checkForUpdates)?.enabled == true)
     }
     let unreadable = inputs(.unreadable("keyNotFound"))
     #expect(MenuModel.standing(unreadable) == .incompatible(path: "/tmp/axon.sock", reason: "keyNotFound"))
@@ -98,7 +102,7 @@ private func action(_ entries: [MenuEntry], _ wanted: MenuAction) -> (title: Str
 @Test func versionSkewIsNamedButNotDisabling() {
     let entries = MenuModel.entries(inputs(.answered(report(version: "0.4.1"), stale: false)))
     #expect(titles(entries).contains("Daemon 0.4.1 differs from this menu (0.4.0)"))
-    #expect(action(entries, .record)?.enabled == true)
+    #expect(action(entries, .browserAutomation)?.enabled == true)
 }
 
 @Test func aDaemonFromAnotherBundleIsAnIncumbent() {
@@ -133,46 +137,10 @@ private func action(_ entries: [MenuEntry], _ wanted: MenuAction) -> (title: Str
     }
 }
 
-@Test func anEditorStartedRecordingShowsAndStopsFromTheMenu() {
-    var state = inputs(.answered(report(), stale: false))
-    #expect(!MenuModel.isRecording(state))
-    state.recording = RecordingStatus(
-        recording: true,
-        sessionId: "recording-0001",
-        scope: .allApplications,
-        destination: RecordingDestination(documentId: "doc", beforeBlockId: nil)
-    )
-    let entries = MenuModel.entries(state)
-    #expect(MenuModel.isRecording(state))
-    #expect(titles(entries).contains("Recording All Running Apps for the editor"))
-    #expect(action(entries, .stopRecording) != nil)
-    #expect(action(entries, .record) == nil)
-    // The icon follows only a daemon the shell can drive.
-    state.daemon = .notRunning(socketPath: "/tmp/axon.sock")
-    #expect(!MenuModel.isRecording(state))
-}
-
-@Test func anUpdateInProgressSurvivesARecording() {
+@Test func anUpdateInProgressReplacesTheCheckItem() {
     var state = inputs(.answered(report(), stale: false))
     state.update = .downloading(version: "0.5.0", progress: 0.42)
-    state.recording = RecordingStatus(recording: true, sessionId: "r", scope: .allApplications)
-    let entries = titles(MenuModel.entries(state))
-    #expect(entries.contains("Downloading 0.5.0... 42%"))
-    #expect(entries.contains("Stop Recording..."))
-    state.recording = .idle
-    #expect(titles(MenuModel.entries(state)).contains("Downloading 0.5.0... 42%"))
-}
-
-@Test func thePickerListsEachApplicationOnceWithoutPids() {
-    let scopes = RecordingScope.pickerScopes(for: [
-        AppIdentity(bundleIdentifier: "com.apple.Safari", name: "Safari", processIdentifier: 10),
-        AppIdentity(bundleIdentifier: "com.apple.Safari", name: "Safari", processIdentifier: 11),
-        AppIdentity(bundleIdentifier: nil, name: "Tool", processIdentifier: 12)
-    ])
-    #expect(scopes == [
-        .application(RecordingApp(name: "Safari", bundleIdentifier: "com.apple.Safari")),
-        .application(RecordingApp(name: "Tool", bundleIdentifier: nil)),
-        .allApplications
-    ])
-    #expect(scopes.map(\.displayName) == ["Safari", "Tool", "All Running Apps"])
+    let entries = MenuModel.entries(state)
+    #expect(titles(entries).contains("Downloading 0.5.0... 42%"))
+    #expect(action(entries, .checkForUpdates) == nil)
 }

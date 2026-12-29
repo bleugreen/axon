@@ -17,7 +17,7 @@ exact version and upgrade deliberately; nothing in the contract resolves a mutab
 
 | Target | Artifact | Contains |
 | --- | --- | --- |
-| macos/aarch64 | `Axon-<version>-macos-aarch64.zip` | a signed `Axon.app` at the archive root: the daemon as its main executable, the nested `Axon Menu.app` and `Axon Editor.app`, and the bundled `axon` CLI |
+| macos/aarch64 | `Axon-<version>-macos-aarch64.zip` | a signed `Axon.app` at the archive root: the daemon as its main executable, the nested `Axon Menu.app`, and the bundled `axon` CLI |
 | windows/x86_64 | `axon-win-<version>-windows-x86_64.zip` | Authenticode-signed `axon-win.exe` |
 | linux/x86_64 | `axon-linux-<version>-linux-x86_64.tar.gz` | `axon-linux` and its systemd user unit template |
 
@@ -242,7 +242,7 @@ on macOS the answer is decided by the operating system's privacy model rather th
 
 On macOS the release ships one `Axon.app`. Its main executable, `Contents/MacOS/Axon`, is the
 daemon, built from `rust/axon-mac`. The CLI at `Contents/Resources/bin/axon` is only a client of
-it, and the menu and the editor are nested at `Contents/Library/Applications`. **`daemon install`
+it, and the menu is nested at `Contents/Library/Applications`. **`daemon install`
 registers the main executable**, argument-less, beside the menu. macOS attributes a privacy grant —
 Accessibility, Screen Recording — to a bundle identity only for that bundle's *main* executable;
 anything else, including a helper binary under `Contents/Resources`, is recorded against its
@@ -307,8 +307,9 @@ exact string `launchctl bootout gui/$UID/<label>` wants.
 ### Finishing an update
 
 The in-app updater on macOS lives in the menu. It accepts a downloaded bundle only when it carries
-the daemon, the CLI, and the nested menu (`com.bleugreen.axon.menu`) at the release's version, and
-when any nested editor it carries matches that version too. It then places it, and hands the re-registration to a one-shot LaunchAgent labelled
+the daemon, the CLI, and the nested menu (`com.bleugreen.axon.menu`) at the release's version.
+Versions before 0.4.1 also require the editor that releases before 0.5.0 nested there, so they
+refuse 0.5.0 and later. The updater places the bundle, then hands the re-registration to a one-shot LaunchAgent labelled
 `dev.axon.updater` that runs the new bundle's `Contents/Resources/bin/axon daemon install`. A
 separate job is structurally necessary: re-registering boots out `dev.axon.menu`, and the menu that
 started the update is that job's process, so it cannot survive its own bootout to see the install
@@ -584,7 +585,7 @@ implementations do exactly that and reject an unknown major rather than parsing 
 
 Two parts of the surface answer with a typed refusal on macOS rather than acting. `drag` stays in
 the CLI, the SDKs, and the MCP tool list, but the daemon refuses it with JSON-RPC `-32004` and
-capability `PointerDrag`, reason `not-implemented`. The editor's step debugger (`debug.*`) is
+capability `PointerDrag`, reason `not-implemented`. The step debugger (`debug.*`) is
 refused the same way with capability `DebugSession`. Both are statically absent from the macOS
 daemon rather than gated on permissions, so no grant or session state changes the answer.
 

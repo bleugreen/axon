@@ -6,8 +6,7 @@
 #   Contents/MacOS/Axon                          the Rust daemon (axon-mac), the bundle's main
 #                                                executable and only TCC subject
 #   Contents/Resources/bin/axon                  the Swift CLI, whose `mcp` execs the daemon's facade
-#   Contents/Library/Applications/Axon Menu.app    the unprivileged menu shell
-#   Contents/Library/Applications/Axon Editor.app  the .axn editor
+#   Contents/Library/Applications/Axon Menu.app  the unprivileged menu shell, the only nested app
 #
 # With --team, also requires the outer bundle's designated requirement to be Axon's identifier
 # anchored to that Developer ID team: the requirement TCC grants are recorded against, so a
@@ -23,7 +22,6 @@ if [[ "${3:-}" == "--team" ]]; then
 fi
 
 MENU="$APP/Contents/Library/Applications/Axon Menu.app"
-EDITOR="$APP/Contents/Library/Applications/Axon Editor.app"
 failures=0
 fail() {
   printf '%s: %s\n' "$APP" "$1" >&2
@@ -88,11 +86,8 @@ if /usr/bin/plutil -p "$MENU/Contents/Info.plist" | grep -Eq 'UsageDescription|C
   fail "Axon Menu.app declares usage strings or document/URL types"
 fi
 
-expect_plist "$EDITOR" CFBundleIdentifier com.bleugreen.axon.editor
-expect_plist "$EDITOR" CFBundleExecutable AxonEditor
-expect_plist "$EDITOR" CFBundleShortVersionString "$VERSION"
-expect_plist "$EDITOR" CFBundleVersion "$VERSION"
-[[ -f "$EDITOR/Contents/MacOS/AxonEditor" && -x "$EDITOR/Contents/MacOS/AxonEditor" ]] || fail "Axon Editor.app has no executable AxonEditor"
+NESTED_EXTRA="$(find "$APP/Contents/Library/Applications" -mindepth 1 -maxdepth 1 ! -name 'Axon Menu.app' -print)"
+[[ -z "$NESTED_EXTRA" ]] || fail "unexpected nested application: $NESTED_EXTRA"
 
 # Nothing besides the daemon in Contents/MacOS: a second executable there would be a path-keyed
 # privacy subject inside Axon's own bundle.

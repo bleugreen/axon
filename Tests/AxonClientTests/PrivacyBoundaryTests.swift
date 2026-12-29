@@ -65,8 +65,8 @@ private func code(_ text: String) -> String {
     }
 }
 
-/// Desktop, Documents, and Downloads are covered by Files and Folders protection; the shell's
-/// recordings go under `~/Library`, which is not.
+/// Desktop, Documents, and Downloads are covered by Files and Folders protection, so reaching one
+/// would raise a prompt against the shell.
 @Test func theShellTouchesNoProtectedFolder() throws {
     let forbidden = [
         "~/Documents", "~/Desktop", "~/Downloads", "/Documents", "/Desktop", "/Downloads",
