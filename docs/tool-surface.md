@@ -281,6 +281,10 @@ parameter ([axn/311](cairn://p/axn/311)). The answer carries one of:
   of the elements differ or `note: "baseline-expired"` when the daemon no longer holds the
   earlier observation.
 
+Every form withholds what a full observation of the same elements withholds. The comparison
+itself uses the original text, so a change from one withheld value to another is still
+reported, with a `<redacted: ...>` marker as both `from` and `to`.
+
 The comparison covers every element in the app's windows: role, subrole, label, value,
 description, identifier, actions, editability, child count and truncation. Frames, focus,
 enabled state and menu bars are left out. A baseline taken with `childDepth` holds fewer

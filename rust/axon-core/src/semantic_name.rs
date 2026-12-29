@@ -123,6 +123,32 @@ fn meaningful(value: Option<&str>) -> Option<String> {
         .filter(|v| !v.is_empty() && !v.starts_with("<redacted:"))
         .map(str::to_owned)
 }
+/// The fields an element takes its label from, most preferred first.
+const LABEL_FIELDS: [fn(&crate::Node) -> Option<&str>; 4] = [
+    |node| node.title.as_deref(),
+    |node| node.label.as_deref(),
+    |node| node.value.as_deref(),
+    |node| node.description.as_deref(),
+];
+/// The label the deriver gives `node`, read from `redacted`, the same element after redaction.
+///
+/// `node` decides which field the label comes from, because the deriver skips redacted text and
+/// would pick a different field from the redacted element.
+pub(crate) fn redacted_label<'a>(
+    node: &crate::Node,
+    redacted: &'a crate::Node,
+    redacted_app_name: &'a str,
+) -> Option<&'a str> {
+    LABEL_FIELDS
+        .iter()
+        .find(|field| meaningful(field(node)).is_some())
+        .and_then(|field| field(redacted))
+        .or_else(|| {
+            (status_item(node) && !redacted_app_name.trim().is_empty()).then_some(redacted_app_name)
+        })
+        .or(redacted.identifier.as_deref())
+        .map(str::trim)
+}
 fn generated(v: &str) -> bool {
     let b = v.as_bytes();
     (v.starts_with("_NS:") && v[4..].chars().all(|c| c.is_ascii_digit()))
@@ -199,10 +225,9 @@ fn collect(
     };
     let (lineage, human) = (lineage.as_slice(), human.as_slice());
     let identifier = meaningful(node.identifier.as_deref()).filter(|v| !generated(v));
-    let human_label = meaningful(node.title.as_deref())
-        .or_else(|| meaningful(node.label.as_deref()))
-        .or_else(|| meaningful(node.value.as_deref()))
-        .or_else(|| meaningful(node.description.as_deref()))
+    let human_label = LABEL_FIELDS
+        .iter()
+        .find_map(|field| meaningful(field(node)))
         // Many status items carry no text of their own, only an image; the application they
         // belong to is the name a person knows them by.
         .or_else(|| status.then(|| meaningful(Some(app_name))).flatten());
