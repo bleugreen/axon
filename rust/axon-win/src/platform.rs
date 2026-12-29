@@ -14,6 +14,9 @@ use serde::Serialize;
 
 #[path = "capture.rs"]
 mod graphics_capture;
+#[cfg(test)]
+#[path = "password_measurement.rs"]
+mod password_measurement;
 #[path = "pixel.rs"]
 mod pixel;
 use std::{
