@@ -1746,12 +1746,7 @@ impl<
                 })
                 .transpose()
                 .map_err(|error| rpc_error(-32603, error.to_string()))?;
-            let result = look_since_response(
-                snapshot.app.name.clone(),
-                snapshot.clone(),
-                next_since.clone(),
-                comparison,
-            );
+            let result = look_since_response(&snapshot, next_since.clone(), comparison);
             self.observations.insert(
                 next_since.as_str().into(),
                 RetainedObservation {
@@ -4984,6 +4979,43 @@ mod tests {
                     assert!(router.backend.invokes.is_empty());
                 }
             }
+        }
+
+        #[test]
+        fn change_checks_withhold_what_a_plain_look_withholds() {
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.windows[0].root.children[0].title = Some("API key".into());
+            let mut router = router(fake);
+            let look = json!({"app":"TextEdit","screenshot":false});
+            let first = ok(&mut router, "look", look.clone());
+            router.backend.snapshot.app.windows[0].root.children[0].value = Some("hunter2".into());
+
+            let answer = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","since":first["since"]}),
+            );
+            let change = &answer["diff"]["changed"][0];
+            assert_eq!(change["field"], "value");
+            assert_eq!(change["from"], Value::Null);
+            assert_eq!(change["to"], "<redacted: auth-credential>");
+            assert!(!answer.to_string().contains("hunter2"), "{answer}");
+
+            router.observations.clear();
+            let fallback = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","since":answer["since"]}),
+            );
+            assert_eq!(fallback["note"], "baseline-expired");
+            assert!(!fallback.to_string().contains("hunter2"), "{fallback}");
+            let plain = ok(&mut router, "look", look);
+            let value = "/app/windows/0/root/children/0/value";
+            assert_eq!(
+                fallback["observation"].pointer(value).unwrap(),
+                "<redacted: auth-credential>"
+            );
+            assert_eq!(fallback["observation"].pointer(value), plain.pointer(value));
         }
 
         #[test]

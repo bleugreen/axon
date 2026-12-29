@@ -4,7 +4,10 @@
 //! keys agree. Duplicate order is a conservative correspondence hint; it is never permission to
 //! pair unrelated controls.
 
-use crate::{Node, SemanticElementName, SemanticNameResolution, Snapshot};
+use crate::{
+    Node, SemanticElementName, SemanticNameResolution, Snapshot, redact_snapshot,
+    render_semantic_names, semantic_name::redacted_label,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -84,15 +87,20 @@ struct Entry<'a> {
     ordinal: Option<usize>,
 }
 
+/// Compares two snapshots by their raw text and reports the differences with sensitive text
+/// withheld, as a full look of each snapshot withholds it.
+///
+/// A change between two withheld texts is still a change: its `from` and `to` carry the markers,
+/// which can be equal.
 pub fn classify_semantic_diff(
-    baseline: &Snapshot,
+    baseline_snapshot: &Snapshot,
     baseline_names: &[SemanticElementName],
-    fresh: &Snapshot,
+    fresh_snapshot: &Snapshot,
     fresh_names: &[SemanticElementName],
     policy: DiffPolicy,
 ) -> Result<DiffClassification, DiffError> {
-    let baseline = entries(baseline, baseline_names)?;
-    let fresh = entries(fresh, fresh_names)?;
+    let baseline = entries(baseline_snapshot, baseline_names)?;
+    let fresh = entries(fresh_snapshot, fresh_names)?;
     let mut baseline_matched = vec![false; baseline.len()];
     let mut fresh_match = vec![None; fresh.len()];
 
@@ -111,65 +119,97 @@ pub fn classify_semantic_diff(
         .iter()
         .enumerate()
         .filter(|(index, _)| !baseline_matched[*index])
-        .map(|(_, entry)| entry.semantic.name.clone())
+        .map(|(_, entry)| entry)
         .collect::<Vec<_>>();
     let added = fresh
         .iter()
         .enumerate()
         .filter(|(index, _)| fresh_match[*index].is_none())
-        .map(|(_, entry)| AddedElement {
-            name: entry.semantic.name.clone(),
-            role: entry.semantic.role.clone(),
-            label: entry.semantic.label.clone(),
+        .map(|(_, entry)| entry)
+        .collect::<Vec<_>>();
+    let changed = fresh_match
+        .iter()
+        .zip(&fresh)
+        .filter_map(|(baseline_index, after)| Some((&baseline[(*baseline_index)?], after)))
+        .filter(|(before, after)| {
+            compared_fields(before.node, before.node) != compared_fields(after.node, after.node)
         })
         .collect::<Vec<_>>();
-    let mut changed = Vec::new();
-    let mut changed_elements = 0;
-    for (fresh_index, baseline_index) in fresh_match.iter().enumerate() {
-        let Some(baseline_index) = baseline_index else {
-            continue;
-        };
-        let before = changed.len();
-        compare_fields(
-            baseline[*baseline_index].node,
-            fresh[fresh_index].node,
-            &fresh[fresh_index].semantic.name,
-            &mut changed,
-        );
-        changed_elements += usize::from(changed.len() != before);
-    }
 
-    let diff = SemanticDiff {
-        added,
-        removed,
-        changed,
-    };
-    if diff.added.is_empty() && diff.removed.is_empty() && diff.changed.is_empty() {
+    let cost = added.len() + removed.len() + changed.len();
+    if cost == 0 {
         return Ok(DiffClassification::Unchanged);
     }
     let denominator = baseline.len().max(fresh.len());
-    let cost = diff.added.len() + diff.removed.len() + changed_elements;
     if denominator != 0 && cost as f64 / denominator as f64 > policy.threshold {
-        Ok(DiffClassification::ThresholdExceeded)
-    } else {
-        Ok(DiffClassification::Diff(diff))
+        return Ok(DiffClassification::ThresholdExceeded);
     }
+
+    let baseline_redacted = redact_snapshot(&render_semantic_names(
+        baseline_snapshot,
+        baseline_names,
+    ));
+    let fresh_redacted = redact_snapshot(&render_semantic_names(fresh_snapshot, fresh_names));
+    let baseline_nodes = preorder(&baseline_redacted);
+    let fresh_nodes = preorder(&fresh_redacted);
+    Ok(DiffClassification::Diff(SemanticDiff {
+        added: added
+            .into_iter()
+            .map(|entry| {
+                let redacted = fresh_nodes[entry.semantic.source_index];
+                AddedElement {
+                    name: rendered_name(redacted),
+                    role: redacted.role.clone(),
+                    label: redacted_label(entry.node, redacted, &fresh_redacted.app.name)
+                        .unwrap_or_default()
+                        .to_owned(),
+                }
+            })
+            .collect(),
+        removed: removed
+            .into_iter()
+            .map(|entry| rendered_name(baseline_nodes[entry.semantic.source_index]))
+            .collect(),
+        changed: changed
+            .into_iter()
+            .flat_map(|(before, after)| {
+                field_changes(
+                    before.node,
+                    baseline_nodes[before.semantic.source_index],
+                    after.node,
+                    fresh_nodes[after.semantic.source_index],
+                )
+            })
+            .collect(),
+    }))
 }
 
-fn entries<'a>(
-    snapshot: &'a Snapshot,
-    names: &'a [SemanticElementName],
-) -> Result<Vec<Entry<'a>>, DiffError> {
-    let mut nodes = Vec::new();
+fn rendered_name(node: &Node) -> String {
+    node.name
+        .clone()
+        .expect("every compared element had its semantic name rendered")
+}
+
+/// Every node in the order `source_index` counts them.
+fn preorder(snapshot: &Snapshot) -> Vec<&Node> {
     fn collect<'a>(node: &'a Node, nodes: &mut Vec<&'a Node>) {
         nodes.push(node);
         for child in &node.children {
             collect(child, nodes);
         }
     }
+    let mut nodes = Vec::new();
     for (root, _) in snapshot.app.roots() {
         collect(root, &mut nodes);
     }
+    nodes
+}
+
+fn entries<'a>(
+    snapshot: &'a Snapshot,
+    names: &'a [SemanticElementName],
+) -> Result<Vec<Entry<'a>>, DiffError> {
+    let nodes = preorder(snapshot);
     // Menu bars follow the windows in source-index order and are left out of the comparison: a
     // menu item's enabled state follows selection and focus, so it would report a change after
     // every action. Their nodes are still collected so the indices line up.
@@ -285,54 +325,53 @@ fn is_noise(node: &Node) -> bool {
         && node.actions.is_empty()
 }
 
-fn semantic_label(node: &Node) -> Option<&str> {
-    node.title
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| node.label.as_deref().filter(|v| !v.trim().is_empty()))
+/// The fields a comparison covers. `node` decides which of its fields is the label, and every
+/// text is read from `text`: the node itself, or the same node redacted.
+fn compared_fields(node: &Node, text: &Node) -> [(&'static str, Value); 10] {
+    let filled = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let label = if filled(&node.title) {
+        &text.title
+    } else if filled(&node.label) {
+        &text.label
+    } else {
+        &None
+    };
+    [
+        ("role", json!(text.role)),
+        ("subrole", json!(text.subrole)),
+        ("label", json!(label)),
+        ("value", json!(text.value)),
+        ("description", json!(text.description)),
+        ("identifier", json!(text.identifier)),
+        ("actions", json!(text.actions)),
+        ("editable", json!(text.editable)),
+        ("childCount", json!(text.child_count)),
+        ("truncationReason", json!(text.truncation_reason)),
+    ]
 }
 
-fn compare_fields(before: &Node, after: &Node, name: &str, changes: &mut Vec<FieldChange>) {
-    let fields = [
-        ("role", json!(before.role), json!(after.role)),
-        ("subrole", json!(before.subrole), json!(after.subrole)),
-        (
-            "label",
-            json!(semantic_label(before)),
-            json!(semantic_label(after)),
-        ),
-        ("value", json!(before.value), json!(after.value)),
-        (
-            "description",
-            json!(before.description),
-            json!(after.description),
-        ),
-        (
-            "identifier",
-            json!(before.identifier),
-            json!(after.identifier),
-        ),
-        ("actions", json!(before.actions), json!(after.actions)),
-        ("editable", json!(before.editable), json!(after.editable)),
-        (
-            "childCount",
-            json!(before.child_count),
-            json!(after.child_count),
-        ),
-        (
-            "truncationReason",
-            json!(before.truncation_reason),
-            json!(after.truncation_reason),
-        ),
-    ];
-    changes.extend(fields.into_iter().filter_map(|(field, from, to)| {
-        (from != to).then(|| FieldChange {
-            name: name.into(),
+/// The fields whose raw text differs, reported with their redacted text.
+fn field_changes(
+    before: &Node,
+    before_redacted: &Node,
+    after: &Node,
+    after_redacted: &Node,
+) -> Vec<FieldChange> {
+    let raw = compared_fields(before, before)
+        .into_iter()
+        .zip(compared_fields(after, after));
+    let redacted = compared_fields(before, before_redacted)
+        .into_iter()
+        .zip(compared_fields(after, after_redacted));
+    raw.zip(redacted)
+        .filter(|((from, to), _)| from != to)
+        .map(|(_, ((field, from), (_, to)))| FieldChange {
+            name: rendered_name(after_redacted),
             field: field.into(),
             from,
             to,
         })
-    }));
+        .collect()
 }
 
 #[cfg(test)]
@@ -429,6 +468,116 @@ mod tests {
         };
         assert_eq!(reverse.changed[0].from, json!("axon"));
         assert_eq!(reverse.changed[0].to, Value::Null);
+    }
+
+    const CREDENTIAL: &str = "<redacted: auth-credential>";
+    const PII: &str = "<redacted: pii-identifier>";
+
+    fn field(role: &str, label: &str, value: Option<&str>) -> Node {
+        Node {
+            value: value.map(Into::into),
+            ..node(role, Some(label))
+        }
+    }
+    fn diff(before: &Snapshot, after: &Snapshot) -> SemanticDiff {
+        match classify(before, after) {
+            DiffClassification::Diff(diff) => diff,
+            other => panic!("expected a diff, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn changed_values_are_withheld_by_label_role_and_pattern() {
+        for (role, label, value, expected) in [
+            ("AXTextField", "API key", "hunter2", CREDENTIAL),
+            ("AXSecureTextField", "Entry", "swordfish", CREDENTIAL),
+            ("AXTextField", "Contact", "ada@example.com", PII),
+            ("AXTextField", "City", "Paris", "Paris"),
+        ] {
+            let empty = snapshot("s1", vec![field(role, label, None)]);
+            let filled = snapshot("s2", vec![field(role, label, Some(value))]);
+            let entered = diff(&empty, &filled);
+            assert_eq!(entered.changed.len(), 1, "{label}");
+            assert_eq!(entered.changed[0].field, "value");
+            assert_eq!(entered.changed[0].from, Value::Null);
+            assert_eq!(entered.changed[0].to, expected);
+            let cleared = diff(&filled, &empty);
+            assert_eq!(cleared.changed[0].from, expected);
+            assert_eq!(cleared.changed[0].to, Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_change_between_two_withheld_values_is_still_a_change() {
+        let before = snapshot(
+            "s1",
+            vec![field("AXTextField", "API key", Some("hunter2"))],
+        );
+        let after = snapshot(
+            "s2",
+            vec![field("AXTextField", "API key", Some("hunter3"))],
+        );
+        let changed = diff(&before, &after).changed;
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].from, CREDENTIAL);
+        assert_eq!(changed[0].to, CREDENTIAL);
+    }
+
+    #[test]
+    fn a_changed_value_is_withheld_for_what_its_ancestors_are_called() {
+        let tree = |id: &str, value: &str| {
+            let mut panel = node("AXGroup", Some("Recovery codes"));
+            panel.description = Some("recovery code".into());
+            panel.children = vec![field("AXTextField", "First", Some(value))];
+            snapshot(id, vec![panel])
+        };
+        let changed = diff(&tree("s1", "alpha"), &tree("s2", "bravo")).changed;
+        assert_eq!(changed[0].from, CREDENTIAL);
+        assert_eq!(changed[0].to, CREDENTIAL);
+    }
+
+    #[test]
+    fn a_changed_label_is_withheld_by_pattern() {
+        let tree = |id: &str, label: &str| {
+            let mut contact = node("AXButton", Some(label));
+            contact.identifier = Some("contact".into());
+            snapshot(id, vec![contact, node("AXButton", Some("Save"))])
+        };
+        let before = tree("s1", "ada@example.com");
+        let after = tree("s2", "ada example com");
+        let changed = diff(&before, &after).changed;
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].field, "label");
+        assert_eq!(changed[0].from, PII);
+        assert_eq!(changed[0].to, "ada example com");
+    }
+
+    #[test]
+    fn added_and_removed_elements_withhold_labels_and_names() {
+        let others = || {
+            ["A", "B", "C"]
+                .map(|label| node("AXButton", Some(label)))
+                .to_vec()
+        };
+        let without = snapshot("s1", others());
+
+        // With no title or label, the element's label is its value.
+        let mut secret = node("AXSecureTextField", None);
+        secret.value = Some("swordfish".into());
+        let mut children = others();
+        children.push(secret);
+        let added = diff(&without, &snapshot("s2", children)).added;
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].label, CREDENTIAL);
+
+        // A phone number survives slugging, so a plain look withholds the name too.
+        let mut children = others();
+        children.push(node("AXButton", Some("415-555-2671")));
+        let with = snapshot("s3", children);
+        let added = diff(&without, &with).added;
+        assert_eq!(added[0].label, PII);
+        assert_eq!(added[0].name, PII);
+        assert_eq!(diff(&with, &without).removed, [PII]);
     }
 
     #[test]

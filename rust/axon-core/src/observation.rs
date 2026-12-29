@@ -1,6 +1,6 @@
 use crate::{
-    AppQuery, BackendError, DiffClassification, RecognizedText, SemanticDiff, Snapshot, SnapshotId,
-    WireElementTarget,
+    AppQuery, BackendError, DiffClassification, Node, RecognizedText, Rect, SemanticDiff, Snapshot,
+    SnapshotId, WireElementTarget,
 };
 use regex::{Regex, RegexSet};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -26,6 +26,42 @@ pub const OBSERVATION_NOTE_NO_WINDOWS: &str = "no-windows";
 /// naming what was withheld.
 pub fn redact_observation(value: &mut Value) {
     redact_recursive(value, None, &DeterministicRedactionContext::default());
+}
+
+/// The snapshot with every string replaced that [`redact_observation`] withholds from a full look.
+///
+/// The whole tree is redacted at once because an element's text can be withheld for what its
+/// ancestors, window or application are called.
+pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
+    fn take_frames(node: &mut Node, frames: &mut Vec<Option<Rect>>) {
+        frames.push(node.frame.take());
+        for child in &mut node.children {
+            take_frames(child, frames);
+        }
+    }
+    fn restore_frames(node: &mut Node, frames: &mut impl Iterator<Item = Option<Rect>>) {
+        node.frame = frames.next().flatten();
+        for child in &mut node.children {
+            restore_frames(child, frames);
+        }
+    }
+    // Frames stay out of the round trip: JSON has no form for a non-finite coordinate, so a node
+    // carrying one would not deserialize.
+    let mut unframed = snapshot.clone();
+    let mut frames = Vec::new();
+    for root in unframed.app.roots_mut() {
+        take_frames(root, &mut frames);
+    }
+    let mut value = serde_json::to_value(&unframed).expect("snapshot serialization cannot fail");
+    redact_observation(&mut value);
+    let mut redacted: Snapshot =
+        serde_json::from_value(value).expect("redaction only replaces strings with strings");
+    redacted.app.process_id = snapshot.app.process_id;
+    let mut frames = frames.into_iter();
+    for root in redacted.app.roots_mut() {
+        restore_frames(root, &mut frames);
+    }
+    redacted
 }
 
 fn redact_recursive(
@@ -856,13 +892,16 @@ impl LookSinceResult {
     }
 }
 
+/// The answer to a change check, withholding what a full look of `observation` withholds.
+///
+/// A diff arrives already redacted from [`crate::classify_semantic_diff`].
 pub fn look_since_response(
-    app: impl Into<String>,
-    observation: Snapshot,
+    observation: &Snapshot,
     since: SinceToken,
     comparison: Option<DiffClassification>,
 ) -> LookSinceResult {
-    let app = app.into();
+    let observation = redact_snapshot(observation);
+    let app = observation.app.name.clone();
     match comparison {
         None => {
             LookSinceResult::fallback(app, observation, since, LookFallbackNote::BaselineExpired)
@@ -1333,7 +1372,7 @@ pub(crate) mod since_tests {
     #[test]
     fn missing_baseline_is_a_full_fallback() {
         let token = SinceToken::new("fixture.app", &SnapshotId("fixture-1".into()), 2);
-        let result = look_since_response("Fixture", snapshot(), token, None);
+        let result = look_since_response(&snapshot(), token, None);
         assert!(matches!(
             result,
             LookSinceResult::Full(LookFull {
@@ -1341,5 +1380,66 @@ pub(crate) mod since_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn full_fallbacks_withhold_exactly_what_a_full_look_withholds() {
+        let mut observed = snapshot();
+        let template = observed.app.windows[0].root.clone();
+        let field = |title: &str, role: &str, value: &str| Node {
+            role: role.into(),
+            title: Some(title.into()),
+            value: Some(value.into()),
+            frame: Some(Rect::default()),
+            ..template.clone()
+        };
+        observed.app.windows[0].title = Some("Mail for ada@example.com".into());
+        observed.app.windows[0].root.children = vec![
+            field("API key", "AXTextField", "hunter2"),
+            field("Entry", "AXSecureTextField", "swordfish"),
+            field("Contact", "AXTextField", "grace@example.com"),
+            field("City", "AXTextField", "Paris"),
+        ];
+        let look = format_snapshot(
+            &observed,
+            &LookDisplayOptions {
+                depth: None,
+                tree: true,
+                frames: true,
+                format: LookFormat::Observation,
+            },
+        );
+        let values = &look["app"]["windows"][0]["root"]["children"];
+        assert_eq!(values[0]["value"], "<redacted: auth-credential>");
+        assert_eq!(values[1]["value"], "<redacted: auth-credential>");
+        assert_eq!(values[2]["value"], "<redacted: pii-identifier>");
+        assert_eq!(values[3]["value"], "Paris");
+
+        let token = SinceToken::new("fixture.app", &observed.id, 2);
+        for (comparison, note) in [
+            (None, "baseline-expired"),
+            (
+                Some(DiffClassification::ThresholdExceeded),
+                "diff-exceeded-threshold",
+            ),
+        ] {
+            let answer =
+                serde_json::to_value(look_since_response(&observed, token.clone(), comparison))
+                    .unwrap();
+            assert_eq!(answer["note"], note);
+            assert_eq!(answer["since"], token.as_str());
+            assert_eq!(answer["observation"], look);
+        }
+    }
+
+    #[test]
+    fn redacting_a_snapshot_keeps_its_process_and_unserializable_frames() {
+        let mut observed = snapshot();
+        observed.app.process_id = Some(4242);
+        observed.app.windows[0].root.frame = Some(Rect {
+            x: f64::INFINITY,
+            ..Rect::default()
+        });
+        assert_eq!(redact_snapshot(&observed), observed);
     }
 }
