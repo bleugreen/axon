@@ -20,7 +20,7 @@ enum UpdateState: Equatable {
     case idle
     case checking
     case upToDate(version: String)
-    case available(ReleaseUpdate, brewManaged: Bool)
+    case available(ReleaseUpdate)
     case downloading(version: String, progress: Double)
     case installing(version: String)
     /// The new bundle is in place and launchd has been handed the re-registration.
@@ -167,7 +167,7 @@ enum MenuModel {
         case let .upToDate(version):
             // Never a dead end: a check that raced a release must be repeatable without relaunching.
             return [.label("Up to Date (\(version))"), .action("Check Again", .checkForUpdates)]
-        case let .available(update, _):
+        case let .available(update):
             return [.action("Update to \(update.latestVersion)...", .performUpdate)]
         case let .downloading(version, progress):
             return [.label("Downloading \(version)... \(Int((progress * 100).rounded()))%")]
