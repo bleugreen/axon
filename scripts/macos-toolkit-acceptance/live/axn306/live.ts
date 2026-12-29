@@ -31,9 +31,9 @@ const settled = await until("unchanged", first);
 const click = await app.click(name) as Json;
 const changed = await until("diff", settled.since);
 const ok = selector === process.argv[2] && chained && settled.unchanged === true
-  && click.success === true && "diff" in changed;
+  && click.dispatchSuccess === true && "diff" in changed;
 console.log(JSON.stringify({
   ok, selector, noArgumentKeys: Object.keys(bare).sort(), chained,
-  beforePress: Object.keys(settled).sort(), clickSuccess: click.success, afterPress: changed,
+  beforePress: Object.keys(settled).sort(), clickDispatched: click.dispatchSuccess, afterPress: changed,
 }));
 process.exit(ok ? 0 : 1);

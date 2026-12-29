@@ -71,7 +71,8 @@ def record() -> dict[str, dict[str, Any]]:
         "y": frame["y"] + frame["height"] / 2,
     }
     refused = call("click", {"target": {"point": point}})
-    if not click.get("success") or not refused.get("refusal"):
+    # A click never reports `success`: the daemon cannot read back what pressing something achieved.
+    if not click.get("dispatchSuccess") or not refused.get("refusal"):
         raise SystemExit(f"unexpected click results: {click} / {refused}")
     return {
         "socket-look-calculator-macos.json": look,

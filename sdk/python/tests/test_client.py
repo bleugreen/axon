@@ -174,13 +174,18 @@ class TestErrorsAndRefusals:
         finally:
             daemon.stop()
 
-    def test_a_semantic_click_the_daemon_verified_comes_back_verbatim(self) -> None:
+    def test_a_click_that_landed_unconfirmed_comes_back_verbatim(self) -> None:
+        # The press was delivered, but no click can read back its effect, so `success` stays false.
+        # That is an ordinary result: raising would make every working click look like a failure.
         recorded = socket_fixture("socket-click-calculator-macos.json")
         daemon, axon = connect_to(socket_health(), lambda _: recorded)
         try:
             assert axon.app("Calculator").click("button:7") == recorded
             assert recorded["deliveryPolicy"] == "backgroundOnly"
             assert recorded["delivery"] == "semantic"
+            assert recorded["dispatchSuccess"] is True
+            assert recorded["success"] is False
+            assert recorded["refusal"] is None
         finally:
             daemon.stop()
 

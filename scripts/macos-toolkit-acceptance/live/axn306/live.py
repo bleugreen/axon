@@ -30,7 +30,7 @@ settled = until("unchanged", first)
 click = app.click(name)
 changed = until("diff", settled.get("since"))
 ok = (selector == sys.argv[1] and chained and settled.get("unchanged") is True
-      and click.get("success") is True and "diff" in changed)
+      and click.get("dispatchSuccess") is True and "diff" in changed)
 print(json.dumps({"ok": ok, "selector": selector, "noArgumentKeys": sorted(bare), "chained": chained,
-                  "beforePress": sorted(settled), "clickSuccess": click.get("success"), "afterPress": changed}))
+                  "beforePress": sorted(settled), "clickDispatched": click.get("dispatchSuccess"), "afterPress": changed}))
 sys.exit(not ok)

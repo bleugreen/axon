@@ -86,6 +86,10 @@ Everything else belongs to the daemon:
 - **A refusal is not an error.** A JSON-RPC error raises `AxonRpcError`, because the request never
   reached its tool. An action that was refused returns normally with a `refusal` object on the
   result; deciding what to do about a policy refusal is the caller's job.
+- **Check `dispatchSuccess` after a click, not `success`.** `dispatchSuccess` says the action was
+  delivered. `success` also needs the daemon to have confirmed the effect, which it never can for a
+  click, so a click that worked still reports `success: False`. To learn what it did, use
+  `wait_for_value`, or look again.
 
 ### What changed
 

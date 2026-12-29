@@ -69,7 +69,7 @@ def calculator():
 
 
 def requirement(app):
-    return sh("/usr/bin/codesign", "-d", "-r-", app)[1].split("designated => ")[-1]
+    return sh("/usr/bin/codesign", "-d", "-r-", app)[1].split("designated => ")[-1].splitlines()[0]
 
 
 def tool(names, *probe):
