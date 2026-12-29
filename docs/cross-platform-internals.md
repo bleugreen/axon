@@ -10,10 +10,10 @@ These are the only sources that promote or sustain a **Supported** cell.
 
 | evidence | where | what it proves | cadence |
 | --- | --- | --- | --- |
-| macOS live loop | `.github/workflows/live.yml` `macos` job | capture → resolve → `invoke` `AXPress` → verified Calculator display; a window PNG; `look(since:)` answering unchanged before a press and changed after it; OCR screen text; replay of a recording the 0.3.6 Swift daemon made; complete health-v1 document naming `rust-axon-mac` and shell contract 1; Accessibility grant — each asserted against the daemon launchd started from the built bundle under the lane's private label, by process id | every push to `main` |
-| macOS grant-carry upgrade verification | `bglab-mac`, measured during the axn/119 v0.3.0 rollout | `daemon install` from `~/.local/lib/axon/0.3.0` repointed the LaunchAgent from 0.2.3 while the unchanged `com.bleugreen.axon` bundle identity carried Accessibility and Screen Recording grants across the upgrade: the daemon returned ready in about one second with all fifteen capabilities usable and no System Settings prompts | manual (2026-08-11); re-run on changes to bundle identity or installation registration |
-| Linux live loop (Wayland) | `.github/workflows/live.yml` `linux` job, on `bglab-ub` (GNOME/Mutter Wayland) | AT-SPI capture/resolve/invoke with verified readback on GNOME Calculator; honest refusal of global input at both policies and of `recording.start` with `wayland-restricted`; systemd-user lifecycle and health-v1, including the session accessibility switch this runner has on | every push to `main` |
-| Linux X11 live loop | `.github/workflows/live.yml` `linux-x11` job, on `bginf-sp2` (GNOME 46 on Xorg) | a direct X11 window screenshot of GNOME Calculator, checked against the window's size as a separate X client reads it and against a blank capture; AT-SPI invoke with verified readback; `keyboard` into Calculator refused under `backgroundOnly` (naming the GTK 4 pixel refusal) and delivered under `foregroundPermitted` through XTEST, with activation proved from a known window, the `0` → `07` transition read back, and the foreground handed back; the XRecord recorder end to end via `scripts/linux-recording-probe --target gtk3`, including the daemon's own XTEST input kept out of recordings; systemd-user lifecycle and health-v1 with input, capture, hit testing, and observation usable | every push to `main` |
+| macOS live loop | `.github/workflows/live.yml` `macos` job | capture → resolve → `invoke` `AXPress` → verified Calculator display; a window PNG; `look(since:)` answering unchanged before a press and changed after it; OCR screen text; complete health-v1 document naming `rust-axon-mac` and shell contract 2; Accessibility grant — each asserted against the daemon launchd started from the built bundle under the lane's private label, by process id | every push to `main` |
+| macOS grant-carry upgrade verification | `bglab-mac`, measured during the axn/119 v0.3.0 rollout | `daemon install` from `~/.local/lib/axon/0.3.0` repointed the LaunchAgent from 0.2.3 while the unchanged `com.bleugreen.axon` bundle identity carried Accessibility and Screen Recording grants across the upgrade: the daemon returned ready in about one second with every capability usable and no System Settings prompts | manual (2026-08-11); re-run on changes to bundle identity or installation registration |
+| Linux live loop (Wayland) | `.github/workflows/live.yml` `linux` job, on `bglab-ub` (GNOME/Mutter Wayland) | AT-SPI capture/resolve/invoke with verified readback on GNOME Calculator; honest refusal of global input at both policies; systemd-user lifecycle and health-v1, including the session accessibility switch this runner has on | every push to `main` |
+| Linux X11 live loop | `.github/workflows/live.yml` `linux-x11` job, on `bginf-sp2` (GNOME 46 on Xorg) | a direct X11 window screenshot of GNOME Calculator, checked against the window's size as a separate X client reads it and against a blank capture; AT-SPI invoke with verified readback; `keyboard` into Calculator refused under `backgroundOnly` (naming the GTK 4 pixel refusal) and delivered under `foregroundPermitted` through XTEST, with activation proved from a known window, the `0` → `07` transition read back, and the foreground handed back; systemd-user lifecycle and health-v1 with input, capture, and hit testing usable | every push to `main` |
 | Windows live loop | `.github/workflows/live.yml` `windows` job | the interactive-session daemon serves `look` through the DACL-restricted pipe; against a probe-owned isolated Edge window targeted by its window-owning process id, Ctrl+L, text, Return, and a page-content click dispatch through the foreground rung and are verified from page state; the complete health-v1 document and the desktop's unchanged registration are also asserted | every push to `main` |
 | Hermetic X11 foreground test | `.github/workflows/test.yml` Linux job; `rust/axon-linux/tests/x11_foreground.rs` | the X11 activate/prove/dispatch/restore conversation against a real X server with a miniature EWMH window manager | every pull request |
 | Hermetic AT-SPI activation test | `.github/workflows/test.yml` Linux job; `rust/axon-linux/tests/atspi_activation.rs` | that the attributes call is issued against the application root and only once per application, that the bounded wait ends when a withholding provider publishes rather than when the bound expires, and that a provider which never publishes is reported as withheld rather than as empty — against a private session bus and a provider built to withhold the way Chromium does; and, on a second private bus, that the session's accessibility switch is read live rather than remembered and reaches health-v1 as a degraded session | every pull request |
@@ -27,13 +27,12 @@ These are the only sources that promote or sustain a **Supported** cell.
 ### Environment notes
 
 **macOS.** The live loop covers the semantic rung end to end, a window
-screenshot, `look(since:)`, OCR screen text, and the replay of a recording the
-Swift daemon made before 0.4.0. The pointer and keyboard cells are the gap:
-macOS is the most-used platform, and its application and foreground rungs are
-covered by `axon-mac`'s deterministic suite and by dated bench sessions (see
-the [capability census](platform-capability-matrix.md)) but by no lane. The
-promotion path is to extend the macOS live loop with a click that falls to the
-foreground rung.
+screenshot, `look(since:)`, and OCR screen text. The pointer and keyboard cells
+are the gap: macOS is the most-used platform, and its application and foreground
+rungs are covered by `axon-mac`'s deterministic suite and by dated bench
+sessions (see the [capability census](platform-capability-matrix.md)) but by no
+lane. The promotion path is to extend the macOS live loop with a click that
+falls to the foreground rung.
 
 **Windows.** Mechanism and probe findings are in
 [Windows backend](#windows-backend). Two restrictions are deliberately not
@@ -49,8 +48,7 @@ bench is a DGX Spark (aarch64, Ubuntu 24.04) running GNOME 46 on Xorg — DGX
 OS forces `nvidia-drm modeset=0`, so Wayland is unavailable there by design,
 which is what makes it a stable X11 bench rather than one a login-screen
 choice could flip. A third desktop, `bginf-halo` (Fedora 43, Xfce on X11), is
-not a runner; it is where the toolkit acceptance table and the first
-recording round trip were measured by hand, with Chromium as the target. On
+not a runner; it is where the toolkit acceptance table was measured by hand. On
 every Linux environment `scroll` is refused — AT-SPI has no portable
 delta-scroll operation, and it is never silently replaced with global wheel
 input.
@@ -77,11 +75,10 @@ by hand on the machine:
   front and prints what held the foreground before the first aimed action.
 - *GNOME Calculator is GTK 4.* Its AT-SPI extents are zeroed on X11, so it is
   the right target for semantic invoke, capture, and foreground keystrokes but
-  the wrong one for anything aimed at a point — element-at-point enrichment of
-  a recorded click among them. The recording step targets the GTK 3 probe
-  window instead. Calculator is also single-instance: a launch beside a
-  running one hands its arguments over and exits, so each step tracks the
-  Calculator it launched by pid and refuses to start beside another.
+  the wrong one for anything aimed at a point. Calculator is also
+  single-instance: a launch beside a running one hands its arguments over and
+  exits, so each step tracks the Calculator it launched by pid and refuses to
+  start beside another.
 
 **GNOME/Mutter (Wayland).** The Wayland half of the Linux live loop runs on
 `bglab-ub`. Its two compositor-specific findings are
@@ -141,10 +138,6 @@ should be discoverable here first.
   0.4.0; the CLI and SDKs keep the verb, and `axon-mac` refuses it with
   `-32004` and capability `PointerDrag`. No Rust facade lists it, so an MCP
   `drag` call is refused at the facade with `-32602`.
-- The step debugger (`debug.*`) on macOS: refused with `-32004` and
-  capability `DebugSession` since 0.4.0, when the Swift daemon that ran the
-  session was deleted. Porting the session into `axon-core`, which would give Windows
-  and Linux the debugger too, is follow-up work.
 - Change observation as an event stream: no backend has one behind the v1
   surface. `axon-mac` has no Accessibility event observer, so `look(since:)`
   compares a fresh capture with the retained one, `wait_for_value` and
@@ -157,24 +150,6 @@ should be discoverable here first.
   evidence yet from the shipping bundle. The live loop and the signed cutover
   qualification assert it; a failure there reports `screenTextUnavailable`
   while the semantic `look` still succeeds.
-- Recording (`save` from live history, global user-input observation): the
-  shared half lives in `axon-core` — `recording.rs` carries the
-  provider-neutral event vocabulary, the `GlobalInputObserver` seam, and v2
-  authoring; `postconditions.rs` carries the observed-state model and the rules
-  that decide which transitions may be asserted. A platform supplies only the
-  evidence it alone can gather, and native handles never cross that boundary, so
-  what a recording says about an interface is decided in one place rather than
-  per platform. macOS and Windows implement the observer hook — a listen-only
-  CGEvent tap with Accessibility reads taken in the callback, and a low-level
-  hook pair feeding an enrichment thread that reads UI Automation at event time,
-  respectively. Linux implements it on X11 through the RECORD extension; a
-  Wayland session has no listen-only input protocol, so `observeGlobalInput`
-  stays unusable there and `recording.start` refuses with a typed capability
-  reason rather than a bare error.
-
-  A keystroke burst captured under a sensitive focus is never serialized; the
-  rule and the floor each observer owes it are the observer sensitivity contract
-  below.
 - WebKitGTK renderer accessibility on Linux: the same-bus peer traversal is
   proven only in `axon-spike-linux` and is not in the shipping Linux backend,
   so WebKitGTK page content is still out of reach. Chromium-family activation
@@ -238,19 +213,18 @@ MCP stdio facade
     -> shared core
        snapshot model, semantic-name contract, and private retained-handle lifecycle
        locator filtering, scoring, confidence, and explanations
-       .axn parser, parameter binding, runner, and traces
        capability model and honest result envelopes
     -> PlatformBackend
        capture and application/window enumeration
        semantic action dispatch and value access
        observation and waiting
        pointer/keyboard fallback and screenshots
-       recording and permission/capability discovery
+       permission/capability discovery
   -> user-session socket daemon
 ```
 
-The backend trait should expose capabilities alongside capture, dispatch,
-observation, and recording operations. Platform-specific permission failures and
+The backend trait should expose capabilities alongside capture, dispatch, and
+observation operations. Platform-specific permission failures and
 API restrictions cross the boundary as typed capability or operation errors;
 they do not leak arbitrary native status codes into the public protocol. Native
 diagnostic details may be retained as supplemental information.
@@ -263,14 +237,12 @@ locator scoring is the durable fallback after the interface changes. Missing and
 names fail closed, and accepting the old target vocabulary as a fallback would create a second,
 stale public contract.
 
-The semantic-name registry stores process entries with a protected complete-capture
-baseline and bounded partial name-group overlays. Routers explicitly classify
-capture coverage before display formatting; a display depth is not a capture
-bound. Each group shares the original capture's identity skeleton, so persistence
-minimizes its locator against the evidence that issued the name, not against a
-later page. Name freshness and process eviction recency are independent. PID-bearing entries
-are keyed by PID; PID-less captures use isolated normalized app-identity entries
-within the same process capacity. The
+The semantic-name registry stores process entries with a protected
+complete-capture baseline and bounded partial name-group overlays. Routers
+explicitly classify capture coverage before display formatting; a display depth
+is not a capture bound. Name freshness and process eviction recency are
+independent. PID-bearing entries are keyed by PID; PID-less captures use
+isolated normalized app-identity entries within the same process capacity. The
 [lifetime contract](tool-surface.md#semantic-name-lifetime) defines the bounds.
 
 Child paging is the deliberate exception to whole-app recapture: page-local
@@ -288,93 +260,6 @@ native subscriptions, retained element handles, and caches, while short-lived
 MCP stdio facades connect locally. This is architectural parity, not a demand
 that installation and lifecycle management be identical across operating
 systems.
-
-### The observer sensitivity contract
-
-A keystroke burst captured while a sensitive element held focus is never
-serialized. Shared core keeps the step, because the flow needs it, but authors
-it as a declared sourceless `secret` argument reference: the characters stay in
-the daemon process, and replay asks whoever runs the recording for the value.
-That refusal lives in `axon-core` rather than in any backend, because no
-platform hook can be trusted to do it — neither Windows low-level keyboard hooks
-nor X11 XRecord have an OS gate of any kind, and macOS secure event input is a
-system-wide mode that a web password field may never engage.
-
-The refusal is only ever as good as the `sensitive` flag the observer sets on
-`RecordedElementEvidence`, so each platform owes a predicate at least this
-broad, and owes a unit test that a password-role element is classified sensitive
-so the floor cannot silently narrow again:
-
-| platform | at minimum |
-| --- | --- |
-| macOS | role or subrole naming "secure", or a description naming a password. The subrole is the one that matters: `NSSecureTextField` reports role `AXTextField` with subrole `AXSecureTextField`, so a role-only test misses the ordinary AppKit password field entirely. |
-| Windows | `UIA_IsPasswordPropertyId` on the element. |
-| Linux | role `ROLE_PASSWORD_TEXT`, or a description naming a password. |
-
-The Linux row named `STATE_PROTECTED` until axn/229 tried to implement it. **AT-SPI has
-no such state.** `STATE_PROTECTED` is ATK and MSAA vocabulary; the AT-SPI state set has
-no member of that name, and the state AT-SPI does spell `SENSITIVE` means the opposite
-of what the word suggests here — it marks a widget as enabled and interactive, so
-reading it as "holds a credential" would have marked nearly every element sensitive.
-
-That leaves Linux with a narrower floor than the other two platforms, because AT-SPI
-offers no general "this field is concealed" state to stand behind the role, and a
-toolkit that conceals a field without reporting `ROLE_PASSWORD_TEXT` is not caught. The
-description is tested beside the role for the same reason macOS tests it, and
-deliberately not the *name*: on this platform an entry's AT-SPI name is usually its
-label, so testing the name would classify the ordinary field beside a "Password" label
-as a secret and silently drop what the user typed into it.
-
-The same flag also withholds the element's value from the evidence, so a
-provider must never read `AXValue`, the UIA value pattern, or the AT-SPI text
-interface of an element it has just classified sensitive.
-
-An observer that additionally has an OS-level signal reports it as
-`SecureInputChanged`, which makes shared core drop pending state and discard
-events entirely while it is active. macOS has one: `IsSecureEventInputEnabled`
-is a real system mode, and while it is on the CGEvent tap genuinely stops being
-handed keystrokes, so saying so is describing what happened.
-
-Windows deliberately reports nothing here, and the reason generalizes. Raising
-`SecureInputChanged` is not a stronger version of the per-element predicate; it
-is a *different outcome*. `UserActionRecorder::consume` returns early for every
-event while it is active, so a burst raised this way never reaches `flush_text`,
-which is the one place that authors the declared `secret` argument. Mapping
-`UIA_IsPasswordPropertyId` onto it would therefore replace the honest shape with
-silent dropping — the outcome the recorder's own charter rejects — rather than
-add to it. Windows has no system-wide secure-input mode to report either way: a
-low-level keyboard hook keeps delivering password-field keystrokes
-unconditionally, and the per-element predicate above is the whole defence.
-
-The UAC secure desktop is not an exception to that, because it is not a mode at
-all. It is a separate desktop, and a hook installed on the interactive desktop
-simply never sees any of its input. There is nothing to detect and nothing to
-report; the events do not arrive.
-
-Linux reports nothing here either, and for a third reason again: there is no
-system-wide secure-input mode on X11 to report, and an XRecord client is handed
-keystrokes unconditionally whatever has focus.
-
-One gap the per-element predicate does not close on any platform: sensitivity is
-read when the burst is *flushed*, and a burst is flushed by the next event. Type
-a password and then click elsewhere, and the read that decides finds the newly
-focused element. Closing it means carrying sensitivity on the keystroke itself,
-which is a change to the shared event vocabulary rather than to any observer.
-
-A fourth platform difference matters for the same predicate. macOS and Windows
-each have a direct query for the focused element — `AXFocusedUIElement`,
-`GetFocusedElement`. **AT-SPI has neither.** The only mechanisms the accessibility
-bus offers are the focus event an assistive technology subscribes to, which the
-Linux backend's command actor cannot service while it is answering commands, and
-asking objects whether they say they are focused. So Linux finds focus by a
-bounded depth-first search from the active window, pruned by what a provider says
-is on screen, under the same node and depth limits a capture walk uses. A search
-that finds nothing reports the focused element as unavailable, which is the same
-`None` the other two platforms report when their query fails — and shared core
-treats that as a keyboard fallback, so a burst whose focus could not be read is
-serialized. That is the cost of the missing query, and it is why the search is
-pruned conservatively: a subtree whose state could not be read at all is descended
-into rather than skipped.
 
 ## One lifecycle vocabulary, three native mechanisms
 
@@ -460,56 +345,14 @@ events with a close conceptual fit to AX.
   `-EncodedCommand`. And **PowerShell variable names are case-insensitive**: a loop variable named
   `$burst` inside a function whose parameter is `[int] $Burst` is the *same variable*, so binding
   an object to it fails the type conversion rather than the comparison. That cost a live run whose
-  measurement had already been taken, which is why the recording diagnostic now emits its payload
-  before anything judges it.
+  measurement had already been taken.
 - A normally elevated daemon cannot freely cross integrity boundaries. Driving
   elevated windows requires matching elevation or a correctly signed and
   installed UIAccess application. Capability reporting must identify this
   boundary instead of presenting inaccessible elements as missing.
-- Global input observation is two threads, and the split is forced rather than
-  chosen. `RecordedInputEvent::MouseDown` carries its evidence inside the event,
-  and shared core reads that evidence as the interface *before* the click landed;
-  but `poll` runs only on `recording.status` and `recording.stop`, so an event may
-  wait minutes. The evidence therefore has to be read at event time — and a
-  `WH_KEYBOARD_LL` / `WH_MOUSE_LL` callback cannot read it, because Windows
-  removes a hook from the chain that exceeds `LowLevelHooksTimeout` (300 ms by
-  default) while a cross-process UI Automation read may take the full 1500 ms
-  transaction timeout the backend configures. So the hook thread only stamps and
-  queues, onto a bounded queue whose overflow is reported rather than swallowed,
-  and an enrichment thread reads the interface immediately afterwards through a
-  clone of the existing MTA actor's command channel. There is one UI Automation
-  client per process and observation does not add a second. The queue is shared
-  core's `ObservedInputQueue`, which Linux uses too. It refuses an event only
-  when it is full, never because the enrichment thread happens to hold its lock:
-  the consumer holds that lock only to swap the backlog out, so the producer waits
-  a moment at most. A producer that gave up on a contended lock instead would
-  lose half a click under ordinary load, because the consumer drains
-  continuously and a press and its release arrive back to back.
-- The daemon must not record its own delivery, and the flag that looks like it
-  answers this does not. Every `SendInput` from every process sets
-  `LLKHF_INJECTED`, so filtering on it would discard assistive technology,
-  remote-desktop input, and the live probe's own helper — leaving the capability
-  with no way to be tested at all. Instead each record the daemon posts carries a
-  process-owned sentinel in `INPUT.dwExtraInfo`, which arrives at the hook
-  verbatim, and the observer drops exactly those. Per-event marking rather than a
-  guard held across the posting call, because the hook runs on the observer's
-  thread: an interval either releases while events are still in flight or stays
-  open long enough to swallow real input. One delivery escapes the stamp —
-  `SetCursorPos`, used to place the pointer, has no `dwExtraInfo` — and it is
-  harmless only because a bare motion never becomes an action.
-- Keystroke text comes from `ToUnicodeEx` against the *foreground* thread's
-  layout, with the modifier state rebuilt from the hook stream. Neither half is
-  incidental: reading this thread's layout would transcribe a French keyboard as
-  an American one, and `GetKeyboardState` on the hook thread answers for that
-  thread's own queue rather than the one being typed into.
-- A recorded event names its application the way `enumerate` names it: the
-  top-level window's UI Automation name. This backend has no durable application
-  identity to offer beyond that — it spells one as a process id, which cannot
-  outlive the session, and names one by a window title, which lasts only as long
-  as the window keeps it — so `bundleIdentifier` is left empty rather than minted
-  from something the rest of the daemon could not resolve. A Windows recording is
-  consequently only as replayable as its window titles are stable, and scoping a
-  session to one application matches on that same name.
+- This backend has no durable application identity. It spells an application as a
+  process id, which cannot outlive the session, and names one by its top-level
+  window's UI Automation name, which lasts only as long as the window keeps it.
 - The process must opt into per-monitor DPI awareness before interpreting UIA
   rectangles or dispatching coordinates. All conversion into shared screen,
   window, and screenshot coordinate spaces happens at the backend boundary.
@@ -593,101 +436,19 @@ The backend must expect differences among desktop environments, widget
 toolkits, compositors, and application accessibility implementations rather
 than equating “Linux” with one uniform tree.
 
-### Recording: RECORD for the events, AT-SPI for what they hit
-
-Global input observation reads the X11 core input stream through the RECORD
-extension, added as a feature of the `x11rb` this crate already depends on rather
-than as a new crate or a new system library. RECORD and not XInput2, and the
-reason is the modifier state: a core `KeyPressEvent` carries the modifiers held
-when it was generated, where an XI2 raw event omits them by design and would leave
-the observer rebuilding that state from the key stream. The protocol asks for two
-connections and gets them — one to create and later disable the context, one
-blocked in `RecordEnableContext` on a listener thread that must keep reading,
-because a recording client which stops draining backs the stream up in the server.
-`recording.start` returns only once the server has answered the enable with its
-`StartOfData` reply, so input posted the moment it returns is observed. Each
-session owns its raw queue: a listener that misses the end of its stream is
-detached at stop rather than allowed to wedge the request, and a queue shared
-across sessions would hand what it went on writing to the next recording.
-
-Evidence is read on a second thread, not on the listener and not at `poll` time.
-That is the same constraint Windows has for the same reason: a `MouseDown` carries
-its evidence inside the event and shared core reads it as a picture of the
-interface *before* the click landed, but `poll` happens only on `recording.status`
-and `recording.stop`, so an event can wait minutes. The enrichment thread holds a
-clone of the AT-SPI actor's command sender and asks it at event time. There is one
-accessibility-bus connection per process and this does not open a second.
-
-Which application an event belongs to is answered by X11, not by AT-SPI. The
-accessibility bus exposes no stacking order and no foreground, so choosing between
-two applications whose windows both cover a point would be a guess there; the
-enrichment thread reads `_NET_WM_PID` off the window under the point and hands the
-actor a process it has already established. From there the actor descends with
-`Component.GetAccessibleAtPoint`, which answers with a direct child rather than the
-deepest hit, so reaching a leaf means asking repeatedly. Screen coordinates are
-asked for first, since that is the frame the event arrived in, and a provider that
-answers only in window coordinates is asked again relative to its own frame rather
-than being written off.
-
-No event the user made disappears without a trace. Reading the evidence can fail
-for reasons unrelated to the user: a provider elsewhere on the bus slow to answer,
-or an application whose window was raised before it registered. A pointer or key
-event whose interface cannot be read is still recorded, as a point target, when its
-process belongs to an application this session has already named, or to the
-scoped application itself. One whose application cannot be named at all is
-reported in the daemon log and as a notification on the recording, saying why. An
-application lookup by process also compares process identities before reading
-any names, so one application that will not answer fails only a lookup that
-could have matched it.
-
-A recorded event becomes a semantic target only if shared core can find its
-element again: it compares each evidence candidate field by field against a fresh
-capture, and anything that disagrees falls back to a screen point without an error.
-So the evidence and the capture node are built from one mapping,
-`ElementDescription` in `rust/axon-linux/src/recording.rs`, rather than from two
-that could drift apart. That mapping fixes two decisions. AT-SPI publishes one name
-where this project has a title and a label; capture puts it in `label`, and the
-evidence vocabulary has no label, so a matched candidate carries no title. The
-exception is a sensitive candidate, which shared core never matches and which keeps
-the name to label the secret argument it becomes. And a candidate carries no value,
-because the evidence is read at event time while the snapshot it is matched against
-is captured when the recording is next pumped, after the user may have typed into
-the very field they clicked. The identifier, a bus name and object path, already
-names the element exactly. The value a `setValue` is authored from is read
-separately, from the focused element when its burst is flushed.
-
-**Excluding this daemon's own delivery has no per-event channel to use.** Windows
-stamps `INPUT.dwExtraInfo` and reads it straight back off the hook. A core X11
-event has no equivalent field, and an XTEST-injected event is by design
-indistinguishable from a real one once the server has it — that is the whole point
-of the extension, and it is why `xdotool` output reaches `xev`. Refusing all
-synthetic input instead would discard assistive technology, remote-desktop
-sessions, and any live probe's own helper, leaving the capability untestable.
-
-So the exclusion is made by *order*. Every synthetic event this daemon posts goes
-through one function, `X11Session::fake_input`, which registers what it is about to
-inject before the request is sent; the listener drops the first matching event
-while that expectation is outstanding. Registration precedes the request, so an
-expectation is always in place before the server can generate the event, and the
-match is made on the listener thread rather than during enrichment because the
-expectation deadline runs on a wall clock while enrichment can be seconds behind a
-burst. What this cannot separate is a genuine user event of the identical kind and
-keycode arriving inside one server round trip of ours: the counts stay right and
-the attribution of two identical events swaps. A held-open time bracket has the
-same failure across a far wider window and in both directions, which is why it is
-not one.
-
-Two limitations are vocabulary rather than runtime, and both are stated where they
-are felt: AT-SPI has no focused-element query (see the observer sensitivity
-contract above), and it has no durable application identity. This backend spells an
-application as an AT-SPI identity — a unique bus name and a per-session object path
-— and names one by whatever the toolkit publishes. A recording therefore carries
-the application *name*, with `bundleIdentifier` left empty rather than minting a
-third identity that would resolve against nothing else in the daemon. The same
-per-session identity reaches persisted locators through ordinary capture, so a
-Linux recording replays reliably within its session and is subject to axn/208 on
-the replay side beyond it.
-
+- Which application is under a screen point is answered by X11, not by AT-SPI.
+  The accessibility bus exposes no stacking order and no foreground, so choosing
+  between two applications whose windows both cover a point would be a guess
+  there. Hit testing reads `_NET_WM_PID` off the window under the point and hands
+  the AT-SPI actor a process it has already established. From there the actor
+  descends with `Component.GetAccessibleAtPoint`, which answers with a direct
+  child rather than the deepest hit, so reaching a leaf means asking repeatedly.
+  Screen coordinates are asked for first, since that is the frame the point
+  arrived in, and a provider that answers only in window coordinates is asked
+  again relative to its own frame rather than being written off.
+- AT-SPI has no durable application identity. This backend spells an application
+  as a unique bus name and a per-session object path, and names one by whatever
+  the toolkit publishes.
 - The backend opens the accessibility bus itself and addresses every object by
   explicit destination on that single connection. `atspi`'s
   `AccessibilityConnection` is deliberately not used, and `atspi-connection` is
@@ -782,21 +543,19 @@ the replay side beyond it.
   the number of elements. A resident-memory bound would have been a fact about
   one machine's allocator; this one holds anywhere and names the defect when it
   fails.
-- Under X11, XTest is the practical synthetic-input mechanism and global
-  observation is feasible. Reaching either requires an X11 client layer in the
-  backend, separate from the AT-SPI connection that carries capture and the
-  semantic rung. The two halves meet at the process id: AT-SPI knows applications
-  by bus name and EWMH knows windows by `_NET_WM_PID`, and the process is the
-  only fact both understand.
+- Under X11, XTest is the practical synthetic-input mechanism. Reaching it
+  requires an X11 client layer in the backend, separate from the AT-SPI
+  connection that carries capture and the semantic rung. The two halves meet at
+  the process id: AT-SPI knows applications by bus name and EWMH knows windows
+  by `_NET_WM_PID`, and the process is the only fact both understand.
 - A keysym the active layout does not contain is refused by name rather than
   reached by temporarily remapping a spare keycode. Remapping the keyboard is a
   global side effect visible to every other X client, it races them, and no
   transaction can guarantee undoing it.
-- Wayland intentionally blocks unrestricted synthetic pointer input and global
-  input observation. libei and desktop portals are the escape hatches when the
-  compositor supports and authorizes them. The backend must otherwise declare
-  pointer fallback and global user-input observation unavailable rather than
-  bypassing Wayland's security model.
+- Wayland intentionally blocks unrestricted synthetic pointer input. libei and
+  desktop portals are the escape hatches when the compositor supports and
+  authorizes them. The backend must otherwise declare pointer fallback
+  unavailable rather than bypassing Wayland's security model.
 - X11 screenshot pixels also feed runtime-discovered Tesseract OCR without a
   second capture. Axon streams PNG bytes to the executable, parses TSV into
   line-level observations, and converts image rectangles into absolute desktop
@@ -815,9 +574,6 @@ the replay side beyond it.
   machine-speed and get their own short bound, so a portal that is not there is
   reported quickly instead of spending the interactive budget; only the source
   chooser waits on a person.
-- `save` can still serialize calls already known to Axon, but recording user
-  input into a session depends on global observation and may therefore be
-  unavailable on Wayland. The capability report must distinguish these facets.
 
 The Chromium-family claims above were probed on `bglab-ub` on 2026-08-08,
 against Electron 33.2.1 (Chromium 130) and Chrome for Testing 151.0.7922.77.
@@ -1123,21 +879,19 @@ the target, so the semantic rung sets the value directly and reads it back.
 The platform-neutral specification drives a shared conformance suite. Its
 fixtures should be language-neutral data wherever possible, with adapters that
 run them against every implementation that produces or consumes the shape.
-Schema snapshots verify the public tools;
-synthetic trees verify locator behavior; strict target fixtures reject handles and
-standalone locators while accepting `{app, name}`; request/response fixtures verify JSON-RPC
-and MCP envelopes; `.axn` fixtures verify parsing and traces; backend harnesses
-verify capability and honest-result semantics. `schema/fixtures/delivery` holds
-the delivery vocabulary and result shapes that `rust/axon-core/tests/delivery.rs`
-pins. Where a Swift client and a Rust daemon meet — `schema/fixtures/shell` and
-`schema/fixtures/health` — the daemon's code path produces each fixture and the
-Swift models decode it.
+Schema snapshots verify the public tools; synthetic trees verify locator
+behavior; strict target fixtures reject handles and standalone locators while
+accepting `{app, name}`; request/response fixtures verify JSON-RPC and MCP
+envelopes; backend harnesses verify capability and honest-result semantics.
+`schema/fixtures/delivery` holds the delivery vocabulary and result shapes that
+`rust/axon-core/tests/delivery.rs` pins. Where a Swift client and a Rust daemon
+meet — `schema/fixtures/shell` and `schema/fixtures/health` — the daemon's code
+path produces each fixture and the Swift models decode it.
 
-Two corpora are frozen. `rust/axon-core/fixtures/swift-*` and
-`schema/fixtures/browser` were produced by the Swift daemon before it was
-deleted in 0.4.0, and nothing can regenerate them; they are the compatibility
-guarantee for recordings and browser answers made by that daemon. A test that
-fails against them is fixed in the Rust code, never in the fixture.
+One corpus is frozen. `schema/fixtures/browser` was produced by the Swift daemon
+before it was deleted in 0.4.0, and nothing can regenerate it; it is what holds
+the Rust browser verbs to the answers that daemon gave. A test that fails against
+it is fixed in the Rust code, never in the fixture.
 
 Native integration tests remain necessary because no fixture can prove UIA or
 AT-SPI exposure. Conformance establishes that implementations mean the same
@@ -1186,7 +940,7 @@ The hosted macOS live-contract job also runs
 pairs under `scripts/macos-toolkit-acceptance/live/responses`. The live workflow
 and tests import the same `probe.jq`: app observations traverse
 `app.windows[].root`, invocations assert unique resolution and dispatch rather
-than an undeclared postcondition, and diagnostics accept both observations and
+than goal success, and diagnostics accept both observations and
 structured errors. A mutation restoring the Swift-only top-level tree path must
 fail against the captures. Child-page limits describe the effective native
 range, so a leaf returns zero even when the requested bound was one.
@@ -1218,17 +972,9 @@ the stubs mean the job never reaches whatever machine it runs on.
 The Windows probe sets both PowerShell's native-input encoding and the console
 output encoding to UTF-8 without a byte-order mark. The SSH relay can inherit an
 OEM console code page even under PowerShell 7. Decoding Axon's UTF-8 native
-output with that code page changes application names before they become
-recording scopes; rendering the resulting text through the same code page can
+output with that code page changes application names before a later request
+uses them; rendering the resulting text through the same code page can
 conceal the corruption in a job log.
-
-Recording acceptance therefore uses a fixture title with an explicit U+200B
-and compares parsed application targets to the capture-derived name without
-normalization. Both unscoped and name-only scoped recordings must contain the
-independent click and complete text, then pass dry-run and real replay checks.
-Codepoint and UTF-8 diagnostics make identity failures independent of terminal
-rendering. `scripts/test-windows-recording-acceptance.ps1` rehearses these
-assertions and the native encoding boundary; the recovery harness runs it too.
 
 The separate `Live desktop verification` workflow is a reporting lane. It runs
 only after a push to `main` or an explicit manual dispatch, never for a pull
@@ -1241,11 +987,10 @@ failure reports a real integration regression without blocking a pull request:
   daemon and menu as private launchd jobs (`dev.axon.live.daemon`,
   `dev.axon.live.menu`) on a per-run socket, `/tmp/axon-live-<run>.sock`. It
   asserts the health document names `rust-axon-mac`, the bundle's main
-  executable, launchd's pid for the daemon job, and shell contract 1, and that
+  executable, launchd's pid for the daemon job, and shell contract 2, and that
   the menu is still running; then captures Calculator, resolves a button,
   invokes `AXPress`, and verifies the display changed, and checks a window
-  PNG, `look(since:)`, screen text, and the replay of a Swift-made recording —
-  putting the desktop's own jobs back afterwards whatever the probe did;
+  PNG, `look(since:)`, and screen text — putting the desktop's own jobs back afterwards whatever the probe did;
 - Linux connects to the logged-in GNOME session's AT-SPI bus and runs the
   hardened Calculator probe, which verifies the expected text transition on the
   same AT-SPI object that was captured before dispatch, then asserts that
@@ -1543,21 +1288,10 @@ carries on Windows and Linux too, where it is likewise the stable identity the
 backend publishes in `Application.identifier`, and macOS publishes its bundle
 identifier there rather than leaving it null.
 
-A capture driven by a recorded input event queries on one key rather than all
-three, following the precedence `RecordedAppIdentity::matches_runtime` already
-defines: the process id, else the bundle identifier, else the name. A recorded
-identity is only as strong as its strongest key, so constraining the weaker
-fields alongside it cannot make the match more certain and can only strand the
-evidence for an event that was genuinely observed. Constraining all three is how
-every macOS recording once ended with zero actions.
-
 The display name is `NSRunningApplication.localizedName`, falling back to the
-application element's `AXTitle`, decided in one place in
-`rust/axon-mac/src/global_input.rs` for enumeration, capture, and the recorder
-alike. That matches `AppResolver` in `Sources/AxonClient`, which reports and
-resolves applications by localized name and bundle identifier and never consults
-AXTitle; AXTitle names windows and elements, not applications. Sharing the
-decision keeps a recorded artifact calling an application what `look` calls it.
+bundle identifier and then the process id, decided in one place,
+`registered_application` in `rust/axon-mac/src/workspace.rs`. AXTitle is never
+consulted: it names windows and elements, not applications.
 
 `look` derives semantic names through axon-core and actions resolve the strict
 `{app,name}` target through the shared registry; ambiguous names return
@@ -1565,14 +1299,13 @@ candidates without dispatch. macOS captures the selected process first, so a
 live sibling cannot redirect an action. If that process is missing, a name or
 bundle ID address can capture a replacement by application identity and resolve
 the same locator against its fresh snapshot. A PID address never rebinds, and
-capture refusals other than a missing application never trigger a retry. Native
-replay locators take precedence within their batch and are discarded when the
-runner returns; observations from `look` outlive the batch. At the semantic rung element clicks use `AXPress`,
-typing uses `AXValue`, invoke uses the requested AX action (defaulting to
-`AXPress`), and a zero-delta scroll uses `AXScrollToVisible`; the application
-and foreground rungs are described in the [platform spec](platform-spec.md) and
-the [capability census](platform-capability-matrix.md). `drag` and the
-`debug.*` methods fail before native dispatch with capability errors.
+capture refusals other than a missing application never trigger a retry. At the
+semantic rung element clicks use `AXPress`, typing uses `AXValue`, invoke uses
+the requested AX action (defaulting to `AXPress`), and a zero-delta scroll uses
+`AXScrollToVisible`; the application and foreground rungs are described in the
+[platform spec](platform-spec.md) and the [capability
+census](platform-capability-matrix.md). `drag` fails before native dispatch with
+a capability error.
 
 Full application observations capture the first Accessibility window through
 Core Graphics' synchronous per-window image API, resize its long edge to the
@@ -1603,7 +1336,7 @@ conformance, and bench probes retain the higher-priority `AXON_MAC_SOCKET`
 private-endpoint override so branch builds never need to repoint an installed daemon.
 The server owns a lifetime `flock`, reclaims only stale socket nodes, and serves
 connections concurrently through one serialized native-backend worker. Health and
-shutdown bypass that worker so a long replay or wait cannot hide daemon liveness.
+shutdown bypass that worker so a long capture or wait cannot hide daemon liveness.
 Since 0.4.0 this binary is the registered production daemon, shipped as
 `Axon.app/Contents/MacOS/Axon`.
 
@@ -1691,7 +1424,7 @@ at most half a second in all, so hung applications cannot stall a list.
 
 A capture's first read, `AXWindows`, is bounded at two seconds. A failure is then
 read in this order: a process that has exited is `application not found`, which
-replay's relaunch fallback depends on; `kAXErrorAPIDisabled` is
+rebinding a name to a relaunched application depends on; `kAXErrorAPIDisabled` is
 `accessibility-denied`; `kAXErrorCannotComplete` is `application-not-answering`.
 
 **Pending measurement.** Three questions are open until the live revoke/re-grant
@@ -1739,21 +1472,10 @@ code path (set `AXON_REGENERATE_HEALTH_FIXTURES` to rewrite them), so they
 describe this backend, including a denied daemon that answers with `ready`
 false.
 
-### Recording refuses on capability before a session exists
-
-`recording.start` and `editor.recordFromHere` ask `global_input_observer()`
-before dispatching to the daemon. That seam is the one place that knows whether
-this process can watch input, and asking first means a denied start never opens
-a recording it then has to abandon. It also matches the backend's established
-convention of refusing on capability before validating parameters. The refusal
-carries `-32004` with `kind: capability-unavailable` and the stable
-`code: accessibility-denied`, matching `look`.
-
-
 ## macOS browser Automation attribution
 
 The Rust daemon is the sender for consent from the split onward. It answers `automation.status` and
-`automation.request` (see [the shell contract](#macos-daemon-and-menu-shell-contract-shell-v1)) with a
+`automation.request` (see [the shell contract](#macos-daemon-and-menu-shell-contract-shell-v2)) with a
 port of the ledger and the two determination legs described below, in
 `rust/axon-mac/src/automation.rs`, while the gesture itself moves to the menu shell's Browser
 Automation item. The shell never calls `AEDeterminePermissionToAutomateTarget`: a prompt it issued
@@ -1776,33 +1498,32 @@ for each browser live in one table (`Dictionary` in `rust/axon-mac/src/browser.r
 supported-browser list in `automation.rs`). Every send carries `kAEDoNotPromptForUserConsent`, so an
 event that would need consent answers `errAEEventWouldRequireUserConsent` rather than raising a
 dialog. The verbs run on the backend worker, which `windows` needs for its Accessibility
-cross-check and which records every answer in the action history; `AESendMessage` is thread-safe
-and blocks on a Mach port, not a run loop. Because that worker is serialized, each verb spends its
-events from one budget, every event waiting at most 15 seconds: `navigate` spends at most 15 seconds
-before its `set`, the settle's 4-second wall-clock bound (which counts the reads' own latency), and
-one trailing read, so even a browser that is slow without being hung ends inside the socket client's
-30-second request timeout. The wire contract is pinned by `schema/fixtures/browser`, which is the
-Swift router's own output, frozen since that router was deleted in 0.4.0, and the Rust router
-reproduces each file end to end. Authorization is
+cross-check; `AESendMessage` is thread-safe and blocks on a Mach port, not a run loop. Because that
+worker is serialized, each verb spends its events from one budget, every event waiting at most 15
+seconds: `navigate` spends at most 15 seconds before its `set`, the settle's 4-second wall-clock
+bound (which counts the reads' own latency), and one trailing read, so even a browser that is slow
+without being hung ends inside the socket client's 30-second request timeout. The wire contract is
+pinned by `schema/fixtures/browser`, which is the Swift router's own output, frozen since that
+router was deleted in 0.4.0, and the Rust router reproduces each file end to end. Authorization is
 split by who is asking. Agent-facing verbs call `AEDeterminePermissionToAutomateTarget` with
 `askUserIfNeeded: false` and refuse on anything but `noErr`: the prompting call blocks its thread
 until a person dismisses the dialog, and browser verbs run synchronously on the socket-handling
 thread, so prompting from there would stall an agent's call indefinitely on a dialog nobody asked
-for. The prompting leg belongs to one deliberate gesture — the daemon menu's Browser Automation item,
-which requests consent off the main thread for each supported browser that is running. That item
-exists only when the gesture has something to do: it is built from a non-prompting reading of the
-same per-process answer ledger, and a denial keeps it (the gesture is then the only surface carrying
-the remediation) while an all-allowed reading retires it. The reading happens as the menu opens
-rather than on the menu's two-second refresh, because a determination is not free — it costs a TCC
-round trip, and it is what makes the process start holding macOS's answer, which must not happen
-earlier than a person's own use of Axon would cause it. The item therefore returns for a browser this
-process has no answer for, and not for a grant reset behind an answer it already holds: the ledger
-has the same lifetime as the process-held answer it mirrors, and a reset is visible only after a
-restart. An executed-leg denial is the one answer a later preflight cannot overwrite — it is the
-answer that proved the preflight wrong for that target — so neither a browser verb nor the consent
-gesture can retire the item on the strength of a `noErr` that contradicts a refused event. The intended
-sender is `Axon.app/Contents/MacOS/Axon`, registered in launchd's `gui/<uid>` domain with
-`LimitLoadToSessionType=Aqua`; the daemon bundle also carries `NSAppleEventsUsageDescription`.
+for. The prompting leg belongs to one deliberate gesture — the daemon menu's Browser Automation
+item, which requests consent off the main thread for each supported browser that is running. That
+item exists only when the gesture has something to do: it is built from a non-prompting reading of
+the same per-process answer ledger, and a denial keeps it (the gesture is then the only surface
+carrying the remediation) while an all-allowed reading retires it. The reading happens as the menu
+opens rather than on the menu's two-second refresh, because a determination is not free — it costs a
+TCC round trip, and it is what makes the process start holding macOS's answer, which must not happen
+earlier than a person's own use of Axon would cause it. The item therefore returns for a browser
+this process has no answer for, and not for a grant reset behind an answer it already holds: the
+ledger has the same lifetime as the process-held answer it mirrors, and a reset is visible only
+after a restart. An executed-leg denial is the one answer a later preflight cannot overwrite — it is
+the answer that proved the preflight wrong for that target — so neither a browser verb nor the
+consent gesture can retire the item on the strength of a `noErr` that contradicts a refused event.
+The intended sender is `Axon.app/Contents/MacOS/Axon`, registered in launchd's `gui/<uid>` domain
+with `LimitLoadToSessionType=Aqua`; the daemon bundle also carries `NSAppleEventsUsageDescription`.
 
 Every decision names the leg that produced it — `checked`, `prompted`, or `executed` — in the
 JSON-RPC error's `data.leg` and in one stderr line per decision, which the LaunchAgent routes to
@@ -1849,7 +1570,7 @@ use the same stable bundle identifier and designated requirement; ad-hoc signatu
 that claim. The Rust macOS backend must preserve this attribution model when it adopts browser
 operations.
 
-## macOS daemon and menu shell contract (shell-v1)
+## macOS daemon and menu shell contract (shell-v2)
 
 The macOS product is two processes. The daemon is `rust/axon-mac`, the outer
 `Axon.app`'s main executable and the only Axon process macOS grants anything to. The menu shell is
@@ -1869,7 +1590,7 @@ transaction (see [Embedding Axon](embedding.md#two-jobs-on-macos)).
 
 The daemon publishes `shellContract` in its `health` answer (`SHELL_CONTRACT_VERSION` in
 `rust/axon-core/src/health.rs`, `ShellContract.version` in `Sources/AxonClient/ShellContract.swift`).
-This is shell-v1. A shell that reads a missing or different value shows "Incompatible daemon at
+This is shell-v2. A shell that reads a missing or different value shows "Incompatible daemon at
 <path>" and offers only updates and Quit. That includes a 0.3.x Swift
 daemon, which publishes no `shellContract`; a rollback that leaves the menu job in place produces
 exactly that state. A change to any method, shape, or error below is a new contract version.
@@ -1901,7 +1622,7 @@ as through its accessibility tree, shows the previous answer.
 `automation.request` runs a checked determination, then a prompting one only when the checked
 answer is "would require consent", for each running browser, and returns the need that remains.
 
-The three permission methods are answered on the connection thread, beside `health`, so a replay
+The three permission methods are answered on the connection thread, beside `health`, so a long call
 holding the serialized backend worker cannot stall the menu, and a consent dialog that blocks for
 minutes holds only its own connection. The ledger has its own lock and is never held across a
 determination. One consent request runs at a time.
