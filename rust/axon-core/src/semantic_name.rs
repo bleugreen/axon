@@ -367,7 +367,8 @@ fn collisions(d: &[Draft], taken: &HashSet<String>) -> Vec<Vec<usize>> {
 }
 /// Qualifies colliding names by ancestor, identifier or role, wherever one tells them apart.
 fn disambiguate(d: &mut [Draft], taken: &HashSet<String>) {
-    let mut occupied: HashSet<String> = groups(d).into_keys().chain(taken.iter().cloned()).collect();
+    let mut occupied: HashSet<String> =
+        groups(d).into_keys().chain(taken.iter().cloned()).collect();
     for ids in collisions(d, taken) {
         let proposals: Vec<_> =
             ids.iter()
@@ -418,7 +419,8 @@ fn disambiguate(d: &mut [Draft], taken: &HashSet<String>) {
 /// Withheld text may have been all that told these elements apart, so reporting them ambiguous
 /// would leave them with no name to be targeted by.
 fn number_collisions(d: &mut [Draft], taken: &HashSet<String>) {
-    let mut occupied: HashSet<String> = groups(d).into_keys().chain(taken.iter().cloned()).collect();
+    let mut occupied: HashSet<String> =
+        groups(d).into_keys().chain(taken.iter().cloned()).collect();
     for ids in collisions(d, taken) {
         for (ord, i) in ids.into_iter().enumerate() {
             reserve(d, i, (ord + 1).to_string(), "position", &mut occupied);
