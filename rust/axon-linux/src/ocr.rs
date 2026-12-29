@@ -269,7 +269,7 @@ fn parse_tsv(
                 height: (line.bottom - line.top) as f64 * sy,
             },
             confidence: (line.confidence_count > 0)
-                .then(|| line.confidence_sum / line.confidence_count as f64),
+                .then_some(line.confidence_sum / line.confidence_count as f64),
         })
         .collect::<Vec<_>>();
     recognized.sort_by(|a, b| {

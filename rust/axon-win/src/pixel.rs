@@ -84,80 +84,6 @@ pub fn hwnd(bits: u64) -> HWND {
     HWND(bits as usize as *mut c_void)
 }
 
-#[cfg(test)]
-mod keyboard_snapshot_tests {
-    use super::*;
-
-    #[test]
-    fn classifies_existing_repaired_and_failed_focus() {
-        assert_eq!(
-            classify_focus_proof(true, true, false, true, true),
-            FocusProofClassification::ProvedExistingFocus
-        );
-        assert_eq!(
-            classify_focus_proof(false, false, true, true, true),
-            FocusProofClassification::ProvedRepairedFocus
-        );
-        assert_eq!(
-            classify_focus_proof(true, false, true, true, true),
-            FocusProofClassification::ProvedRepairedFocus,
-            "a same-process child must be repaired when top-level focus is required"
-        );
-        assert_eq!(
-            classify_focus_proof(false, false, true, false, false),
-            FocusProofClassification::RepairFailed
-        );
-    }
-
-    #[test]
-    fn focus_classification_serializes_canonically() {
-        assert_eq!(
-            serde_json::to_string(&FocusProofClassification::ProvedRepairedFocus).unwrap(),
-            r#""provedRepairedFocus""#
-        );
-    }
-
-    #[test]
-    fn queue_status_keeps_current_and_changed_words_distinct() {
-        let status = classify_queue_status((QS_KEY.0 << 16) | QS_RAWINPUT.0);
-        assert!(status.keyboard_current);
-        assert!(!status.keyboard_changed);
-        assert!(!status.raw_input_current);
-        assert!(status.raw_input_changed);
-    }
-
-    #[test]
-    fn snapshot_serialization_has_stable_phase_and_ownership_fields() {
-        let empty = WindowOwnership {
-            hwnd: 0,
-            thread_id: None,
-            process_id: None,
-        };
-        let snapshot = KeyboardSnapshot {
-            monotonic_micros: 42,
-            phase: KeyboardSnapshotPhase::BeforeSend,
-            intended_process_id: 7,
-            foreground: empty,
-            gui_thread: None,
-            caller_attached_to_target_queue: false,
-            caller_queue: QueueStatus {
-                current_bits: 0,
-                changed_bits: 0,
-                keyboard_current: false,
-                keyboard_changed: false,
-                raw_input_current: false,
-                raw_input_changed: false,
-            },
-            foreground_matches_intended_process: false,
-            focus_matches_intended_process: false,
-        };
-        let value = serde_json::to_value(snapshot).unwrap();
-        assert_eq!(value["phase"], "beforeSend");
-        assert_eq!(value["foreground"]["hwnd"], 0);
-        assert_eq!(value["intendedProcessId"], 7);
-    }
-}
-
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyboardSnapshotPhase {
@@ -931,4 +857,78 @@ pub fn activate(pid: u32, preferred: Option<HWND>) -> bool {
     // this short wait exists solely to retain the input-queue joins while Windows applies the
     // queued activation.
     accepted
+}
+
+#[cfg(test)]
+mod keyboard_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_existing_repaired_and_failed_focus() {
+        assert_eq!(
+            classify_focus_proof(true, true, false, true, true),
+            FocusProofClassification::ProvedExistingFocus
+        );
+        assert_eq!(
+            classify_focus_proof(false, false, true, true, true),
+            FocusProofClassification::ProvedRepairedFocus
+        );
+        assert_eq!(
+            classify_focus_proof(true, false, true, true, true),
+            FocusProofClassification::ProvedRepairedFocus,
+            "a same-process child must be repaired when top-level focus is required"
+        );
+        assert_eq!(
+            classify_focus_proof(false, false, true, false, false),
+            FocusProofClassification::RepairFailed
+        );
+    }
+
+    #[test]
+    fn focus_classification_serializes_canonically() {
+        assert_eq!(
+            serde_json::to_string(&FocusProofClassification::ProvedRepairedFocus).unwrap(),
+            r#""provedRepairedFocus""#
+        );
+    }
+
+    #[test]
+    fn queue_status_keeps_current_and_changed_words_distinct() {
+        let status = classify_queue_status((QS_KEY.0 << 16) | QS_RAWINPUT.0);
+        assert!(status.keyboard_current);
+        assert!(!status.keyboard_changed);
+        assert!(!status.raw_input_current);
+        assert!(status.raw_input_changed);
+    }
+
+    #[test]
+    fn snapshot_serialization_has_stable_phase_and_ownership_fields() {
+        let empty = WindowOwnership {
+            hwnd: 0,
+            thread_id: None,
+            process_id: None,
+        };
+        let snapshot = KeyboardSnapshot {
+            monotonic_micros: 42,
+            phase: KeyboardSnapshotPhase::BeforeSend,
+            intended_process_id: 7,
+            foreground: empty,
+            gui_thread: None,
+            caller_attached_to_target_queue: false,
+            caller_queue: QueueStatus {
+                current_bits: 0,
+                changed_bits: 0,
+                keyboard_current: false,
+                keyboard_changed: false,
+                raw_input_current: false,
+                raw_input_changed: false,
+            },
+            foreground_matches_intended_process: false,
+            focus_matches_intended_process: false,
+        };
+        let value = serde_json::to_value(snapshot).unwrap();
+        assert_eq!(value["phase"], "beforeSend");
+        assert_eq!(value["foreground"]["hwnd"], 0);
+        assert_eq!(value["intendedProcessId"], 7);
+    }
 }

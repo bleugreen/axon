@@ -208,192 +208,6 @@ fn evidence_item(
     }));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Application, Node, SnapshotId, Window};
-    use serde_json::json;
-
-    fn action() -> AxnAction {
-        serde_json::from_value(json!({"id":"submit","tool":"click","target":{"app":"Mail","name":"send","locator":{"role":"button","title":{"exact":"Send"}},"recording":{"ignored":true}}})).unwrap()
-    }
-
-    fn snapshot(nodes: Vec<Node>) -> Snapshot {
-        Snapshot {
-            id: SnapshotId("live".into()),
-            app: Application {
-                process_id: None,
-                name: "Editor".into(),
-                identifier: None,
-                menu_bars: Vec::new(),
-                windows: vec![Window {
-                    title: Some("Main".into()),
-                    root: Node {
-                        role: "window".into(),
-                        children: nodes,
-                        ..node("window", None, false)
-                    },
-                }],
-            },
-        }
-    }
-
-    fn node(role: &str, value: Option<&str>, editable: bool) -> Node {
-        Node {
-            role: role.into(),
-            subrole: None,
-            name: None,
-            title: None,
-            label: None,
-            value: value.map(str::to_owned),
-            description: None,
-            identifier: None,
-            actions: vec![],
-            frame: None,
-            editable,
-            focused: None,
-            enabled: None,
-            checked: None,
-            children: vec![],
-            child_count: None,
-            truncation_reason: None,
-        }
-    }
-
-    #[test]
-    fn canonical_conversion_covers_clean_proposed_missing_and_ambiguous() {
-        let recorded: Locator =
-            serde_json::from_value(json!({"role":"button","value":{"exact":"old"}})).unwrap();
-        let clean_snapshot = snapshot(vec![node("button", Some("old"), true)]);
-        let clean_raw = crate::LocatorResolver::resolve(&recorded, &clean_snapshot);
-        let clean = canonical_target_resolution(&recorded, &clean_snapshot, &clean_raw);
-        assert_eq!(clean.status, ResolutionStatus::Unique);
-        assert_eq!(clean.evidence[1]["outcome"], "matched");
-
-        let drift_snapshot = snapshot(vec![node("button", Some("new"), true)]);
-        let drift_raw = crate::LocatorResolver::resolve(&recorded, &drift_snapshot);
-        let proposed = canonical_target_resolution(&recorded, &drift_snapshot, &drift_raw);
-        assert_eq!(proposed.status, ResolutionStatus::Unique);
-        assert_eq!(proposed.evidence[1]["outcome"], "changed");
-        assert_eq!(
-            proposed.observed_locator.as_ref().unwrap()["value"]["exact"],
-            "new"
-        );
-
-        let missing_snapshot = snapshot(vec![node("textfield", None, false)]);
-        let missing_raw = crate::LocatorResolver::resolve(&recorded, &missing_snapshot);
-        let missing = canonical_target_resolution(&recorded, &missing_snapshot, &missing_raw);
-        assert_eq!(missing.status, ResolutionStatus::Missing);
-        assert!(missing.observed_locator.is_none());
-
-        let broad: Locator = serde_json::from_value(json!({"role":"button"})).unwrap();
-        let ambiguous_snapshot = snapshot(vec![
-            node("button", None, false),
-            node("button", None, false),
-        ]);
-        let ambiguous_raw = crate::LocatorResolver::resolve(&broad, &ambiguous_snapshot);
-        let ambiguous = canonical_target_resolution(&broad, &ambiguous_snapshot, &ambiguous_raw);
-        assert_eq!(ambiguous.status, ResolutionStatus::Ambiguous);
-        assert_eq!(ambiguous.candidates.len(), 2);
-    }
-    fn resolution(status: ResolutionStatus, observed: Option<Value>) -> TargetResolution {
-        TargetResolution {
-            status,
-            confidence: Confidence::High,
-            path: "fullSnapshot".into(),
-            context: "complete".into(),
-            candidates: vec![],
-            reasons: vec![],
-            evidence: vec![json!({"field":"title","outcome":"changed"})],
-            observed_locator: observed,
-        }
-    }
-
-    #[test]
-    fn unique_drift_proposes_only_after_confidence_reverification() {
-        let proposal = json!({"role":"button","title":{"exact":"Send now"}});
-        let event = healing_event(
-            &action(),
-            0,
-            &resolution(ResolutionStatus::Unique, Some(proposal.clone())),
-            &[],
-            |actual, confidence| actual == &proposal && confidence == Confidence::High,
-        )
-        .unwrap();
-        assert_eq!(event.status, LocatorHealStatus::Proposed);
-        assert_eq!(event.proposal, Some(proposal));
-        let halted = healing_event(
-            &action(),
-            0,
-            &resolution(ResolutionStatus::Unique, Some(json!({"role":"button"}))),
-            &[],
-            |_, _| false,
-        )
-        .unwrap();
-        assert_eq!(halted.status, LocatorHealStatus::Halted);
-        assert_eq!(
-            halted.reason.as_deref(),
-            Some("proposal did not resolve uniquely at equal or higher confidence")
-        );
-    }
-
-    #[test]
-    fn clean_resolution_emits_nothing_and_non_unique_halts() {
-        let mut clean = resolution(ResolutionStatus::Unique, None);
-        clean.evidence = vec![json!({"field":"title","outcome":"matched"})];
-        assert!(healing_event(&action(), 0, &clean, &[], |_, _| true).is_none());
-        let missing = healing_event(
-            &action(),
-            0,
-            &resolution(ResolutionStatus::Missing, None),
-            &[],
-            |_, _| true,
-        )
-        .unwrap();
-        assert_eq!(missing.status, LocatorHealStatus::Halted);
-        assert!(missing.proposal.is_none());
-    }
-
-    #[test]
-    fn secrets_halt_without_leaking_and_revision_changes_only_locator() {
-        let mut tainted = resolution(
-            ResolutionStatus::Unique,
-            Some(json!({"role":"button","title":{"exact":"token-123"}})),
-        );
-        tainted.evidence = vec![
-            json!({"field":"title","outcome":"changed","actual":"token-123","secretTainted":true}),
-        ];
-        let event =
-            healing_event(&action(), 0, &tainted, &["token-123".into()], |_, _| true).unwrap();
-        assert_eq!(event.status, LocatorHealStatus::Halted);
-        assert!(!serde_json::to_string(&event).unwrap().contains("token-123"));
-
-        let proposal = json!({"role":"button","title":{"exact":"Send now"}});
-        let proposed = healing_event(
-            &action(),
-            0,
-            &resolution(ResolutionStatus::Unique, Some(proposal.clone())),
-            &[],
-            |_, _| true,
-        )
-        .unwrap();
-        let doc = crate::AxnDocument {
-            version: 2,
-            arguments: vec![],
-            actions: vec![action()],
-            flags: Map::new(),
-        };
-        let revised = revise(&doc, std::slice::from_ref(&proposed));
-        assert_eq!(revised.actions[0].params["target"]["locator"], proposal);
-        assert_eq!(
-            revised.actions[0].params["target"]["recording"],
-            json!({"ignored":true})
-        );
-        let yaml = reviewed_yaml(&doc, &[proposed]).unwrap();
-        assert!(yaml.starts_with("# Axon healed locator proposals. Review before replaying.\n"));
-    }
-}
-
 fn default_path() -> String {
     "fullSnapshot".into()
 }
@@ -630,4 +444,190 @@ fn render_diff(identity: &str, before: &Map<String, Value>, after: &Map<String, 
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Application, Node, SnapshotId, Window};
+    use serde_json::json;
+
+    fn action() -> AxnAction {
+        serde_json::from_value(json!({"id":"submit","tool":"click","target":{"app":"Mail","name":"send","locator":{"role":"button","title":{"exact":"Send"}},"recording":{"ignored":true}}})).unwrap()
+    }
+
+    fn snapshot(nodes: Vec<Node>) -> Snapshot {
+        Snapshot {
+            id: SnapshotId("live".into()),
+            app: Application {
+                process_id: None,
+                name: "Editor".into(),
+                identifier: None,
+                menu_bars: Vec::new(),
+                windows: vec![Window {
+                    title: Some("Main".into()),
+                    root: Node {
+                        role: "window".into(),
+                        children: nodes,
+                        ..node("window", None, false)
+                    },
+                }],
+            },
+        }
+    }
+
+    fn node(role: &str, value: Option<&str>, editable: bool) -> Node {
+        Node {
+            role: role.into(),
+            subrole: None,
+            name: None,
+            title: None,
+            label: None,
+            value: value.map(str::to_owned),
+            description: None,
+            identifier: None,
+            actions: vec![],
+            frame: None,
+            editable,
+            focused: None,
+            enabled: None,
+            checked: None,
+            children: vec![],
+            child_count: None,
+            truncation_reason: None,
+        }
+    }
+
+    #[test]
+    fn canonical_conversion_covers_clean_proposed_missing_and_ambiguous() {
+        let recorded: Locator =
+            serde_json::from_value(json!({"role":"button","value":{"exact":"old"}})).unwrap();
+        let clean_snapshot = snapshot(vec![node("button", Some("old"), true)]);
+        let clean_raw = crate::LocatorResolver::resolve(&recorded, &clean_snapshot);
+        let clean = canonical_target_resolution(&recorded, &clean_snapshot, &clean_raw);
+        assert_eq!(clean.status, ResolutionStatus::Unique);
+        assert_eq!(clean.evidence[1]["outcome"], "matched");
+
+        let drift_snapshot = snapshot(vec![node("button", Some("new"), true)]);
+        let drift_raw = crate::LocatorResolver::resolve(&recorded, &drift_snapshot);
+        let proposed = canonical_target_resolution(&recorded, &drift_snapshot, &drift_raw);
+        assert_eq!(proposed.status, ResolutionStatus::Unique);
+        assert_eq!(proposed.evidence[1]["outcome"], "changed");
+        assert_eq!(
+            proposed.observed_locator.as_ref().unwrap()["value"]["exact"],
+            "new"
+        );
+
+        let missing_snapshot = snapshot(vec![node("textfield", None, false)]);
+        let missing_raw = crate::LocatorResolver::resolve(&recorded, &missing_snapshot);
+        let missing = canonical_target_resolution(&recorded, &missing_snapshot, &missing_raw);
+        assert_eq!(missing.status, ResolutionStatus::Missing);
+        assert!(missing.observed_locator.is_none());
+
+        let broad: Locator = serde_json::from_value(json!({"role":"button"})).unwrap();
+        let ambiguous_snapshot = snapshot(vec![
+            node("button", None, false),
+            node("button", None, false),
+        ]);
+        let ambiguous_raw = crate::LocatorResolver::resolve(&broad, &ambiguous_snapshot);
+        let ambiguous = canonical_target_resolution(&broad, &ambiguous_snapshot, &ambiguous_raw);
+        assert_eq!(ambiguous.status, ResolutionStatus::Ambiguous);
+        assert_eq!(ambiguous.candidates.len(), 2);
+    }
+    fn resolution(status: ResolutionStatus, observed: Option<Value>) -> TargetResolution {
+        TargetResolution {
+            status,
+            confidence: Confidence::High,
+            path: "fullSnapshot".into(),
+            context: "complete".into(),
+            candidates: vec![],
+            reasons: vec![],
+            evidence: vec![json!({"field":"title","outcome":"changed"})],
+            observed_locator: observed,
+        }
+    }
+
+    #[test]
+    fn unique_drift_proposes_only_after_confidence_reverification() {
+        let proposal = json!({"role":"button","title":{"exact":"Send now"}});
+        let event = healing_event(
+            &action(),
+            0,
+            &resolution(ResolutionStatus::Unique, Some(proposal.clone())),
+            &[],
+            |actual, confidence| actual == &proposal && confidence == Confidence::High,
+        )
+        .unwrap();
+        assert_eq!(event.status, LocatorHealStatus::Proposed);
+        assert_eq!(event.proposal, Some(proposal));
+        let halted = healing_event(
+            &action(),
+            0,
+            &resolution(ResolutionStatus::Unique, Some(json!({"role":"button"}))),
+            &[],
+            |_, _| false,
+        )
+        .unwrap();
+        assert_eq!(halted.status, LocatorHealStatus::Halted);
+        assert_eq!(
+            halted.reason.as_deref(),
+            Some("proposal did not resolve uniquely at equal or higher confidence")
+        );
+    }
+
+    #[test]
+    fn clean_resolution_emits_nothing_and_non_unique_halts() {
+        let mut clean = resolution(ResolutionStatus::Unique, None);
+        clean.evidence = vec![json!({"field":"title","outcome":"matched"})];
+        assert!(healing_event(&action(), 0, &clean, &[], |_, _| true).is_none());
+        let missing = healing_event(
+            &action(),
+            0,
+            &resolution(ResolutionStatus::Missing, None),
+            &[],
+            |_, _| true,
+        )
+        .unwrap();
+        assert_eq!(missing.status, LocatorHealStatus::Halted);
+        assert!(missing.proposal.is_none());
+    }
+
+    #[test]
+    fn secrets_halt_without_leaking_and_revision_changes_only_locator() {
+        let mut tainted = resolution(
+            ResolutionStatus::Unique,
+            Some(json!({"role":"button","title":{"exact":"token-123"}})),
+        );
+        tainted.evidence = vec![
+            json!({"field":"title","outcome":"changed","actual":"token-123","secretTainted":true}),
+        ];
+        let event =
+            healing_event(&action(), 0, &tainted, &["token-123".into()], |_, _| true).unwrap();
+        assert_eq!(event.status, LocatorHealStatus::Halted);
+        assert!(!serde_json::to_string(&event).unwrap().contains("token-123"));
+
+        let proposal = json!({"role":"button","title":{"exact":"Send now"}});
+        let proposed = healing_event(
+            &action(),
+            0,
+            &resolution(ResolutionStatus::Unique, Some(proposal.clone())),
+            &[],
+            |_, _| true,
+        )
+        .unwrap();
+        let doc = crate::AxnDocument {
+            version: 2,
+            arguments: vec![],
+            actions: vec![action()],
+            flags: Map::new(),
+        };
+        let revised = revise(&doc, std::slice::from_ref(&proposed));
+        assert_eq!(revised.actions[0].params["target"]["locator"], proposal);
+        assert_eq!(
+            revised.actions[0].params["target"]["recording"],
+            json!({"ignored":true})
+        );
+        let yaml = reviewed_yaml(&doc, &[proposed]).unwrap();
+        assert!(yaml.starts_with("# Axon healed locator proposals. Review before replaying.\n"));
+    }
 }
