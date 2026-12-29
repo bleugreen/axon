@@ -25,22 +25,6 @@ pub enum Capability {
     ObserveGlobalInput,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::AppQuery;
-
-    #[test]
-    fn app_query_accepts_the_legacy_serialized_shape() {
-        let query: AppQuery =
-            serde_json::from_str(r#"{"name":"Editor","identifier":"com.example.Editor"}"#).unwrap();
-        assert_eq!(query.process_id, None);
-        assert_eq!(
-            serde_json::to_value(query).unwrap(),
-            serde_json::json!({"name":"Editor","identifier":"com.example.Editor"})
-        );
-    }
-}
-
 impl Capability {
     /// The complete vocabulary in canonical order, mirrored by `knownCapabilities` in
     /// `schema/health-v1.schema.json`. Health documents report one entry per capability, so this
@@ -421,5 +405,21 @@ pub trait PlatformBackend {
     /// The modifier whose chord with `a` selects all text on this platform.
     fn select_all_modifier(&self) -> crate::Modifier {
         crate::Modifier::Control
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppQuery;
+
+    #[test]
+    fn app_query_accepts_the_legacy_serialized_shape() {
+        let query: AppQuery =
+            serde_json::from_str(r#"{"name":"Editor","identifier":"com.example.Editor"}"#).unwrap();
+        assert_eq!(query.process_id, None);
+        assert_eq!(
+            serde_json::to_value(query).unwrap(),
+            serde_json::json!({"name":"Editor","identifier":"com.example.Editor"})
+        );
     }
 }
