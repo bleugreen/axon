@@ -78,7 +78,7 @@ $MachineCommands = @(
     'New-Item', 'Set-Content', 'Get-Content', 'Test-Path', 'Push-Location', 'Pop-Location', 'Write-Host',
     'Write-Warning', 'Write-Output',
     # The external equivalents, which reach the same objects without going through a cmdlet.
-    'schtasks', 'taskkill', 'sc', 'reg', 'wmic', 'cargo'
+    'schtasks', 'taskkill', 'sc', 'reg', 'wmic', 'cargo', 'rustc', 'rustup'
 )
 
 $declaredSeams = @()

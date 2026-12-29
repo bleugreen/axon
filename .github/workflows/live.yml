@@ -50,6 +50,11 @@ jobs:
       - name: Remove prior Swift build state
         run: rm -rf .build
 
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
+
       - name: Build the signed app
         env:
           AXON_CODESIGN_IDENTITY: 2A1FE6185D48E55E22FA9DB390B452D2E06AD665
@@ -896,6 +901,11 @@ jobs:
           sudo apt-get install -y libpipewire-0.3-dev libclang-dev clang
           echo "BINDGEN_EXTRA_CLANG_ARGS=-I/usr/include -I$(gcc -print-file-name=include)" >> "$GITHUB_ENV"
 
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
+
       # Built once and named as its own step rather than as a side effect of the first probe,
       # because every step below runs this binary and each one is a claim about it.
       - name: Build the daemon under test
@@ -1323,6 +1333,11 @@ jobs:
           # holds the foreground through it. x11-utils carries xdpyinfo.
           sudo apt-get install -y libpipewire-0.3-dev libclang-dev clang xdotool x11-utils
           echo "BINDGEN_EXTRA_CLANG_ARGS=-I/usr/include -I$(gcc -print-file-name=include)" >> "$GITHUB_ENV"
+
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Build the daemon under test
         working-directory: rust

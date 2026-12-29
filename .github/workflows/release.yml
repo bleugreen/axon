@@ -77,7 +77,10 @@ jobs:
           swift-version: "6.2"
 
       # Axon.app's main executable is the Rust daemon, which package-app builds with cargo.
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Check release secrets
         run: |
@@ -183,7 +186,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Stage axon-win
         run: ./scripts/package-rust axon-win --stage-only
@@ -296,7 +302,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
 
       - name: Install AT-SPI build dependencies
         run: |

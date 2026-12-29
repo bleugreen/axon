@@ -1,0 +1,7 @@
+# The one Rust version this project builds and lints with: checkouts, .github/workflows/, and the
+# Cairn checks. At the repository root, not in rust/, so crates outside rust/ get it too.
+# To move it, see "Rust toolchain" in CONTRIBUTING.md.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

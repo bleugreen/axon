@@ -151,7 +151,8 @@ make package-app
 
 When `AXON_NOTARY_PROFILE` is set, the packager submits the zip to Apple, staples the accepted ticket to the outer bundle, and recreates the zip.
 
-The release workflow's macOS job installs a Rust toolchain for the daemon build, then verifies the
+The release workflow's macOS job installs the Rust toolchain pinned in `rust-toolchain.toml` for the
+daemon build, then verifies the
 result twice with `scripts/check-app-layout --team JBS95V8M7P`: once on the stapled bundle and once
 on the bundle extracted from the archive users download. The test workflow's package smoke step runs
 the same script without `--team`, and `scripts/check-tool-surface` runs in CI so the generated
