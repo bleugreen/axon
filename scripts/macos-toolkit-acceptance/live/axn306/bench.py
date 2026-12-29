@@ -59,8 +59,9 @@ def wait_for(f, seconds):
 
 def job(label):
     code, out = sh("/bin/launchctl", "print", f"{DOMAIN}/{label}")
-    found = dict(re.findall(r"^\s+(state|pid|program) = (.*)$", out, re.M)) if code == 0 else {}
-    return found
+    pairs = re.findall(r"^\s+(state|pid|program) = (.*)$", out, re.M) if code == 0 else []
+    # The job's own fields come first; nested endpoints repeat some of the same keys after them.
+    return dict(reversed(pairs))
 
 
 def calculator():

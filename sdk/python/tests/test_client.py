@@ -160,43 +160,17 @@ class TestErrorsAndRefusals:
         finally:
             daemon.stop()
 
-    def test_returns_an_action_that_did_not_succeed_as_an_ordinary_result(self) -> None:
-        # Recorded live from the retired 0.3.6 Swift daemon, which dispatched a screen-point click
-        # as background pixel input and could not verify it; the Rust daemon refuses that request
-        # (sdk/fixtures/README.md). What it pins is client behavior: `success` is false and nothing
-        # was refused, and it still comes back as a result. Only a JSON-RPC error means the request
-        # never reached its tool.
-        unverified = socket_fixture("socket-click-unverified-macos.json")
-        daemon, axon = connect_to(socket_health(), lambda _: unverified)
-        try:
-            result = axon.app("Calculator").click("button:7")
-            assert result["action"]["success"] is False
-            assert result["action"]["dispatchSuccess"] is True
-            assert result["action"]["refusal"] is None
-        finally:
-            daemon.stop()
-
     def test_returns_a_refusal_as_an_ordinary_result(self) -> None:
         # A refusal is the delivery ladder declining to act, not a protocol failure. Raising here
         # would hide the reason the caller needs in order to choose foregroundPermitted.
-        #
-        # The envelope is the recorded one, because the live smoke found the delivery fields
-        # nested under `action` rather than sitting at the top level as schema/fixtures/delivery
-        # states them; the refusal payload inside it is that fixture's own. Asserting against the
-        # fixture's shape alone would agree with a client that cannot read a real refusal.
-        cases: list[dict[str, Any]] = schema_fixture("delivery/results.json")["cases"]
-        refusal = next(case for case in cases if case["refusal"] is not None)
-        recorded = socket_fixture("socket-click-calculator-macos.json")
-        recorded["action"] = {**recorded["action"], **{
-            key: refusal[key] for key in ("delivery", "dispatchSuccess", "refusal")
-        }, "success": False}
-
+        recorded = socket_fixture("socket-click-refused-macos.json")
         daemon, axon = connect_to(socket_health(), lambda _: recorded)
         try:
             result = axon.app("Calculator").click("button:7")
-            assert result["action"]["dispatchSuccess"] is False
-            assert result["action"]["refusal"]["reason"] == refusal["refusal"]["reason"]
-            assert result["action"]["refusal"]["alsoRefused"] == refusal["refusal"]["alsoRefused"]
+            assert result == recorded
+            assert result["success"] is False
+            assert result["dispatchSuccess"] is False
+            assert result["refusal"]["reason"] == "foregroundNotPermitted"
         finally:
             daemon.stop()
 
@@ -205,44 +179,68 @@ class TestErrorsAndRefusals:
         daemon, axon = connect_to(socket_health(), lambda _: recorded)
         try:
             assert axon.app("Calculator").click("button:7") == recorded
-            assert recorded["action"]["deliveryPolicy"] == "backgroundOnly"
-            assert recorded["action"]["delivery"] == "semantic"
+            assert recorded["deliveryPolicy"] == "backgroundOnly"
+            assert recorded["delivery"] == "semantic"
         finally:
             daemon.stop()
 
 
 class TestAppHandle:
-    def test_chains_the_snapshot_id_through_a_recorded_change_check(self) -> None:
+    def test_chains_the_since_token_through_recorded_change_checks(self) -> None:
         look = socket_fixture("socket-look-calculator-macos.json")
-        since = socket_fixture("socket-look-since-calculator-macos.json")
+        unchanged = socket_fixture("socket-look-since-unchanged-macos.json")
+        diff = socket_fixture("socket-look-since-diff-macos.json")
+        pid = str(look["app"]["processIdentifier"])
 
         def route(received: ReceivedRequest) -> Result:
-            return since if "since" in received.params else look
+            since = received.params.get("since")
+            if since is None:
+                return look
+            return diff if since == unchanged["since"] else unchanged
 
         daemon, axon = connect_to(socket_health(), route)
         try:
             app = axon.app("Calculator")
             app.look(screenshot=False)
-            assert app.last_snapshot_id == look["snapshot"]["id"]
+            assert app.last_since == look["since"]
 
-            verdict = app.changed_since()
-            assert daemon.last("look").params["since"] == look["snapshot"]["id"]
-            # Two digits were pressed between these two snapshots on the machine that recorded
-            # them, and the daemon still reports unchanged: the check compares app identity and
-            # top-level window signatures, never values. The client passes that verdict through.
-            assert verdict["changed"] is False
-            assert verdict["reason"] == "unchanged"
+            assert app.changed_since() == unchanged
+            assert daemon.last("look").params == {"app": pid, "since": look["since"]}
+            assert unchanged["unchanged"] is True
 
-            # The verdict's own current id becomes the baseline, so a loop needs no bookkeeping.
-            assert app.last_snapshot_id == since["currentSnapshotId"]
-            app.changed_since()
-            assert daemon.last("look").params["since"] == since["currentSnapshotId"]
+            # Each answer's own token becomes the baseline, so a loop needs no bookkeeping.
+            assert app.changed_since()["diff"] == diff["diff"]
+            assert daemon.last("look").params == {"app": pid, "since": unchanged["since"]}
+            assert app.last_since == diff["since"]
+
+            # A change check does not name the process, and must not lose the one already held.
+            assert app.app_selector == pid
+        finally:
+            daemon.stop()
+
+    def test_reads_a_debug_look_and_a_full_fallback(self) -> None:
+        look = socket_fixture("socket-look-calculator-macos.json")
+        # The fallback's form is pinned for the daemon by schema/fixtures/look-since-responses.json.
+        fallback: Result = json.loads(schema_fixture("look-since-responses.json")["baselineExpired"])
+        daemon, axon = connect_to(
+            socket_health(),
+            lambda received: fallback
+            if "since" in received.params
+            else {"format": "debug", "observation": look},
+        )
+        try:
+            app = axon.app("Calculator")
+            app.look(format="debug")
+            assert app.last_since == look["since"]
+            assert app.app_selector == str(look["app"]["processIdentifier"])
+            assert app.changed_since() == fallback
+            assert app.last_since == fallback["since"]
         finally:
             daemon.stop()
 
     def test_pins_the_process_the_first_look_observed(self) -> None:
         look = socket_fixture("socket-look-calculator-macos.json")
-        pid: int = look["snapshot"]["app"]["processIdentifier"]
+        pid: int = look["app"]["processIdentifier"]
         daemon, axon = connect_to(socket_health(), lambda _: look)
         try:
             app = axon.app("Calculator")
@@ -257,10 +255,10 @@ class TestAppHandle:
         finally:
             daemon.stop()
 
-    def test_a_change_check_needs_a_snapshot_to_check_against(self) -> None:
+    def test_a_change_check_needs_a_token_to_check_against(self) -> None:
         daemon, axon = connect_to(socket_health())
         try:
-            with pytest.raises(AxonError, match="needs a snapshot id or a prior look"):
+            with pytest.raises(AxonError, match="needs a since token or a prior look"):
                 axon.app("Safari").changed_since()
         finally:
             daemon.stop()

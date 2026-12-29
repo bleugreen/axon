@@ -24,14 +24,6 @@ async function connectTo(
   return { daemon, axon };
 }
 
-const snapshot = (id: string, pid = 4210): Result => ({
-  snapshot: {
-    id,
-    app: { bundleIdentifier: "com.apple.Safari", name: "Safari", processIdentifier: pid },
-    indexedNodes: [],
-  },
-});
-
 test("the recorded health lists exactly the capabilities the schema knows", () => {
   const schema = fixture<{ $defs: { knownCapabilities: { enum: string[] } } }>("../health-v1.schema.json");
   const recorded = socketHealth().capabilities as { capability: string }[];
@@ -138,25 +130,38 @@ describe("errors and refusals", () => {
 });
 
 describe("app handle state", () => {
-  test("pins the observed process and reuses the last snapshot id", async () => {
-    const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }), (received) =>
-      received.method === "look" && received.params.since === undefined
-        ? snapshot("obs-safari-1", 4210)
-        : { changed: true, reason: "tree", snapshotId: "obs-safari-1", currentSnapshotId: "obs-safari-2" });
+  test("pins the observed process and chains recorded change checks", async () => {
+    // The same recordings the Python SDK's fake replays. A handle that reads the daemon's own
+    // response correctly here reads it correctly there, and neither can drift onto a shape the
+    // other invented.
+    const look = socketFixture<{ app: { processIdentifier: number }; since: string }>(
+      "socket-look-calculator-macos.json",
+    );
+    const unchanged = socketFixture<{ unchanged: true; since: string }>("socket-look-since-unchanged-macos.json");
+    const diff = socketFixture<{ diff: object; since: string }>("socket-look-since-diff-macos.json");
+    const pid = String(look.app.processIdentifier);
+    const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }), (received) => {
+      if (received.params.since === undefined) return look;
+      return received.params.since === unchanged.since ? diff : unchanged;
+    });
     try {
-      const app = axon.app("Safari");
-      await app.look();
-      expect(app.lastSnapshotId).toBe("obs-safari-1");
+      const app = axon.app("Calculator");
+      expect(app.appSelector).toBe("Calculator");
+      await app.look({ screenshot: false });
+      expect(app.lastSince).toBe(look.since);
       // The name resolved to a process; every later call names that process instead.
-      expect(app.appSelector).toBe("4210");
+      expect(app.appSelector).toBe(pid);
 
-      await app.changedSince();
-      expect(daemon.last("look").params).toEqual({ app: "4210", since: "obs-safari-1" });
-      // A change check names the fresh snapshot, so the next one chains from it.
-      expect(app.lastSnapshotId).toBe("obs-safari-2");
+      expect(await app.changedSince()).toEqual(unchanged);
+      expect(unchanged.unchanged).toBe(true);
+      expect(daemon.last("look").params).toEqual({ app: pid, since: look.since });
 
-      await app.changedSince();
-      expect(daemon.last("look").params.since).toBe("obs-safari-2");
+      // Each answer's own token becomes the baseline, so a loop needs no bookkeeping.
+      expect((await app.changedSince()).diff).toEqual(diff.diff);
+      expect(daemon.last("look").params).toEqual({ app: pid, since: unchanged.since });
+      expect(app.lastSince).toBe(diff.since);
+      // A change check does not name the process, and must not lose the one already held.
+      expect(app.appSelector).toBe(pid);
 
       await app.changedSince("obs-explicit");
       expect(daemon.last("look").params.since).toBe("obs-explicit");
@@ -165,38 +170,35 @@ describe("app handle state", () => {
     }
   });
 
-  test("chains a change check recorded from a live daemon", async () => {
-    // The same two recordings the Python SDK's fake replays. A handle that reads the daemon's own
-    // response correctly here reads it correctly there, and neither can drift onto a shape the
-    // other invented.
-    const look = socketFixture("socket-look-calculator-macos.json");
-    const since = socketFixture("socket-look-since-calculator-macos.json");
+  test("reads a debug look and a full fallback", async () => {
+    const look = socketFixture<{ app: { processIdentifier: number }; since: string }>(
+      "socket-look-calculator-macos.json",
+    );
+    // The fallback's form is pinned for the daemon by schema/fixtures/look-since-responses.json.
+    const fallback = JSON.parse(
+      fixture<{ baselineExpired: string }>("look-since-responses.json").baselineExpired,
+    ) as Result & { since: string };
     const { daemon, axon } = await connectTo(
       socketHealth({ version: schemaProductVersion }),
-      (received) => received.params.since === undefined ? look : since,
+      (received) => received.params.since === undefined ? { format: "debug", observation: look } : fallback,
     );
     try {
       const app = axon.app("Calculator");
-      await app.look({ screenshot: false });
-      const snapshotId = (look.snapshot as Record<string, unknown>).id as string;
-      expect(app.lastSnapshotId).toBe(snapshotId);
-
-      const verdict = await app.changedSince();
-      expect(daemon.last("look").params.since).toBe(snapshotId);
-      // Two digits were pressed between these snapshots and the daemon still says unchanged: the
-      // check compares app identity and top-level window signatures, never values.
-      expect(verdict.changed).toBe(false);
-      expect(app.lastSnapshotId).toBe(since.currentSnapshotId as string);
+      await app.look({ format: "debug" });
+      expect(app.lastSince).toBe(look.since);
+      expect(app.appSelector).toBe(String(look.app.processIdentifier));
+      expect(await app.changedSince()).toEqual(fallback);
+      expect(app.lastSince).toBe(fallback.since);
     } finally {
       await daemon.stop();
     }
   });
 
-  test("asks for a snapshot before it can report what changed", async () => {
+  test("asks for a look before it can report what changed", async () => {
     const { daemon, axon } = await connectTo(socketHealth({ version: schemaProductVersion }));
     try {
       await expect(axon.app("Safari").changedSince())
-        .rejects.toThrow(/needs a snapshot id or a prior look/);
+        .rejects.toThrow(/needs a since token or a prior look/);
       expect(daemon.received.map((r) => r.method)).toEqual(["health"]);
     } finally {
       await daemon.stop();
