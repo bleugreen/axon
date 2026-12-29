@@ -304,8 +304,10 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let update = try await updateChecker.check(currentVersion: current)
                 if update.isUpdateAvailable {
                     let installer = homebrewInstaller
+                    let enclosingBundle = enclosingBundle
                     let brewManaged = await Task.detached(priority: .utility) {
-                        (try? installer?.isCaskInstalled(name: Self.homebrewCaskName)) ?? false
+                        guard let installer, let enclosingBundle else { return false }
+                        return (try? installer.caskOwns(bundle: enclosingBundle, cask: Self.homebrewCaskName)) ?? false
                     }.value
                     setUpdate(.available(update, brewManaged: brewManaged))
                 } else {
@@ -347,9 +349,13 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             setUpdate(.installing(version: update.latestVersion))
             Task.detached(priority: .userInitiated) {
                 let outcome = Result {
-                    _ = try installer.upgradeCask(name: Self.homebrewCaskName)
+                    try installer.upgradeCask(
+                        name: Self.homebrewCaskName,
+                        bundle: enclosingBundle,
+                        to: update.latestVersion
+                    )
                     // The cask re-registers nothing on upgrade, so the finisher does it, from the
-                    // bundle Homebrew just put in the same place.
+                    // bundle Homebrew just replaced in place.
                     try UpdateFinisher.arm(enclosingBundle: enclosingBundle, socketPath: socketPath)
                 }
                 await MainActor.run { [weak self] in
