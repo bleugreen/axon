@@ -47,12 +47,11 @@ The archive layout and its consumers — `site/public/install.sh`, the tap cask 
 this layout and the older `Axon-<version>/` directory holding the app, so a pinned `AXON_VERSION`
 still resolves.
 
-That script judges the version being built, so it requires everything that version ships. What an
-installed copy requires of an incoming release is `ReleaseInstaller.verifiedBundle` followed by
-`verifyMatchesRunningCode`, and it is fixed when that copy ships. From 0.4.1 the nested editor is
-optional there; 0.3.6 and 0.4.0 refuse a release without one. `install.sh` requires an editor for
-versions before 0.5.0, including 0.5.0's own pre-releases, so rerunning it repairs an install that lost one, and lets later versions
-omit it.
+`check-app-layout` judges the version being built. What an installed copy requires of an incoming
+release is `ReleaseInstaller.verifiedBundle` followed by `verifyMatchesRunningCode`, and it is fixed
+when that copy ships. 0.3.6 and 0.4.0 refuse a release without the editor that releases before 0.5.0
+nested beside the menu, so those installs cannot update themselves to 0.5.0 or later: they go
+through 0.4.1, Homebrew, or `install.sh`.
 
 `Axon.app` uses bundle id:
 

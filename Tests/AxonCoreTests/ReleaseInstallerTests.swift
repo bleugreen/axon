@@ -74,16 +74,10 @@ private func makeAxonBundle(at bundleURL: URL, version: String, identifier: Stri
 
 /// Packs an Axon.app into a release archive the way `scripts/package-app` does, and returns the
 /// archive with the checksum a sidecar would publish for it.
-private func makeReleaseArchive(
-    version: String,
-    in directory: URL,
-    altering alter: (URL) throws -> Void = { _ in }
-) throws -> (archive: URL, sha256: String) {
+private func makeReleaseArchive(version: String, in directory: URL) throws -> (archive: URL, sha256: String) {
     let stage = directory.appendingPathComponent("stage-\(version)", isDirectory: true)
     try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
-    let bundleURL = stage.appendingPathComponent("Axon.app")
-    try makeAxonBundle(at: bundleURL, version: version)
-    try alter(bundleURL)
+    try makeAxonBundle(at: stage.appendingPathComponent("Axon.app"), version: version)
 
     let archive = directory.appendingPathComponent("Axon-\(version)-macos-aarch64.zip")
     let process = Process()
@@ -248,11 +242,7 @@ private func temporaryDirectory(_ name: String) throws -> URL {
     #expect(AppBundle.shortVersion(of: bundleURL) == "0.3.4")
 }
 
-// MARK: - The optional editor
-
-private func removeEditor(from bundleURL: URL) throws {
-    try FileManager.default.removeItem(at: bundleURL.appendingPathComponent(AppBundle.nestedEditorRelativePath))
-}
+// MARK: - What a release must carry
 
 /// Leaves a searchable directory where an executable was, which `isExecutableFile` alone accepts.
 private func replaceWithDirectory(_ url: URL) throws {
@@ -268,71 +258,6 @@ private func rewritePlist(of bundleURL: URL, setting key: String, to value: Stri
     )
     plist[key] = value
     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url)
-}
-
-@Test(arguments: [false, true])
-func installAcceptsAReleaseWithoutAnEditor(versionedLayout: Bool) async throws {
-    let workspace = try temporaryDirectory("no-editor")
-    defer { try? FileManager.default.removeItem(at: workspace) }
-    let currentDirectory = workspace.appendingPathComponent("axon/0.4.1", isDirectory: true)
-    let bundleURL = currentDirectory.appendingPathComponent("Axon.app", isDirectory: true)
-    try makeAxonBundle(at: bundleURL, version: "0.4.1")
-    if versionedLayout {
-        try Data("0.4.1\n".utf8).write(to: currentDirectory.appendingPathComponent(InstallLayout.markerName))
-    }
-    let release = try makeReleaseArchive(version: "0.5.0", in: workspace, altering: removeEditor)
-
-    let installed = try await installer(archive: release.archive, sidecar: "\(release.sha256)  archive.zip\n")
-        .install(update: update(version: "0.5.0"), replacing: bundleURL)
-
-    let expected = versionedLayout ? workspace.appendingPathComponent("axon/0.5.0/Axon.app") : bundleURL
-    #expect(installed.bundleURL.path == expected.path)
-    #expect(AppBundle.shortVersion(of: expected) == "0.5.0")
-    #expect(AppBundle.pairedMenuURL(beside: expected) != nil)
-    // A swap in place must not leave the old release's editor inside the new bundle.
-    #expect(!AppBundle.containsNestedEditor(expected))
-}
-
-enum BrokenEditor: CaseIterable {
-    case otherVersion, otherIdentifier, notExecutable, directoryAsBinary, deletedBinary, danglingLink
-
-    func apply(to bundleURL: URL) throws {
-        let editorURL = bundleURL.appendingPathComponent(AppBundle.nestedEditorRelativePath)
-        switch self {
-        case .otherVersion:
-            try rewritePlist(of: editorURL, setting: "CFBundleShortVersionString", to: "0.4.0")
-        case .otherIdentifier:
-            try rewritePlist(of: editorURL, setting: "CFBundleIdentifier", to: "com.example.editor")
-        case .notExecutable:
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o644],
-                ofItemAtPath: editorURL.appendingPathComponent("Contents/MacOS/AxonEditor").path
-            )
-        case .directoryAsBinary:
-            try replaceWithDirectory(editorURL.appendingPathComponent("Contents/MacOS/AxonEditor"))
-        case .deletedBinary:
-            try FileManager.default.removeItem(at: editorURL.appendingPathComponent("Contents/MacOS/AxonEditor"))
-        case .danglingLink:
-            try FileManager.default.removeItem(at: editorURL)
-            try FileManager.default.createSymbolicLink(atPath: editorURL.path, withDestinationPath: "Missing.app")
-        }
-    }
-}
-
-@Test(arguments: BrokenEditor.allCases)
-func installRefusesAReleaseWhoseEditorDoesNotMatch(_ broken: BrokenEditor) async throws {
-    let workspace = try temporaryDirectory("broken-editor")
-    defer { try? FileManager.default.removeItem(at: workspace) }
-    let bundleURL = workspace.appendingPathComponent("Axon.app", isDirectory: true)
-    try makeAxonBundle(at: bundleURL, version: "0.4.1")
-    let release = try makeReleaseArchive(version: "0.4.2", in: workspace, altering: broken.apply)
-
-    let error = await #expect(throws: ReleaseInstallError.self) {
-        _ = try await installer(archive: release.archive, sidecar: "\(release.sha256)  archive.zip\n")
-            .install(update: update(version: "0.4.2"), replacing: bundleURL)
-    }
-    #expect(error?.description.contains("Axon Editor.app does not match") == true)
-    #expect(AppBundle.shortVersion(of: bundleURL) == "0.4.1")
 }
 
 enum MissingRequirement: CaseIterable {
@@ -379,57 +304,18 @@ enum MissingRequirement: CaseIterable {
 }
 
 @Test(arguments: MissingRequirement.allCases)
-func aReleaseWithoutAnEditorStillNeedsEverythingElse(_ missing: MissingRequirement) throws {
-    let root = try temporaryDirectory("no-editor-requirements")
+func aReleaseMissingAnyRequirementIsRefused(_ missing: MissingRequirement) throws {
+    let root = try temporaryDirectory("release-requirements")
     defer { try? FileManager.default.removeItem(at: root) }
     let bundleURL = root.appendingPathComponent("Axon.app", isDirectory: true)
     try makeAxonBundle(at: bundleURL, version: "0.5.0")
-    try removeEditor(from: bundleURL)
+    #expect(try ReleaseInstaller().verifiedBundle(in: root, expectedVersion: "0.5.0") == bundleURL)
     try missing.apply(to: bundleURL)
 
     let error = #expect(throws: ReleaseInstallError.self) {
         try ReleaseInstaller().verifiedBundle(in: root, expectedVersion: "0.5.0")
     }
     #expect(error?.description.contains(missing.refusal) == true)
-}
-
-/// Fails every lookup of the nested editor with `error`, and behaves normally otherwise.
-private final class EditorLookupFailure: FileManager, @unchecked Sendable {
-    private let error: CocoaError
-
-    init(_ code: CocoaError.Code) {
-        error = CocoaError(code)
-        super.init()
-    }
-
-    override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
-        guard !path.hasSuffix(AppBundle.nestedEditorRelativePath) else { throw error }
-        return try super.attributesOfItem(atPath: path)
-    }
-}
-
-@Test func anEditorLookupThatFailsIsNotAnAbsentEditor() throws {
-    let root = try temporaryDirectory("editor-lookup")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let bundleURL = root.appendingPathComponent("Axon.app", isDirectory: true)
-    try makeAxonBundle(at: bundleURL, version: "0.5.0")
-    try removeEditor(from: bundleURL)
-
-    let absent = ReleaseInstaller(fileManager: EditorLookupFailure(.fileReadNoSuchFile))
-    #expect(try absent.verifiedBundle(in: root, expectedVersion: "0.5.0") == bundleURL)
-
-    let unreadable = ReleaseInstaller(fileManager: EditorLookupFailure(.fileReadNoPermission))
-    let error = #expect(throws: ReleaseInstallError.self) {
-        try unreadable.verifiedBundle(in: root, expectedVersion: "0.5.0")
-    }
-    #expect(error?.description.contains("Axon Editor.app") == true)
-
-    // The same distinction with errors the file system itself reports.
-    #expect(!AppBundle.containsNestedEditor(bundleURL))
-    let applications = bundleURL.appendingPathComponent(AppBundle.nestedEditorRelativePath).deletingLastPathComponent()
-    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: applications.path)
-    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications.path) }
-    #expect(AppBundle.containsNestedEditor(bundleURL))
 }
 
 @Test func anExecutableMayBeALinkToARegularFileButNotToADirectory() throws {
@@ -441,21 +327,6 @@ private final class EditorLookupFailure: FileManager, @unchecked Sendable {
         #expect(AppBundle.isExecutableRegularFile(atPath: link) == accepted, "\(destination)")
         try FileManager.default.removeItem(atPath: link)
     }
-}
-
-@Test func onlyAMismatchedEditorIsBlamedOnTheInstall() throws {
-    let root = try temporaryDirectory("editor-message")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let bundleURL = root.appendingPathComponent("Axon.app", isDirectory: true)
-    try makeAxonBundle(at: bundleURL, version: "0.4.1")
-
-    try BrokenEditor.otherVersion.apply(to: bundleURL)
-    #expect(AppBundle.editorUnavailableMessage(beside: bundleURL).contains("Reinstall Axon"))
-
-    try removeEditor(from: bundleURL)
-    let absent = AppBundle.editorUnavailableMessage(beside: bundleURL)
-    #expect(absent.contains("does not include Axon Editor.app"))
-    #expect(!absent.contains("Reinstall"))
 }
 
 // MARK: - Placement
