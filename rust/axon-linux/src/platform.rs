@@ -22,9 +22,9 @@ use atspi::{
     },
 };
 use axon_core::{
-    ATSPI_PASSWORD_SUBROLE, AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation, PlatformBackend, Rect,
-    Screenshot, Snapshot, SnapshotHandle, Window, reason,
+    ATSPI_PASSWORD_SUBROLE, AppQuery, Application, BackendError, Capability, CapabilityInfo,
+    CaptureBounds, ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation,
+    PlatformBackend, Rect, Screenshot, Snapshot, SnapshotHandle, Window, reason,
 };
 use std::{
     collections::{HashMap, HashSet},

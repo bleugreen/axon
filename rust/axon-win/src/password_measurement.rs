@@ -58,11 +58,10 @@ fn report(state: &mut UiaState, what: &str, hwnd: isize) -> usize {
             continue;
         }
         edits += 1;
-        let live = unsafe {
-            element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-        }
-        .and_then(|pattern| unsafe { pattern.CurrentValue() })
-        .map(|value| value.to_string());
+        let live =
+            unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+                .and_then(|pattern| unsafe { pattern.CurrentValue() })
+                .map(|value| value.to_string());
         println!(
             "role={} IsPassword={is_password:?} name={:?} captured value={:?} live value={live:?}",
             node.role, node.name, node.value
