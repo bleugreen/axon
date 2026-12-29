@@ -1454,6 +1454,77 @@ pub(crate) mod since_tests {
     }
 
     #[test]
+    fn a_password_field_is_withheld_by_the_mark_each_platform_reports() {
+        let template = snapshot().app.windows[0].root.clone();
+        let options = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        };
+        for (role, subrole) in [
+            ("AXTextField", "AXSecureTextField"),
+            ("Edit", UIA_PASSWORD_SUBROLE),
+            ("text box", ATSPI_PASSWORD_SUBROLE),
+        ] {
+            let field = |title: &str, subrole: Option<&str>, value: &str| Node {
+                role: role.into(),
+                subrole: subrole.map(Into::into),
+                title: Some(title.into()),
+                value: Some(value.into()),
+                ..template.clone()
+            };
+            let mut password = field("Entry", Some(subrole), "swordfish");
+            password.children = vec![Node {
+                role: "text".into(),
+                title: None,
+                value: Some("swordfish".into()),
+                ..template.clone()
+            }];
+            let fields = vec![password, field("Control", None, "Paris")];
+            let mut observed = snapshot();
+            observed.app.windows[0].root.children = fields.clone();
+
+            let look = format_snapshot(&observed, &options);
+            let page = format_child_page(
+                &crate::ChildPageCapture {
+                    snapshot: observed.id.clone(),
+                    parent: template.clone(),
+                    offset: 0,
+                    limit: 2,
+                    total: Some(2),
+                    children: fields,
+                },
+                &WireElementTarget {
+                    app: "Fixture".into(),
+                    name: "main".into(),
+                },
+                &observed,
+                &options,
+            );
+            let since = serde_json::to_value(look_since_response(
+                &observed,
+                SinceToken::new("fixture.app", &observed.id, 2),
+                None,
+            ))
+            .unwrap();
+            for (answer, elements) in [
+                (&look, &look["app"]["windows"][0]["root"]["children"]),
+                (&page, &page["children"]),
+                (
+                    &since,
+                    &since["observation"]["app"]["windows"][0]["root"]["children"],
+                ),
+            ] {
+                assert_eq!(elements[0]["value"], "<redacted: auth-credential>");
+                assert_eq!(elements[0]["subrole"], subrole);
+                assert_eq!(elements[1]["value"], "Paris");
+                assert!(!answer.to_string().contains("swordfish"), "{answer}");
+            }
+        }
+    }
+
+    #[test]
     fn redacting_a_snapshot_keeps_its_process_and_unserializable_frames() {
         let mut observed = snapshot();
         observed.app.process_id = Some(4242);

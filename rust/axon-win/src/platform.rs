@@ -597,6 +597,160 @@ fn normalize_virtual_desktop_point(
 }
 
 #[cfg(test)]
+mod password_tests {
+    use super::*;
+    use axon_core::{LookDisplayOptions, LookFormat, format_snapshot};
+    use windows::{
+        Win32::{
+            Foundation::{E_FAIL, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DispatchMessageW, ES_PASSWORD, GetMessageW, MSG,
+                PostThreadMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_QUIT, WS_CHILD,
+                WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            },
+        },
+        core::{PCWSTR, w},
+    };
+
+    #[test]
+    fn an_unreadable_password_property_marks_an_edit_and_nothing_else() {
+        let unreadable = || Err(E_FAIL.into());
+        let marked = Some(UIA_PASSWORD_SUBROLE.to_owned());
+        assert_eq!(
+            password_subrole(UIA_EditControlTypeId, unreadable()),
+            marked
+        );
+        for control_type in [
+            UIA_DocumentControlTypeId,
+            UIA_GroupControlTypeId,
+            UIA_PaneControlTypeId,
+            UIA_TextControlTypeId,
+            UIA_WindowControlTypeId,
+        ] {
+            assert_eq!(password_subrole(control_type, unreadable()), None);
+            assert_eq!(password_subrole(control_type, Ok(true.into())), marked);
+        }
+        assert_eq!(
+            password_subrole(UIA_EditControlTypeId, Ok(false.into())),
+            None
+        );
+    }
+
+    /// A dialog holding a password edit above an ordinary one, neither with any label, served from
+    /// its own thread until dropped.
+    struct EditDialog {
+        window: isize,
+        thread_id: u32,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+    impl EditDialog {
+        fn open(text: PCWSTR) -> Self {
+            let text = text.0 as usize;
+            let (tx, rx) = mpsc::channel();
+            let thread = thread::spawn(move || {
+                let create = |class, text, style, y, parent| {
+                    unsafe {
+                        CreateWindowExW(
+                            WINDOW_EX_STYLE(0),
+                            class,
+                            text,
+                            style,
+                            0,
+                            y,
+                            300,
+                            if y == 0 { 200 } else { 30 },
+                            parent,
+                            None,
+                            None,
+                            None,
+                        )
+                    }
+                    .expect("the window is created")
+                };
+                let text = PCWSTR(text as *const u16);
+                let dialog = create(w!("#32770"), w!("Dialog"), WS_OVERLAPPEDWINDOW, 0, None);
+                let child = WS_CHILD | WS_VISIBLE;
+                let password = child | WINDOW_STYLE(ES_PASSWORD as u32);
+                create(w!("EDIT"), text, password, 10, Some(dialog));
+                create(w!("EDIT"), text, child, 50, Some(dialog));
+                tx.send((dialog.0 as isize, unsafe { GetCurrentThreadId() }))
+                    .expect("the test waits for the dialog");
+                let mut message = MSG::default();
+                while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
+                    unsafe { DispatchMessageW(&message) };
+                }
+            });
+            let (window, thread_id) = rx.recv().expect("the dialog opens");
+            Self {
+                window,
+                thread_id,
+                thread: Some(thread),
+            }
+        }
+    }
+    impl Drop for EditDialog {
+        fn drop(&mut self) {
+            let _ = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    #[test]
+    fn a_captured_password_edit_is_marked_and_withheld_without_a_label() {
+        fn edits(node: &mut Node) -> Vec<&mut Node> {
+            if node.role == "Edit" {
+                return vec![node];
+            }
+            node.children.iter_mut().flat_map(edits).collect()
+        }
+
+        let dialog = EditDialog::open(w!("plainzebra"));
+        let mut state = UiaState::new(|_| {}).expect("UI Automation starts");
+        let cache = state.capture_cache_request().unwrap();
+        let element = unsafe {
+            state
+                .automation
+                .ElementFromHandleBuildCache(HWND(dialog.window as *mut c_void), &cache)
+        }
+        .expect("UI Automation reaches the dialog");
+        let mut root = state
+            .capture_node(&element, &cache, 0, MAX_DEPTH, &mut 0)
+            .expect("the dialog captures");
+
+        let mut fields = edits(&mut root);
+        assert_eq!(fields.len(), 2);
+        fields.sort_by_key(|field| field.frame.map(|frame| frame.y as i64));
+        assert_eq!(fields[0].subrole.as_deref(), Some(UIA_PASSWORD_SUBROLE));
+        assert_eq!(fields[1].subrole, None);
+        assert_eq!(fields[1].value.as_deref(), Some("plainzebra"));
+        // Windows may refuse or mask this value, so the text the mark has to withhold is put there.
+        fields[0].value = Some("swordfish".into());
+
+        let answer = format_snapshot(
+            &Snapshot::new(Application {
+                process_id: None,
+                name: "Dialog".into(),
+                identifier: None,
+                menu_bars: vec![],
+                windows: vec![Window { title: None, root }],
+            }),
+            &LookDisplayOptions {
+                depth: None,
+                tree: true,
+                frames: false,
+                format: LookFormat::Observation,
+            },
+        )
+        .to_string();
+        assert!(!answer.contains("swordfish"), "{answer}");
+        assert!(answer.contains("<redacted: auth-credential>"), "{answer}");
+        assert!(answer.contains("plainzebra"), "{answer}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{child_page_range, normalize_virtual_desktop_point, scroll_steps};
 

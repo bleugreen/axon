@@ -504,6 +504,25 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_value_is_withheld_by_the_platforms_password_mark() {
+        for (role, subrole) in [
+            ("AXTextField", "AXSecureTextField"),
+            ("Edit", crate::UIA_PASSWORD_SUBROLE),
+            ("text box", crate::ATSPI_PASSWORD_SUBROLE),
+        ] {
+            let tree = |id: &str, value: &str| {
+                let mut password = field(role, "Entry", Some(value));
+                password.subrole = Some(subrole.into());
+                snapshot(id, vec![password])
+            };
+            let changed = diff(&tree("s1", "swordfish"), &tree("s2", "marlin")).changed;
+            assert_eq!(changed.len(), 1, "{subrole}");
+            assert_eq!(changed[0].from, CREDENTIAL);
+            assert_eq!(changed[0].to, CREDENTIAL);
+        }
+    }
+
+    #[test]
     fn a_change_between_two_withheld_values_is_still_a_change() {
         let before = snapshot("s1", vec![field("AXTextField", "API key", Some("hunter2"))]);
         let after = snapshot("s2", vec![field("AXTextField", "API key", Some("hunter3"))]);

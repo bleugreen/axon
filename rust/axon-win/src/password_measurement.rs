@@ -79,7 +79,7 @@ fn what_password_controls_return() {
     let window = thread::spawn(move || unsafe {
         let top = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("STATIC"),
+            w!("#32770"),
             w!("axn316win32"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             0,
