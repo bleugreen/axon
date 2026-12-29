@@ -68,7 +68,7 @@ pub fn text_keysyms(text: &str) -> Vec<Keysym> {
 mod tests {
     use super::*;
 
-    /// A macOS recording's `cmd+…` chord parses everywhere and is refused at the X11 mapping,
+    /// A macOS `cmd+…` chord parses everywhere and is refused at the X11 mapping,
     /// rather than being pressed as Super behind the caller's back.
     #[test]
     fn command_is_refused_at_the_x11_mapping() {

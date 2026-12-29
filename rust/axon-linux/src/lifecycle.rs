@@ -219,10 +219,7 @@ pub fn capabilities(reported: &[CapabilityInfo], env: &SessionEnvironment) -> Ve
         return states;
     }
     for state in &mut states {
-        let restricted = matches!(
-            state.capability.as_str(),
-            "pointerInput" | "keyboardInput" | "observeGlobalInput"
-        );
+        let restricted = matches!(state.capability.as_str(), "pointerInput" | "keyboardInput");
         if restricted && state.usable {
             state.usable = false;
             state.reason = Some(reason::WAYLAND_RESTRICTED.into());
