@@ -169,7 +169,6 @@ Command Line Tools toolchain stopped it; the steps after that have not run on th
     policy: advisory
     impact:
       - Package.swift
-      - Package.resolved
       - .swift-version
       - Sources/**
       - Tests/**
