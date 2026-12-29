@@ -18,7 +18,6 @@ const docs = [
   ['install', 'Install'],
   ['connect', 'Connect your agent'],
   ['tool-surface', 'Tools'],
-  ['axn', 'The .axn file'],
   ['cross-platform', 'Cross-platform'],
   ['embedding', 'Embedding'],
 ];
@@ -147,11 +146,11 @@ function home() {
   const guarantees = [
     ['Semantic targets', 'Address a button by its role, label, window, and surrounding context.'],
     ['One interface everywhere', 'The same small tool surface works on macOS, Windows, and Linux.'],
-    ['Replayable work', 'Save sessions as plain-text .axn files. Read them, edit them, share them, and run them again.'],
+    ['Scriptable', 'Call the same tools from Python or TypeScript with the axon-cmd SDK.'],
   ];
   return page({
     title: 'Axon — local UI access for agents',
-    description: 'A local accessibility service that gives agents semantic, honest, and replayable control of desktop apps.',
+    description: 'A local accessibility service that gives agents semantic, honest, and scriptable control of desktop apps.',
     body: `<main>
       <section class="hero">
         <h1>Let the computer <em>use</em> the computer.</h1>
@@ -159,24 +158,23 @@ function home() {
         <div class="hero-actions"><a class="button primary" href="/docs/install/">Get started</a><a class="button" href="/docs/tool-surface/">Explore the tools</a></div>
       </section>
       <section class="loop" aria-label="Axon's core loop">
-        <span>look</span><i>→</i><span>act</span><i>→</i><span>replay</span>
+        <span>look</span><i>→</i><span>act</span><i>→</i><span>check</span>
       </section>
       <section class="guarantees">
         <div class="section-heading"><h2>General-purpose automation for agents</h2></div>
         <div class="guarantee-grid">${guarantees.map(([title, copy]) => `<article><h3>${title}</h3><p>${copy}</p></article>`).join('')}</div>
       </section>
       <section class="artifact">
-        <div><h2>A route becomes a reflex.</h2><p>A <code>.axn</code> file is an ordered sequence of tool calls you can inspect, edit, share, and run again.</p><a href="/docs/axn/">Read about the file format →</a></div>
-        <pre aria-label="Example axn file"><code><b>version:</b> 2
-<b>actions:</b>
-  - <b>tool:</b> click
-    <b>target:</b>
-      <b>app:</b> Linear
-      <b>role:</b> button
-      <b>name:</b> New issue
-  - <b>tool:</b> type
-    <b>target:</b> { <b>role:</b> textField }
-    <b>value:</b> Ship the honest path</code></pre>
+        <div><h2>Repeatable work is a script.</h2><p>The <code>axon-cmd</code> SDK calls the same tools an agent does, from Python or TypeScript. A script can branch, retry, and be reviewed like any other code.</p><a href="/docs/embedding/#from-a-program">Read about the SDK →</a></div>
+        <pre aria-label="Example axon-cmd script in Python"><code><b>from</b> axon_cmd <b>import</b> Axon
+
+axon = Axon.connect()
+app = axon.app("Safari")
+
+app.look()
+app.type("form/email", "ada@example.com")
+app.click("checkout/submit")
+app.wait_for_value("status", contains="Done")</code></pre>
       </section>
       <section class="install">
         <div><h2>Get started.</h2></div>

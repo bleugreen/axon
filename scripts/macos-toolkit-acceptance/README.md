@@ -346,7 +346,7 @@ itself.
 
 **Dispatch is not delivery.** A completed `CGEventPostToPid` remains dispatch evidence only. It never
 authorizes candidate availability and never authorizes goal success. `success` still requires
-readback or a declared `expects` postcondition, exactly as it does on the other two platforms.
+readback, exactly as it does on the other two platforms.
 
 **Ladder behaviour.** Under `foregroundPermitted`, the router walks past the refused pixel and
 application candidates and preserves both obstacles through `alsoRefused`, which is the AXN-101
@@ -369,13 +369,12 @@ pass its Unix socket path to the probe. From the repository root:
 ```sh
 python3 scripts/macos-toolkit-acceptance/live/calculator-relaunch.py \
   "$AXON_SOCKET" scripts/macos-toolkit-acceptance/live/axn125/calculator-swift-0.3.6.axn \
-  --mode replay
+  --mode invoke
 ```
 
-Run five trials each in `replay` and `invoke` mode. The replay must dispatch all
-four recorded presses, show 3, and accept a plain invoke of the first name after
-a fresh look. The isolated invoke must show 1. Run `never-looked` on a fresh
-daemon as a control after a prior trial has returned Calculator to All Clear.
-Do not send setup looks to the control daemon. The probe prints one JSON row
+Run five trials. Each presses a name issued before Calculator relaunched and
+must show 1. The script requires the path argument in every mode, but `invoke`
+does not read the file; its other two modes call `run`, a method the daemon does
+not serve. The probe prints one JSON row
 per trial and verifies All Clear before quitting Calculator. Save the rows
 alongside the candidate revision and release build identity.

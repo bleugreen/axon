@@ -1,6 +1,6 @@
 ---
 name: axon-development
-description: Use when building, testing, or changing Axon's Swift or Rust code, public tool surface, .axn replay behavior, locator resolution, daemon lifecycle, or live desktop integration on macOS, Windows, or Linux.
+description: Use when building, testing, or changing Axon's Swift or Rust code, public tool surface, locator resolution, daemon lifecycle, or live desktop integration on macOS, Windows, or Linux.
 ---
 
 # Axon Development
@@ -42,11 +42,9 @@ Treat these as the canonical implementation points:
 
 Start a tool-surface change in `ToolSurfaceSpec`, then update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
 
-The JSON-RPC result envelope is also a public contract. In particular, `MCPRouter.callTool` forwards the socket result into MCP `structuredContent`, so the `run` result's `batch` key is visible to MCP clients. Preserve it unless the work explicitly includes a protocol migration.
+The JSON-RPC result envelope is also a public contract: the MCP facade forwards the socket result into MCP `structuredContent`, so a renamed result key is visible to MCP clients. Preserve the envelope unless the work explicitly includes a protocol migration.
 
-When a new tool returns an envelope other than `action`, update `AxnRunner` as well as `CommandRouter`. Audit `primitiveActionSucceeded`, `primitiveActionFailureMessage`, and `resultSummary`; otherwise `.axn` replay can interpret a failed tool result as success or summarize it incorrectly.
-
-The canonical artifact vocabulary uses the `Axn` family (`Axn`, `AxnRunner`, `AxnParameters`, and `AxnDebugSession`). Do not revive the removed `ActionBatch`, `AxonRecipe`, or `Recipe` implementation names. Historical records in `docs/issues/` and `docs/decision-log.md` need not be rewritten to match later terminology.
+Historical records in `docs/issues/` and `docs/decision-log.md` need not be rewritten to match later terminology.
 
 ## Locator changes
 
@@ -61,11 +59,11 @@ Signals requiring absent broad context, such as nearby sibling text, must be pos
 
 `LocatorCandidate.score` combines the semantic score multiplied by 1000 with a geometry tie-break no greater than 100. `LocatorResolution.confidence` derives from the semantic portion, `score / 1000`; tests constructing candidates with small raw scores such as `1` therefore produce `none`, not high confidence.
 
-## Replay and drag verification
+## Dispatch and verification
 
-Keep dispatch success distinct from semantic success. A drag without verified `expects` facts reports `success: false` and `semanticStatus: unverified`, and batch replay must fail it even if event dispatch succeeded. Recordings containing bare drags need postcondition facts.
+Keep dispatch success distinct from semantic success. `goal_success` in `rust/axon-core/src/delivery.rs` grants `success` only to an action whose effect was read back, so a posted click or keystroke reports `dispatchSuccess: true` with `success: false`. A caller learns whether it worked by observing the app again.
 
-Use `wait_for_value` for settled-state waits. Its default timeout is 5 seconds, capped at 60 seconds, and its outcomes distinguish `satisfied`, `predicate_timeout`, and `target_unresolved_timeout`. Keep `look(since:)` as the coarser change check. For drag verification, the `AxonReorderFixtureApp` target and `scripts/package-reorder-fixture-app` provide a reorderable list whose Accessibility value exposes row order for value facts.
+Use `wait_for_value` for settled-state waits. Its default timeout is 5 seconds, capped at 60 seconds, and its outcomes distinguish `satisfied`, `predicate_timeout`, and `target_unresolved_timeout`. Keep `look(since:)` as the coarser change check. For drag verification, the `AxonReorderFixtureApp` target and `scripts/package-reorder-fixture-app` provide a reorderable list whose Accessibility value exposes row order, so a value wait can check it.
 
 ## Daemon lifecycle
 
@@ -101,9 +99,9 @@ Hermetic Unix-socket tests must not build paths from `std::env::temp_dir()`. On 
 
 ## Live Accessibility verification
 
-Unit tests do not verify behavior that depends on a live macOS Accessibility session. Agent worktrees may lack a graphical session or Accessibility permission, and recording through `UserActionRecorder` requires real user input rather than synthetic events.
+Unit tests do not verify behavior that depends on a live macOS Accessibility session. Agent worktrees may lack a graphical session or Accessibility permission.
 
-For changes touching live Accessibility or daemon behavior, explicitly assign manual verification. `make check-local` rebuilds and restarts the user's running Axon daemon and then checks health; warn before asking the user to run it because it replaces the currently running daemon. Recorder changes should have deterministic automated coverage, but still require a person at the screen for end-to-end recording validation.
+For changes touching live Accessibility or daemon behavior, explicitly assign manual verification. `make check-local` rebuilds and restarts the user's running Axon daemon and then checks health; warn before asking the user to run it because it replaces the currently running daemon.
 
 ### macOS live probes
 
@@ -119,7 +117,7 @@ When a probe must execute in the interactive desktop, create and run a one-shot 
 
 The `scripts/test-windows-live-recovery.ps1` rehearsal harness needs PowerShell and cannot run on the macOS machines; run it on `bglab-win`, the same machine the `Test` workflow's `rust-windows` job uses. Its mutation doctrine wants a deliberately broken probe: copy `.github/scripts/windows-live-probe.ps1` to a sibling path inside `.github/scripts`, mutate the copy, assert the replacement actually changed the text, and pass it as `-ProbeScript`. The copy has to stay in that directory, because the probe derives `$RepositoryRoot` from its own `$PSScriptRoot`; a copy in a scratch directory resolves the wrong root and fails for a reason unrelated to the mutation.
 
-Treat successful `PostMessageW` calls only as dispatch evidence. Classic Win32 controls may act on posted client-coordinate mouse messages, while `Windows.UI.Core.CoreWindow` surfaces can accept the same sequence without effect. Require readback or declared postconditions for semantic success and restrict background input to UI classes demonstrated to work. Do not require a UI Automation element and its hosting HWND to share a process: UWP surfaces may put the element in the app process and the window in `ApplicationFrameHost`.
+Treat successful `PostMessageW` calls only as dispatch evidence. Classic Win32 controls may act on posted client-coordinate mouse messages, while `Windows.UI.Core.CoreWindow` surfaces can accept the same sequence without effect. Require readback for semantic success and restrict background input to UI classes demonstrated to work. Do not require a UI Automation element and its hosting HWND to share a process: UWP surfaces may put the element in the app process and the window in `ApplicationFrameHost`.
 
 ### Linux live probes
 
