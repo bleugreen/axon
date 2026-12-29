@@ -1219,7 +1219,7 @@ impl<
             };
             if satisfied || started.elapsed() >= timeout {
                 return Ok(
-                    json!({"wait":{"success":satisfied,"status":if satisfied {"satisfied"} else {"timeout"},"condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":stable_since.elapsed().as_millis(),"snapshot":snapshot}}),
+                    json!({"wait":{"success":satisfied,"status":if satisfied {"satisfied"} else {"timeout"},"condition":condition,"elapsedMs":started.elapsed().as_millis(),"stableMs":stable_since.elapsed().as_millis(),"snapshot":axon_core::redact_snapshot(&snapshot)}}),
                 );
             }
             thread::sleep(interval.min(timeout.saturating_sub(started.elapsed())));
@@ -2747,6 +2747,81 @@ mod tests {
         };
         assert_eq!(changed.result["wait"]["success"], false);
         assert_eq!(changed.result["wait"]["status"], "timeout");
+    }
+
+    #[test]
+    fn stability_answers_withhold_what_a_plain_look_withholds() {
+        let field = |title: &str, role: &str, value: &str| Node {
+            role: role.into(),
+            value: Some(value.into()),
+            ..node(title)
+        };
+        let mut router = Router::new(backend(
+            vec![
+                field("API key", "Edit", "hunter2"),
+                field("Entry", "SecureEdit", "correct-horse"),
+                field("Contact", "Edit", "ada@example.com"),
+            ],
+            None,
+        ));
+        let plain = coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+        let assert_withheld = |answer: &Value| {
+            let text = answer.to_string();
+            for secret in ["hunter2", "swordfish", "correct-horse", "ada@example.com"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+            for index in 0..3 {
+                let value = format!("/app/windows/0/root/children/{index}/value");
+                let withheld = answer["wait"]["snapshot"].pointer(&value).unwrap();
+                assert!(withheld.as_str().unwrap().starts_with("<redacted: "));
+                assert_eq!(Some(withheld), plain.pointer(&value));
+            }
+        };
+        let daemon_wait = |router: &mut Router<FakeBackend>, params: Value, change: bool| {
+            let mut polls = 0;
+            let response =
+                axon_core::poll_wait_request(request("wait_for_stability", params), |poll| {
+                    polls += 1;
+                    if change && polls == 2 {
+                        router.backend.snapshot.app.windows[0].root.children[0].value =
+                            Some("swordfish".into());
+                    }
+                    router.request(poll)
+                });
+            let Some(JsonRpcResponse::Success(success)) = response else {
+                panic!("{response:?}")
+            };
+            success.result
+        };
+
+        for (condition, status) in [("stable", "satisfied"), ("changed", "timeout")] {
+            let mut params =
+                json!({"app":"App","condition":condition,"stableMs":0,"timeoutMs":0});
+            let in_router = coverage_request(&mut router, "wait_for_stability", params.clone());
+            assert_eq!(in_router["wait"]["status"], status);
+            assert_withheld(&in_router);
+            // A pipe client may send the private parameter; the daemon's wait answers as ever.
+            for private in [false, true] {
+                params[axon_core::SINGLE_STABILITY_CAPTURE] = json!(private);
+                let answer = daemon_wait(&mut router, params.clone(), false);
+                assert_eq!(answer["wait"]["status"], status);
+                assert_withheld(&answer);
+            }
+            axon_core::validate_tool_arguments(
+                axon_core::ToolBackend::Windows,
+                "wait_for_stability",
+                params,
+            )
+            .expect_err("MCP must refuse the private parameter");
+        }
+
+        let changed = daemon_wait(
+            &mut router,
+            json!({"app":"App","condition":"changed","timeoutMs":1000}),
+            true,
+        );
+        assert_eq!(changed["wait"]["status"], "satisfied");
+        assert_withheld(&changed);
     }
 
     #[test]
