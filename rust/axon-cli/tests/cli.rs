@@ -25,7 +25,7 @@ fn axon(program: impl AsRef<Path>, root: &Path, arguments: &[&str]) -> Command {
     command
         .args(arguments)
         .env_clear()
-        .env("HOME", root)
+        .env("CFFIXED_USER_HOME", root)
         .env("PATH", "/usr/bin:/bin")
         .env("AXON_SOCKET_PATH", root.join("d.sock"));
     command

@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use std::{
     cmp::Ordering,
     env,
-    ffi::OsString,
+    ffi::{CStr, OsStr, OsString},
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::{fs::PermissionsExt, net::UnixStream, process::CommandExt},
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt, net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -53,7 +53,9 @@ pub fn main() -> i32 {
         Some("doctor") => {
             let (output, code) =
                 status::doctor(&current(&socket, &Jobs::installed()), ACCESSIBILITY);
-            print(&output);
+            if !output.is_empty() {
+                print(&output);
+            }
             return code;
         }
         Some("shutdown") => shutdown(&socket, &Jobs::installed()),
@@ -253,15 +255,11 @@ struct Jobs {
     launchctl: Launchctl,
 }
 
-unsafe extern "C" {
-    safe fn getuid() -> u32;
-}
-
 impl Jobs {
     fn installed() -> Self {
         Self {
             agents: home().join("Library/LaunchAgents"),
-            domain: format!("gui/{}", getuid()),
+            domain: format!("gui/{}", user_id()),
             launchctl: Box::new(|arguments| {
                 let output = Command::new("/bin/launchctl").args(arguments).output()?;
                 let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -324,8 +322,27 @@ impl Jobs {
     }
 }
 
+fn user_id() -> libc::uid_t {
+    // SAFETY: getuid takes nothing and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// The user's home as Foundation's `NSHomeDirectory` finds it, because the lifecycle helper writes
+/// the plists there: from the user record, ignoring `HOME`.
 fn home() -> PathBuf {
-    env::home_dir().unwrap_or_default()
+    if let Some(fixed) = env::var_os("CFFIXED_USER_HOME") {
+        return fixed.into();
+    }
+    // SAFETY: getpwuid returns null or a record valid until the next call, and this program has one
+    // thread. The directory is copied before returning.
+    unsafe {
+        let record = libc::getpwuid(user_id());
+        if record.is_null() || (*record).pw_dir.is_null() {
+            return env::home_dir().unwrap_or_default();
+        }
+        let directory = CStr::from_ptr((*record).pw_dir);
+        OsStr::from_bytes(directory.to_bytes()).into()
+    }
 }
 
 // MARK: status and shutdown
