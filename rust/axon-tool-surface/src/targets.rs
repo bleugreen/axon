@@ -26,10 +26,31 @@ pub(crate) fn semantic_name() -> Value {
 fn point_ownership() -> Map<String, Value> {
     const SPACES: &[&str] = &["screen", "window", "screenshot"];
     Map::from_iter([
-        ("coordinateSpace".into(), enumerated(SPACES, "Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.")),
-        ("space".into(), enumerated(SPACES, "Legacy alias for coordinateSpace.")),
-        ("app".into(), described("string", "Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.")),
-        ("observation".into(), described("string", "The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.")),
+        (
+            "coordinateSpace".into(),
+            enumerated(
+                SPACES,
+                "Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.",
+            ),
+        ),
+        (
+            "space".into(),
+            enumerated(SPACES, "Legacy alias for coordinateSpace."),
+        ),
+        (
+            "app".into(),
+            described(
+                "string",
+                "Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.",
+            ),
+        ),
+        (
+            "observation".into(),
+            described(
+                "string",
+                "The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.",
+            ),
+        ),
     ])
 }
 
@@ -59,7 +80,10 @@ pub(crate) fn wrapped_point() -> Value {
 }
 
 pub(crate) fn text_location() -> Value {
-    let mut source = enumerated(&["auto", "ax", "screenshot"], "Text source. auto, the default, matches accessibility text first and falls back to screenshot OCR when accessibility matches nothing. ax and screenshot use only that source and never fall back.");
+    let mut source = enumerated(
+        &["auto", "ax", "screenshot"],
+        "Text source. auto, the default, matches accessibility text first and falls back to screenshot OCR when accessibility matches nothing. ax and screenshot use only that source and never fall back.",
+    );
     source["default"] = json!("auto");
     json!({
         "type": "object",

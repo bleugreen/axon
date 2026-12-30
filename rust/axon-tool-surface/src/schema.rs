@@ -47,9 +47,15 @@ fn write_value(out: &mut String, value: &Value, depth: usize) {
             });
         }
         Value::Array(values) => {
-            write_container(out, depth, ('[', ']'), values.iter().collect(), |out, value| {
-                write_value(out, value, depth + 1);
-            });
+            write_container(
+                out,
+                depth,
+                ('[', ']'),
+                values.iter().collect(),
+                |out, value| {
+                    write_value(out, value, depth + 1);
+                },
+            );
         }
         scalar => out.push_str(&scalar.to_string()),
     }

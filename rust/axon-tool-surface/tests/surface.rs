@@ -63,9 +63,7 @@ fn exactly_the_mutating_tools_take_a_delivery_policy() {
 #[test]
 fn the_documented_signatures_match() {
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/tool-surface.md");
-    let docs = std::fs::read_to_string(docs)
-        .unwrap()
-        .replace("\r\n", "\n");
+    let docs = std::fs::read_to_string(docs).unwrap().replace("\r\n", "\n");
     let block = format!("```text\n{}\n```", signature_block());
     assert!(
         docs.contains(&block),
@@ -87,10 +85,7 @@ fn parameters_carry_their_constraints() {
         assert_eq!(stability[name]["type"], "integer", "{name}");
     }
 
-    assert_eq!(
-        input_schema("type")["required"],
-        json!(["target", "value"])
-    );
+    assert_eq!(input_schema("type")["required"], json!(["target", "value"]));
 
     let keyboard = input_schema("keyboard");
     assert_eq!(
