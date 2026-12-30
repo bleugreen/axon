@@ -10,7 +10,7 @@
 //! stay in every later release this version should be able to update to.
 
 use super::{
-    BUNDLE_IDENTIFIER, VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file,
+    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file,
     is_inside, is_version, resolved_executable, shell_quoted, signature, supervision::CLI,
     version_of,
 };
@@ -911,6 +911,7 @@ impl Brew {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::macos::BUNDLE_IDENTIFIER;
     use std::{
         collections::HashMap,
         io::{BufRead, BufReader},

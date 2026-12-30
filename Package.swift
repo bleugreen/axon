@@ -8,13 +8,12 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "AxonMenuApp", targets: ["AxonMenuApp"]),
-        .library(name: "AxonClient", targets: ["AxonClient"])
+        .executable(name: "AxonMenuApp", targets: ["AxonMenuApp"])
     ],
     targets: [
-        // The unprivileged half of Axon: the socket client, health and contract models,
-        // bundle lookup, and the updater. Nothing here may call a privacy-gated API, because the
-        // menu shell links only this; `PrivacyBoundaryTests` enforces it.
+        // What the menu needs in-process: the daemon's socket client, the health and contract models,
+        // and bundle lookup. Nothing here may call a privacy-gated API; `PrivacyBoundaryTests`
+        // enforces it.
         .target(
             name: "AxonClient"
         ),
@@ -23,9 +22,6 @@ let package = Package(
         .executableTarget(
             name: "AxonMenuApp",
             dependencies: ["AxonClient"]
-        ),
-        .executableTarget(
-            name: "AxonReorderFixtureApp"
         ),
         .testTarget(
             name: "AxonClientTests",

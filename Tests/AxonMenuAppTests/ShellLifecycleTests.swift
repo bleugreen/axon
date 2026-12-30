@@ -84,31 +84,13 @@ private final class ScriptedLaunchctl {
     #expect(exited.calls == ["print", "bootout", "print", "bootout"])
 }
 
-/// The update replaces the enclosing `Axon.app`, and its layout is detected from there, not from
-/// the nested shell bundle.
-@Test func theUpdateTargetIsTheEnclosingBundleInEitherLayout() throws {
-    let root = try temporaryDirectory("layout")
-    let versioned = root.appendingPathComponent("0.4.0/Axon.app")
-    let shell = versioned.appendingPathComponent(AppBundle.nestedMenuRelativePath)
-    try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
-    try "0.4.0".write(to: root.appendingPathComponent("0.4.0/\(InstallLayout.markerName)"), atomically: true, encoding: .utf8)
-
-    let enclosing = try #require(AppBundle.enclosingApp(ofNested: shell))
-    #expect(enclosing.standardizedFileURL == versioned.standardizedFileURL)
-    #expect(InstallLayout.detect(bundleURL: enclosing) == .versioned(root: root.standardizedFileURL, version: "0.4.0"))
-
-    let fixed = URL(fileURLWithPath: "/Applications/Axon.app", isDirectory: true)
-    let fixedShell = fixed.appendingPathComponent(AppBundle.nestedMenuRelativePath)
-    #expect(AppBundle.enclosingApp(ofNested: fixedShell) == fixed)
-    #expect(InstallLayout.detect(bundleURL: fixed) == .fixedLocation(bundleURL: fixed))
-
+/// The CLI the shell runs, and so the bundle an update replaces, is the enclosing one.
+@Test func theEnclosingBundleIsFoundFromTheNestedShell() {
+    for path in ["/Applications/Axon.app", "/Users/axon/.local/lib/axon/0.5.0/Axon.app"] {
+        let outer = URL(fileURLWithPath: path, isDirectory: true)
+        let shell = outer.appendingPathComponent("Contents/Library/Applications/Axon Menu.app", isDirectory: true)
+        #expect(AppBundle.enclosingApp(ofNested: shell) == outer)
+    }
     // A bundle that is not nested at Contents/Library/Applications has no enclosing app.
     #expect(AppBundle.enclosingApp(ofNested: URL(fileURLWithPath: "/Applications/Axon Menu.app")) == nil)
-}
-
-/// The shell anchors updates to its team and to the outer bundle's identifier, never its own.
-@Test func theUpdateRequirementNamesTheOuterBundleNotTheCaller() {
-    let requirement = ReleaseInstaller.updateRequirement(team: "JBS95V8M7P")
-    #expect(requirement == "anchor apple generic and identifier \"com.bleugreen.axon\" and certificate leaf[subject.OU] = \"JBS95V8M7P\"")
-    #expect(!requirement.contains(AppBundle.axonMenuIdentifier))
 }
