@@ -2,7 +2,6 @@
 import Foundation
 import Darwin
 import Testing
-@testable import AxonCore
 
 @Test func socketLineReadTimesOutWhenPeerStalls() throws {
     let descriptors = try socketPair()
@@ -94,10 +93,6 @@ private func makeAppBundle(at url: URL, identifier: String, version: String, exe
     let data = try readLineData(from: descriptors.reader, timeoutSeconds: 1.0, maxBytes: 1024)
 
     #expect(String(decoding: data, as: UTF8.self) == "hello")
-}
-
-@Test func socketClientAllowsLongerBatchRunsThanSingleRequests() {
-    #expect(SocketClient.defaultWaitResponseTimeoutSeconds > SocketClient.defaultResponseTimeoutSeconds)
 }
 
 /// Builds the shipped release layout: one `.app` holding the daemon app at `Contents/MacOS/Axon`

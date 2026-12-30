@@ -1,7 +1,6 @@
 @testable import AxonClient
 import Foundation
 import Testing
-@testable import AxonCore
 
 // MARK: - Fixtures
 
@@ -412,10 +411,6 @@ func aReleaseMissingAnyRequirementIsRefused(_ missing: MissingRequirement) throw
     let registered = root.appendingPathComponent("0.2.1/Axon.app/Contents/MacOS/Axon").path
     let withRegistrationProtected = InstallPruning.superseded(root: root, protecting: [running, registered])
     #expect(withRegistrationProtected.map(\.lastPathComponent) == ["0.3.3"])
-
-    // Orphans are every complete install nothing points at, however recent.
-    let orphans = InstallPruning.orphaned(root: root, referencedPaths: [running])
-    #expect(orphans.map(\.lastPathComponent) == ["0.3.4", "0.3.3", "0.2.1"])
 }
 
 // MARK: - The update finisher

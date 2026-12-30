@@ -1,7 +1,6 @@
 @testable import AxonClient
 import Foundation
 import Testing
-@testable import AxonCore
 
 @Test func requestRoundTripsThroughJSON() throws {
     let request = JSONRPCRequest(id: .string("abc"), method: "health")

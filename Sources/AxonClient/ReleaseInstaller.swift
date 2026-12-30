@@ -55,16 +55,11 @@ public enum InstallPruning {
     /// release can be rolled back to by hand.
     public static let keepCount = 2
 
-    /// The default root `install.sh` installs into.
-    public static var defaultRoot: URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".local/lib/axon", isDirectory: true)
-    }
-
     /// Version directories under `root` that Axon itself installed, newest first.
     ///
     /// A directory qualifies only when it is version-shaped, carries Axon's completion marker, and
     /// contains an `Axon.app`. That precondition stays strict on purpose: a hand-assembled layout
-    /// has no marker, and every caller here is either deleting or accusing.
+    /// has no marker, and the caller here is deleting.
     public static func completeInstalls(root: URL, fileManager: FileManager = .default) -> [URL] {
         ((try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { InstallLayout.isVersionShaped($0) }
@@ -90,21 +85,6 @@ public enum InstallPruning {
             .dropFirst(keepCount)
             .filter { !$0.contains(anyOf: protectedPaths) }
             .reversed()
-    }
-
-    /// Complete installs that nothing points at, newest first.
-    ///
-    /// These are what silently keep serving: a client that recorded an absolute CLI path three
-    /// releases ago still launches that release's MCP bridge, with that release's tool surface.
-    /// Reporting them is not deleting them — a path outside this install's own history may be one
-    /// someone still depends on, so `axon status` names them and leaves the decision.
-    public static func orphaned(
-        root: URL,
-        referencedPaths: [String],
-        fileManager: FileManager = .default
-    ) -> [URL] {
-        completeInstalls(root: root, fileManager: fileManager)
-            .filter { !$0.contains(anyOf: referencedPaths) }
     }
 }
 

@@ -108,8 +108,8 @@ public struct Supervision {
 
     /// The two jobs as they are registered, whatever copy is asking.
     ///
-    /// For the verbs that act on the installed registration and never write it — restart, stop,
-    /// uninstall, status — so running them from a build directory or another copy cannot repoint
+    /// For the verbs that act on the installed registration and never write it — restart and
+    /// uninstall — so running them from a build directory or another copy cannot repoint
     /// anything. Each job's program is read back from its plist.
     public static func registered(
         socketPath: String = AxonEnvironment.defaultSocketPath,
@@ -257,20 +257,10 @@ public struct Supervision {
         }
     }
 
-    /// Unloads both jobs, menu first, and leaves both plists in place.
-    public func stop() throws {
-        try menu.stop()
-        try daemon.stop()
-    }
-
     /// Unloads and removes both jobs.
     public func uninstall() throws {
         try menu.uninstall()
         try daemon.uninstall()
-    }
-
-    public func jobStates() -> [JobState] {
-        [daemon.jobState(), menu.jobState()]
     }
 
     // MARK: - Start

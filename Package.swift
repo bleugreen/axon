@@ -8,10 +8,9 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "axon", targets: ["AxonCLI"]),
+        .executable(name: "axon-lifecycle", targets: ["AxonLifecycle"]),
         .executable(name: "AxonMenuApp", targets: ["AxonMenuApp"]),
-        .library(name: "AxonClient", targets: ["AxonClient"]),
-        .library(name: "AxonCore", targets: ["AxonCore"])
+        .library(name: "AxonClient", targets: ["AxonClient"])
     ],
     targets: [
         // The unprivileged half of Axon: the socket client, health and contract models, bundle and
@@ -20,13 +19,10 @@ let package = Package(
         .target(
             name: "AxonClient"
         ),
-        .target(
-            name: "AxonCore",
-            dependencies: ["AxonClient"]
-        ),
+        // What the Rust `axon` (rust/axon-cli) execs to install and supervise the launchd jobs.
         .executableTarget(
-            name: "AxonCLI",
-            dependencies: ["AxonClient", "AxonCore"]
+            name: "AxonLifecycle",
+            dependencies: ["AxonClient"]
         ),
         // The menu shell. It depends on AxonClient alone, so nothing that calls a privacy-gated API
         // is reachable from it; the daemon does that work under its own identity.
@@ -36,10 +32,6 @@ let package = Package(
         ),
         .executableTarget(
             name: "AxonReorderFixtureApp"
-        ),
-        .testTarget(
-            name: "AxonCoreTests",
-            dependencies: ["AxonClient", "AxonCore"]
         ),
         .testTarget(
             name: "AxonClientTests",

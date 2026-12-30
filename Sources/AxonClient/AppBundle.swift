@@ -2,8 +2,9 @@ import Foundation
 
 /// A macOS `.app` bundle on disk, found from a path inside it.
 ///
-/// Axon ships one bundle. It holds two executables — the Rust daemon at `Contents/MacOS/Axon` and
-/// the Swift CLI at `Contents/Resources/bin/axon` — and one nested app, the menu bar shell at
+/// Axon ships one bundle. It holds the Rust daemon at `Contents/MacOS/Axon`, the Rust CLI at
+/// `Contents/Resources/bin/axon` with its Swift lifecycle helper in `Contents/Resources/libexec`,
+/// and one nested app, the menu bar shell at
 /// `Contents/Library/Applications/Axon Menu.app`. More than one decision depends on finding one of
 /// these from another — the menu from the daemon, the CLI from the menu, and the identity
 /// `daemon install` registers — so the walks live here rather than once per caller.
