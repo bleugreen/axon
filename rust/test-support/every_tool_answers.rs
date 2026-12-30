@@ -33,10 +33,11 @@ pub fn check(
     mut send: impl FnMut(JsonRpcRequest) -> Option<JsonRpcResponse>,
 ) {
     let tools = backend_tools(backend).unwrap();
-    let excepted = ANSWERED_BEFORE_THE_ROUTER
-        .iter()
-        .copied()
-        .chain(REFUSED_ALTERNATIVES.iter().map(|(on, name, _)| (*on, *name)));
+    let excepted = ANSWERED_BEFORE_THE_ROUTER.iter().copied().chain(
+        REFUSED_ALTERNATIVES
+            .iter()
+            .map(|(on, name, _)| (*on, *name)),
+    );
     for (_, name) in excepted.filter(|(on, _)| *on == backend) {
         assert!(
             tools.iter().any(|tool| tool["name"] == name),
@@ -71,11 +72,11 @@ pub fn check(
                 }
                 _ => panic!("{name} {arguments} gives more than the declaration demands"),
             };
-            let call = validate_tools_call(
-                backend,
-                Some(json!({"name": name, "arguments": arguments})),
-            )
-            .unwrap_or_else(|error| panic!("{name} {arguments} is not a valid call: {error:?}"));
+            let call =
+                validate_tools_call(backend, Some(json!({"name": name, "arguments": arguments})))
+                    .unwrap_or_else(|error| {
+                        panic!("{name} {arguments} is not a valid call: {error:?}")
+                    });
             let response = send(JsonRpcRequest::new(
                 Some(JsonRpcId::Integer(1)),
                 call.socket_method,
