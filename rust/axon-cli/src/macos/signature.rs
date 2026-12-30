@@ -17,8 +17,8 @@ type CFTypeRef = *const c_void;
 const UTF8: u32 = 0x0800_0100;
 const SIGNING_INFORMATION: u32 = 1 << 1;
 const CHECK_ALL_ARCHITECTURES: u32 = 1;
-/// Without this only the outer bundle's own seal is checked, and a changed menu or CLI is left for
-/// Gatekeeper to notice.
+/// The outer seal records only which signature each nested program has. Without this, one whose bytes
+/// were changed under its old signature is left for Gatekeeper to notice.
 const CHECK_NESTED_CODE: u32 = 1 << 3;
 const STRICT_VALIDATE: u32 = 1 << 4;
 
@@ -237,7 +237,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (app, menu_main) = signed(root.path());
         assert_eq!(check(&app, IDENTIFIER), Ok(()));
-        // Signed again after the change, so that only the outer bundle's seal can tell.
+        // Under its old signature, which only CHECK_NESTED_CODE looks past.
+        let original = fs::read(&menu_main).unwrap();
+        let mut changed = original.clone();
+        changed[0x4800] ^= 1;
+        fs::write(&menu_main, changed).unwrap();
+        assert!(check(&app, IDENTIFIER).is_err());
+        fs::write(&menu_main, original).unwrap();
+        assert_eq!(check(&app, IDENTIFIER), Ok(()));
+        // Replaced and signed again, which the outer seal notices.
         fs::copy("/usr/bin/false", &menu_main).unwrap();
         sign(menu_main.ancestors().nth(3).unwrap());
         assert!(check(&app, IDENTIFIER).is_err());
