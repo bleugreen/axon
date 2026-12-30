@@ -10,11 +10,13 @@ The published install is never stopped or replaced. The signed candidate runs be
 dev.axon.bench315.daemon on /tmp/axon-315.sock. Touches: that job, a TextEdit process of its own (TextEdit must be
 closed first), and ~/AxonBench/u315, where each run unpacks into a directory of its own and a lock admits one run at a
 time. TextEdit opens one throwaway file called "Recovery code.rtf", so its window title is a reason to withhold every
-value beneath it that has no title of its own. The job, that TextEdit process and the run's directory are gone at the
-end, unless the bench itself is killed; TextEdit's Open Recent menu keeps the file's name.
+value beneath it that has no title of its own. TextEdit has no named group holding a value, so fixture.m, compiled here
+with clang, shows two small windows that do. The job, both processes and the run's directory are gone at the end,
+unless the bench itself is killed; TextEdit's Open Recent menu keeps the file's name.
 """
-import fcntl, hashlib, json, os, pathlib, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import fcntl, hashlib, json, os, pathlib, plistlib, re, shutil, socket, subprocess, sys, tempfile, time
 
+HERE = pathlib.Path(__file__).resolve().parent
 BENCH = pathlib.Path.home() / "AxonBench/u315"
 BODY = "alpha bravo charlie"
 DOMAIN = f"gui/{os.getuid()}"
@@ -24,7 +26,7 @@ WITHHELD = "<redacted: auth-credential>"
 # Focus and enabled state move on their own between two reads.
 FIELDS = ("role", "subrole", "title", "label", "value", "description", "identifier", "checked")
 results = []
-opened = set()  # the TextEdit processes this run started
+started = []  # the processes this run started; looks address the last one
 
 
 def verdict(step, ok, **fields):
@@ -59,8 +61,8 @@ def health(sock):
         return {}
 
 
-def look(**params):
-    answer = rpc(SOCK, "look", params)
+def look(sock=SOCK, **params):
+    answer = rpc(sock, "look", params)
     if "result" not in answer:
         raise RuntimeError(f"look {params} answered {answer.get('error')}")
     return answer["result"]
@@ -84,9 +86,15 @@ def textedit():
     return set(map(int, sh("/usr/bin/pgrep", "-x", "TextEdit")[1].split()))
 
 
+def launch(*argv):
+    started.append(subprocess.Popen([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL))
+    return started[-1].pid
+
+
 def selector():
-    """This run's TextEdit by pid, so no look can answer for another one."""
-    return str(next(iter(opened)))
+    """This run's process by pid, so no look can answer for another one of the same name."""
+    return str(started[-1].pid)
 
 
 def requirement(app):
@@ -127,12 +135,12 @@ def start(app, staging):
                    grants=grants, provenance=report.get("provenance"))
 
 
-def full_look():
-    return look(app=selector(), screenshot=False, depth=24)["app"]
+def full_look(sock=SOCK):
+    return look(sock, app=selector(), screenshot=False, depth=24)["app"]
 
 
-def page_of(element):
-    return look(target={"app": selector(), "name": element["name"]}, all=True)["children"]
+def page_of(element, sock=SOCK):
+    return look(sock, target={"app": selector(), "name": element["name"]}, all=True)["children"]
 
 
 def kids(node):
@@ -205,20 +213,59 @@ def measure_window():
     shown = json.dumps(window)
     verdict("5-full-look-withholds", withheld and BODY not in shown, windowTitle=window.get("title"),
             withheld=[[n["role"], n.get("name")] for n in withheld][:20])
-    containers = [n for n in walk(window["root"]) if n.get("name") and kids(n)]
-    below = []
-    for container in containers:
+    for container in [n for n in walk(window["root"]) if n.get("name") and kids(n)]:
         # Names from the window's own look, so every page starts from a full look's context.
         full_look()
         page = check_page("6-window-container", container, kids(container))
         if BODY in json.dumps(page):
             verdict("6-body-withheld", False, paged=container["name"])
-        own = " ".join(str(container.get(f)) for f in ("title", "label", "description", "identifier")).lower()
-        if "recovery" not in own and any(n.get("value") == WITHHELD for c in page["children"] for n in walk(c)):
-            below.append(container["name"])
-    # Without such a page, nothing above proves that a reason outside the page still counts.
-    verdict("7-withheld-for-what-is-above-the-page", below, pages=below,
-            containers=[[c["role"], c["name"], len(kids(c))] for c in containers])
+
+
+def labelled(nodes, label):
+    return next(n for root in nodes for n in walk(root) if n.get("label") == label)
+
+
+def fixture_roots(sock=SOCK):
+    return [w["root"] for w in full_look(sock)["windows"]]
+
+
+def values(nodes):
+    return [n["value"] for root in nodes for n in walk(root) if n.get("role") == "AXStaticText" and "value" in n]
+
+
+def measure_reasons_above(staging):
+    """The case the issue is about: nothing on the page says why its value is withheld."""
+    binary = staging / "axon-bench-315"
+    built = sh("/usr/bin/clang", "-fobjc-arc", "-framework", "AppKit", HERE / "fixture.m", "-o", binary)
+    if not verdict("7-fixture-built", built[0] == 0, output=built[1][-800:]):
+        return
+    launch(binary)
+    time.sleep(3)
+    roots = fixture_roots()
+    shown = {label: values([labelled(roots, label)]) for label in ("First", "Second", "Cities")}
+    # Unless the full look withholds the two and shows the third, the pages below prove nothing.
+    if not verdict("8-fixture-full-look", shown == {"First": [WITHHELD], "Second": [WITHHELD], "Cities": ["Paris"]},
+                   shown=shown, windows=[w.get("title") for w in full_look()["windows"]]):
+        return
+    for label, expected in (("First codes", WITHHELD), ("Second codes", WITHHELD), ("Cities", "Paris")):
+        element = labelled(fixture_roots(), label)
+        page = check_page("9-reason-above-the-page", element, kids(element))
+        verdict("9-value", values(page["children"]) == [expected] and "alpha" not in json.dumps(page), paged=label,
+                values=values(page["children"]), names=[n.get("name") for c in page["children"] for n in walk(c)])
+    # "First" is paged from a full look, then "First codes" by the name that page gave it.
+    outer = page_of(labelled(fixture_roots(), "First"))
+    inner = page_of(labelled(outer["children"], "First codes"))
+    verdict("10-page-of-a-page", values(inner["children"]) == [WITHHELD] and "alpha" not in json.dumps([outer, inner]),
+            values=values(inner["children"]))
+    # For the record, not a requirement: the same page from the published release, which lacks the fix.
+    try:
+        old = page_of(labelled(fixture_roots(PUBLISHED_SOCK), "First codes"), PUBLISHED_SOCK)
+        note = {"publishedPagePrintsTheValue": BODY in json.dumps(old), "values": values(old["children"])}
+    except Exception as e:
+        note = {"notMeasured": repr(e)}
+    print(json.dumps(note), flush=True)
+    with (BENCH / "transcript.jsonl").open("a") as out:
+        out.write(json.dumps({"step": "published-for-comparison", **note}) + "\n")
 
 
 def measure(staging):
@@ -226,33 +273,31 @@ def measure(staging):
     document.write_text(r"{\rtf1\ansi " + BODY + "}")
     # Started directly, not through `open`, because that names no pid and could hand the file to another TextEdit.
     # The second argument keeps it from restoring windows of an earlier session.
-    process = subprocess.Popen(
-        ["/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", "-ApplePersistenceIgnoreState", "YES"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    opened.add(process.pid)
-    wait_for(lambda: process.pid in textedit(), 10)
+    pid = launch("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", "-ApplePersistenceIgnoreState", "YES")
+    wait_for(lambda: pid in textedit(), 10)
     time.sleep(2)
-    alone = textedit() == opened
+    alone = textedit() == {pid}
     handed = sh("/usr/bin/open", "-g", "-a", "TextEdit", document) if alone else None
     time.sleep(3)
     windows = full_look()["windows"] if alone else []
     titled = [w.get("title") for w in windows if "Recovery code" in (w.get("title") or "")]
-    if verdict("2-textedit", alone and len(windows) == len(titled) == 1, pid=process.pid, onlyTextEdit=alone,
+    if verdict("2-textedit", alone and len(windows) == len(titled) == 1, pid=pid, onlyTextEdit=alone,
                opened=handed, windows=len(windows)):
         measure_menus()
         measure_window()
+    measure_reasons_above(staging)
 
 
 def clean_up(published):
     """Only what this run started: the lock and the preconditions say the job is its own."""
     if job(JOB):
         sh("/bin/launchctl", "bootout", f"{DOMAIN}/{JOB}")
-    for pid in opened & textedit():
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
-    gone = wait_for(lambda: not job(JOB) and not opened & textedit(), 15)
+    for process in started:
+        process.kill()
+        process.wait()
+    gone = wait_for(lambda: not job(JOB), 15)
     pathlib.Path(SOCK).unlink(missing_ok=True)
-    verdict("8-cleaned-up", gone and job(PUBLISHED) == published and health(PUBLISHED_SOCK).get("ready"),
+    verdict("11-cleaned-up", gone and job(PUBLISHED) == published and health(PUBLISHED_SOCK).get("ready"),
             publishedBefore=published, publishedAfter=job(PUBLISHED))
 
 
