@@ -298,10 +298,12 @@ exact string `launchctl bootout gui/$UID/<label>` wants.
 
 ### Finishing an update
 
-The in-app updater on macOS lives in the menu. It accepts a downloaded bundle only when it carries
-the daemon, the CLI, and the nested menu (`com.bleugreen.axon.menu`) at the release's version.
+The in-app updater on macOS is the bundled CLI's `axon update`, which the menu runs and whose progress
+it shows. It accepts a downloaded bundle only when it carries
+the daemon, the CLI, and the nested menu (`com.bleugreen.axon.menu`) at the release's version, signed by
+the team that signed the CLI asking.
 Versions before 0.4.1 also require the editor that releases before 0.5.0 nested there, so they
-refuse 0.5.0 and later. The updater places the bundle, then hands the re-registration to a one-shot LaunchAgent labelled
+refuse 0.5.0 and later. The command places the bundle and starts nothing. The menu then hands the re-registration to a one-shot LaunchAgent labelled
 `dev.axon.updater` that runs the new bundle's `Contents/Resources/bin/axon daemon install`. A
 separate job is structurally necessary: re-registering boots out `dev.axon.menu`, and the menu that
 started the update is that job's process, so it cannot survive its own bootout to see the install

@@ -96,6 +96,11 @@ expect_plist "$MENU" CFBundleShortVersionString "$VERSION"
 expect_plist "$MENU" CFBundleVersion "$VERSION"
 expect_plist "$MENU" LSUIElement true
 [[ -f "$MENU/Contents/MacOS/AxonMenu" && -x "$MENU/Contents/MacOS/AxonMenu" ]] || fail "Axon Menu.app has no executable AxonMenu"
+# `axon update` alone decides whether a release can be trusted; a menu that links Security has a check
+# of its own again.
+if /usr/bin/otool -L "$MENU/Contents/MacOS/AxonMenu" | grep -q '/Security\.framework/'; then
+  fail "Axon Menu.app links Security.framework"
+fi
 [[ -f "$MENU/Contents/Resources/AxonMenuBarTemplate.png" ]] || fail "Axon Menu.app has no menu bar icon"
 # The shell asks macOS for nothing, so its plist declares no usage strings and no document types.
 if /usr/bin/plutil -p "$MENU/Contents/Info.plist" | grep -Eq 'UsageDescription|CFBundleDocumentTypes|CFBundleURLTypes'; then

@@ -39,6 +39,7 @@ Treat these as the canonical implementation points:
 - `rust/axon-tool-surface` declares the public tools and parameters used to derive MCP schemas, both SDKs, CLI usage, and documentation signatures. `scripts/check-tool-surface --write` regenerates all but the documentation, and needs cargo and Bun, not Swift.
 - `rust/axon-cli` owns every command-line verb on every platform: `src/args.rs` spells the parameters, `src/forward.rs` prints the answers, `src/status.rs` renders health. `axon-linux` and `axon-win` call the same library. It must not depend on `axon-mac`, whose frameworks raise privacy prompts.
 - `rust/axon-cli/src/macos/` owns the launchd jobs: `launchd.rs` renders the plists and runs `launchctl`, `supervision.rs` holds `start`, `setup` and `daemon`. Never let a test run the real binary far enough to change a job: launchd knows jobs by label whatever `CFFIXED_USER_HOME` says, so it would replace the Axon installed on that machine.
+- `rust/axon-cli/src/macos/update.rs` and `signature.rs` own updates: finding, downloading, verifying and placing a release. The menu only runs `axon update --json` and shows its events (`schema/fixtures/update`), so no trust decision belongs in Swift. `AXON_UPDATE_RELEASE_URL` points it at a local feed.
 - `docs/tool-surface.md` contains the signature block checked by `rust/axon-tool-surface/tests/surface.rs`.
 
 Start a tool-surface change in `rust/axon-tool-surface/src/tools.rs`, then regenerate and update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
@@ -64,7 +65,7 @@ Signals requiring absent broad context, such as nearby sibling text, must be pos
 
 Keep dispatch success distinct from semantic success. `goal_success` in `rust/axon-core/src/delivery.rs` grants `success` only to an action whose effect was read back, so a posted click or keystroke reports `dispatchSuccess: true` with `success: false`. A caller learns whether it worked by observing the app again.
 
-Use `wait_for_value` for settled-state waits. Its default timeout is 5 seconds, capped at 60 seconds, and its outcomes distinguish `satisfied`, `predicate_timeout`, and `target_unresolved_timeout`. Keep `look(since:)` as the coarser change check. For drag verification, the `AxonReorderFixtureApp` target and `scripts/package-reorder-fixture-app` provide a reorderable list whose Accessibility value exposes row order, so a value wait can check it.
+Use `wait_for_value` for settled-state waits. Its default timeout is 5 seconds, capped at 60 seconds, and its outcomes distinguish `satisfied`, `predicate_timeout`, and `target_unresolved_timeout`. Keep `look(since:)` as the coarser change check.
 
 ## Daemon lifecycle
 

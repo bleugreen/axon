@@ -881,11 +881,11 @@ behavior; strict target fixtures reject handles and standalone locators while
 accepting `{app, name}`; request/response fixtures verify JSON-RPC and MCP
 envelopes; backend harnesses verify capability and honest-result semantics.
 `schema/fixtures/delivery` holds the delivery vocabulary and result shapes that
-`rust/axon-core/tests/delivery.rs` pins. Where a Swift client and a Rust daemon
-meet — `schema/fixtures/shell` and `schema/fixtures/health` — the daemon's code
-path produces each fixture and the Swift models decode it.
+`rust/axon-core/tests/delivery.rs` pins. Where the Swift menu meets Rust —
+`schema/fixtures/shell`, `schema/fixtures/health` and `schema/fixtures/update` —
+the Rust code path produces each fixture and the menu's models decode it.
 
-One corpus is frozen. `schema/fixtures/browser` was produced by the Swift daemon
+One corpus is frozen. `schema/fixtures/browser` was produced by the 0.3.x daemon
 before it was deleted in 0.4.0, and nothing can regenerate it; it is what holds
 the Rust browser verbs to the answers that daemon gave. A test that fails against
 it is fixed in the Rust code, never in the fixture.
@@ -938,7 +938,7 @@ pairs under `scripts/macos-toolkit-acceptance/live/responses`. The live workflow
 and tests import the same `probe.jq`: app observations traverse
 `app.windows[].root`, invocations assert unique resolution and dispatch rather
 than goal success, and diagnostics accept both observations and
-structured errors. A mutation restoring the Swift-only top-level tree path must
+structured errors. A mutation restoring the top-level tree path of 0.3.x must
 fail against the captures. Child-page limits describe the effective native
 range, so a leaf returns zero even when the requested bound was one.
 
@@ -1327,7 +1327,7 @@ encoding, or OCR failure is returned as named observation unavailability while
 the semantic `look` still succeeds. The app-list, change-check, and child-page
 carve-outs remain imageless through axon-core's shared screenshot policy.
 
-The daemon resolves the same production endpoint as every Swift client and the
+The daemon resolves the same production endpoint as every client and the
 LaunchAgent: `AXON_SOCKET_PATH`, defaulting to `/tmp/axon.sock`. Development,
 conformance, and bench probes retain the higher-priority `AXON_MAC_SOCKET`
 private-endpoint override so branch builds never need to repoint an installed daemon.
@@ -1596,10 +1596,10 @@ The macOS product is two processes. The daemon is `rust/axon-mac`, the outer
 `Axon.app`'s main executable and the only Axon process macOS grants anything to. The menu shell is
 `Axon Menu.app` (`Sources/AxonMenuApp`), nested at `Axon.app/Contents/Library/Applications`,
 signed with no entitlements and holding no TCC row. The shell links only `AxonClient`, the
-privacy-free half of the Swift code (socket client, health and contract models, bundle lookup, the
-updater). Nothing that calls a privacy-gated API is reachable from it, which the
-package graph enforces and `Tests/AxonClientTests/PrivacyBoundaryTests.swift` checks by scanning
-the shell's sources for privileged imports, symbols, and protected-folder paths. Everything the
+part of the shell that is not its menu: socket client, health and contract models, bundle lookup. The
+two are all the Swift in Axon. Nothing that calls a privacy-gated API is reachable from the shell, which
+`Tests/AxonClientTests/PrivacyBoundaryTests.swift` checks by scanning
+its sources for privileged imports, symbols, and protected-folder paths. Everything the
 shell shows or does that needs a grant is a request the daemon carries out under its own identity.
 
 Since 0.4.0 this is the shipping layout. `scripts/package-app` builds it, `scripts/check-app-layout`
@@ -1611,7 +1611,7 @@ transaction (see [Embedding Axon](embedding.md#two-jobs-on-macos)).
 The daemon publishes `shellContract` in its `health` answer (`SHELL_CONTRACT_VERSION` in
 `rust/axon-core/src/health.rs`, `ShellContract.version` in `Sources/AxonClient/ShellContract.swift`).
 This is shell-v2. A shell that reads a missing or different value shows "Incompatible daemon at
-<path>" and offers only updates and Quit. That includes a 0.3.x Swift
+<path>" and offers only updates and Quit. That includes a 0.3.x
 daemon, which publishes no `shellContract`; a rollback that leaves the menu job in place produces
 exactly that state. A change to any method, shape, or error below is a new contract version.
 
@@ -1672,13 +1672,24 @@ To say when the login item points at another copy, the shell runs the same CLI's
 reads one field, `registration.path`. It does so as it starts and each time its menu opens, never with
 the two-second poll. If the CLI fails, the menu shows no warning and `menu.err.log` says why.
 
-The updater stays in the shell because it needs no grant. It anchors a downloaded bundle to the
-running code's Team ID and to the outer bundle's fixed identifier, `com.bleugreen.axon`, never to
-the shell's own identifier (`ReleaseInstaller.updateRequirement`). It replaces the enclosing
-`Axon.app`, so install-layout detection sees the real versioned or fixed-location parent. The
-generated Homebrew cask re-registers nothing on upgrade, so after `brew upgrade` the shell arms the
-same finisher. Previously it relaunched with `open -b com.bleugreen.axon`, which after the split
-runs the main executable's launcher path rather than opening the menu.
+For updates the shell runs the same CLI's `update check` and `update install` with `--json`, reads one
+event a line (`schema/fixtures/update/events.jsonl`, tested from both sides), and shows them. It passes
+its own version, because Homebrew can replace the CLI on disk under a running menu, and the version and
+route the user agreed to. If either has changed, the command does nothing; a changed route comes back as
+`routeChanged`, and the shell asks about it. If the shell goes away, the command's next event has no
+reader and it stops, unless it is already placing the bundle.
+
+Whether a release can be trusted is decided only in that command. It anchors a downloaded bundle to the
+Team ID of the CLI itself and to the outer bundle's fixed identifier, `com.bleugreen.axon`
+(`rust/axon-cli/src/macos/signature.rs`), checks nested code, and asks Gatekeeper. It replaces the
+`Axon.app` around the CLI: in place with one atomic exchange, or, where `install.sh` made a version folder,
+as a new folder beside it (`rust/axon-cli/src/macos/update.rs`). One update runs at a time, held by a lock
+on `~/Library/Application Support/Axon/update.lock`. The
+generated Homebrew cask re-registers nothing on upgrade, so after either route the shell arms the
+same finisher.
+
+The archive is fetched with `/usr/bin/curl`, over HTTPS only, and carries no `com.apple.quarantine`
+attribute, so the placed bundle has none and Gatekeeper is asked explicitly.
 
 ### Trust model and launchd topology
 
@@ -1705,9 +1716,9 @@ deliberately no item that stops the daemon; `axon shutdown` is that control. The
 this topology is `scripts/stage-macos-shell-bench`, and its evidence is in
 `scripts/macos-toolkit-acceptance/live/axn249/`.
 
-### Rolling back to the Swift daemon
+### Rolling back to 0.3.6
 
-0.3.6 is the last release whose main executable is the Swift daemon, and it registers only
+0.3.6 is the last release before the menu had a job of its own, and it registers only
 `dev.axon.daemon`. Rolling back therefore removes the menu job first and then lets the 0.3.6
 bundle's CLI register its daemon:
 
