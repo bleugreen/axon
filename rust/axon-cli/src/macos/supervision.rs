@@ -971,6 +971,19 @@ mod tests {
     }
 
     #[test]
+    fn a_job_launchd_still_holds_is_unloaded_and_loaded_again() {
+        let fixture = Fixture::new();
+        fixture.write_old_registration(&fixture.main("0.4.1"));
+        fixture.load(DAEMON_LABEL, 42);
+        fixture.jobs.load(DAEMON_LABEL).unwrap();
+        assert_eq!(
+            fixture.take_calls(),
+            [INSTALLED[2], INSTALLED[1], INSTALLED[2]]
+        );
+        assert_ne!(fixture.launchd.borrow().loaded[DAEMON_LABEL], 42);
+    }
+
+    #[test]
     fn a_failed_first_install_leaves_nothing() {
         let fixture = Fixture::new();
         fixture.register("0.4.1", Err("timed out")).unwrap_err();
