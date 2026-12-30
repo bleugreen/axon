@@ -32,6 +32,11 @@ fi
 
 SWIFT_VERSION_FILE="Sources/AxonClient/AxonVersion.swift"
 CARGO_WORKSPACE_FILE="rust/Cargo.toml"
+# Records each workspace crate's version, and every --locked build refuses a stale one.
+CARGO_LOCK_FILE="rust/Cargo.lock"
+# The crates that inherit the workspace version. axon-mac is the macOS daemon inside Axon.app, so
+# its version is the bundle's.
+PRODUCT_CRATES=(axon-core axon-tool-surface axon-mac axon-win axon-linux)
 TYPESCRIPT_PACKAGE_FILE="sdk/ts/package.json"
 PYTHON_PACKAGE_FILE="sdk/python/pyproject.toml"
 # Generated from rust/axon-tool-surface (which reads the workspace version) by
@@ -47,6 +52,12 @@ read_cargo_version() {
   awk '/^\[workspace\.package\]/ { in_section = 1; next }
        /^\[/ { in_section = 0 }
        in_section && /^version = / { gsub(/(version = |")/, ""); print; exit }' "$CARGO_WORKSPACE_FILE"
+}
+
+read_cargo_lock_version() {
+  awk -v name="name = \"$1\"" '
+    $0 == name { found = 1; next }
+    found && /^version = / { gsub(/(version = |")/, ""); print; exit }' "$CARGO_LOCK_FILE"
 }
 
 read_typescript_package_version() {
@@ -68,14 +79,18 @@ if [[ "$WRITE" == "1" ]]; then
   rm -f "$SWIFT_VERSION_FILE.bak"
   /usr/bin/sed -i.bak "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$VERSION\"/" "$CARGO_WORKSPACE_FILE"
   rm -f "$CARGO_WORKSPACE_FILE.bak"
+  for crate in "${PRODUCT_CRATES[@]}"; do
+    /usr/bin/sed -i.bak "/^name = \"$crate\"\$/{n;s/^version = \".*\"/version = \"$VERSION\"/;}" "$CARGO_LOCK_FILE"
+  done
+  rm -f "$CARGO_LOCK_FILE.bak"
   /usr/bin/sed -i.bak "s/^\([[:space:]]*\"version\"[[:space:]]*:[[:space:]]*\)\"[^\"]*\"/\1\"$VERSION\"/" "$TYPESCRIPT_PACKAGE_FILE"
   rm -f "$TYPESCRIPT_PACKAGE_FILE.bak"
   /usr/bin/sed -i.bak "/^\[project\]/,/^\[/ s/^version = \".*\"/version = \"$VERSION\"/" "$PYTHON_PACKAGE_FILE"
   rm -f "$PYTHON_PACKAGE_FILE.bak"
   /usr/bin/sed -i.bak "s/^\([[:space:]]*\"productVersion\"[[:space:]]*:[[:space:]]*\)\"[^\"]*\"/\1\"$VERSION\"/" "$TOOL_SURFACE_FILE"
   rm -f "$TOOL_SURFACE_FILE.bak"
-  printf 'wrote version %s into %s, %s, %s, %s, and %s\n' \
-    "$VERSION" "$SWIFT_VERSION_FILE" "$CARGO_WORKSPACE_FILE" \
+  printf 'wrote version %s into %s, %s, %s, %s, %s, and %s\n' \
+    "$VERSION" "$SWIFT_VERSION_FILE" "$CARGO_WORKSPACE_FILE" "$CARGO_LOCK_FILE" \
     "$TYPESCRIPT_PACKAGE_FILE" "$PYTHON_PACKAGE_FILE" "$TOOL_SURFACE_FILE"
 fi
 
@@ -94,9 +109,9 @@ check "$TYPESCRIPT_PACKAGE_FILE" "$(read_typescript_package_version)"
 check "$PYTHON_PACKAGE_FILE [project]" "$(read_python_package_version)"
 check "$TOOL_SURFACE_FILE productVersion" "$(read_tool_surface_version)"
 
-# Every product crate must inherit the workspace version rather than pinning its own. axon-mac is
-# the macOS daemon inside Axon.app, so its `version` is the bundle's.
-for crate in axon-core axon-tool-surface axon-mac axon-win axon-linux; do
+# Every product crate must inherit the workspace version rather than pinning its own.
+for crate in "${PRODUCT_CRATES[@]}"; do
+  check "$CARGO_LOCK_FILE $crate" "$(read_cargo_lock_version "$crate")"
   if ! grep -q '^version\.workspace = true$' "rust/$crate/Cargo.toml"; then
     printf 'version drift: rust/%s/Cargo.toml does not inherit version.workspace\n' "$crate" >&2
     failures=$((failures + 1))

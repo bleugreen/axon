@@ -29,6 +29,7 @@ checks:
       - scripts/check-version
       - Sources/AxonClient/AxonVersion.swift
       - rust/Cargo.toml
+      - rust/Cargo.lock
       - rust/axon-core/Cargo.toml
       - rust/axon-tool-surface/Cargo.toml
       - rust/axon-mac/Cargo.toml
@@ -152,10 +153,10 @@ checks:
       cd rust
       rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
-      cargo test -p axon-core -p axon-tool-surface
       ../scripts/check-tool-surface
+      cargo test --locked -p axon-core -p axon-tool-surface
       cargo fmt --all -- --check
-      cargo clippy --workspace --all-targets -- -D warnings
+      cargo clippy --locked --workspace --all-targets -- -D warnings
     when: review
     policy: advisory
     impact:
