@@ -321,11 +321,12 @@ impl<
         page: &axon_core::ChildPage,
     ) -> Vec<axon_core::SemanticElementName> {
         let live_processes = self.backend.live_process_ids().ok();
-        self.semantic_names.register_page_with_liveness(page, |pid| {
-            live_processes
-                .as_ref()
-                .is_none_or(|processes| processes.contains(&pid))
-        })
+        self.semantic_names
+            .register_page_with_liveness(page, |pid| {
+                live_processes
+                    .as_ref()
+                    .is_none_or(|processes| processes.contains(&pid))
+            })
     }
 
     fn click_text_location(
@@ -994,23 +995,23 @@ impl<
                         .expect("resolution stores its snapshot");
                     let above = axon_core::RedactionContext::above(live, &handle)
                         .expect("resolution answers with an element of its snapshot");
-                    let capture = self
-                        .backend
-                        .capture_child_page(&handle, paging)
-                        .map_err(|error| {
-                            if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
-                                JsonRpcError {
-                                    code: -32002,
-                                    message: format!(
-                                        "semantic name not found: {} / {}",
-                                        target.app, target.name
-                                    ),
-                                    data: Some(json!({"status":"missing","query":target})),
+                    let capture =
+                        self.backend
+                            .capture_child_page(&handle, paging)
+                            .map_err(|error| {
+                                if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
+                                    JsonRpcError {
+                                        code: -32002,
+                                        message: format!(
+                                            "semantic name not found: {} / {}",
+                                            target.app, target.name
+                                        ),
+                                        data: Some(json!({"status":"missing","query":target})),
+                                    }
+                                } else {
+                                    backend_error(error)
                                 }
-                            } else {
-                                backend_error(error)
-                            }
-                        })?;
+                            })?;
                     (above, capture)
                 };
                 let page = axon_core::ChildPage::new(context.application(), above, capture);

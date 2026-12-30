@@ -587,11 +587,12 @@ impl<
         page: &axon_core::ChildPage,
     ) -> Vec<axon_core::SemanticElementName> {
         let live_processes = self.backend.live_process_ids().ok();
-        self.semantic_names.register_page_with_liveness(page, |pid| {
-            live_processes
-                .as_ref()
-                .is_none_or(|processes| processes.contains(&pid))
-        })
+        self.semantic_names
+            .register_page_with_liveness(page, |pid| {
+                live_processes
+                    .as_ref()
+                    .is_none_or(|processes| processes.contains(&pid))
+            })
     }
 
     /// Resolves a text location to the point a pointer action aims at, and what stands behind it.
