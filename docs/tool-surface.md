@@ -85,8 +85,8 @@ as a credential, financial detail, or personal data with a marker such as
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
-Axon withholds the value of any field that the app marks as a password, whatever the field is
-called. If an app hides the characters without marking the field, Axon withholds the value only when
+Axon withholds the value of any field that the app marks as a password, and of anything inside it,
+whatever the field is called. If an app hides the characters without marking the field, Axon withholds the value only when
 the field's name, description, or identifier says what it is, or when the text matches a pattern.
 
 ## Script repeatable work
