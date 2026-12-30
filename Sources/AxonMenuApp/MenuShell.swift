@@ -8,7 +8,7 @@ import Foundation
 /// Everything it shows comes from the daemon over the socket (shell-v2, `ShellContract`), and
 /// everything it does that needs a grant (the Accessibility prompt, Automation consent) is a request
 /// the daemon carries out under its own identity. What is left here needs none: menus and alerts,
-/// reading launchd plists and bundle Info.plists, and the updater.
+/// reading bundle Info.plists, asking the bundled CLI about the registration, and the updater.
 @MainActor
 final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nonisolated private static let homebrewCaskName = "axon"
@@ -23,6 +23,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isConfirmingUpdate = false
     private var inputs: MenuInputs
     private var pollInFlight = false
+    private var registrationReadInFlight = false
     private var pollTimer: Timer?
     private weak var openMenu: NSMenu?
 
@@ -46,10 +47,10 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // on a private socket (a bench or qualification candidate) leaves the production
         // updater's label alone.
         if !servesPrivateSocket {
-            LaunchAgentManager.reapUpdateFinisher()
+            UpdateFinisher.reap()
         }
-        inputs.registrationWarning = registrationWarning()
         render()
+        readRegistration()
         poll()
         pollTimer = Timer.scheduledTimer(withTimeInterval: ShellContract.Timeout.poll, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
@@ -95,7 +96,6 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 inputs.daemon = .unreachable(String(describing: error))
             }
         }
-        inputs.registrationWarning = registrationWarning()
         render()
     }
 
@@ -128,6 +128,7 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// opens with the last answer and is rebuilt in place when the new one arrives.
     func menuWillOpen(_ menu: NSMenu) {
         openMenu = menu
+        readRegistration()
         guard case .compatible = MenuModel.standing(inputs) else { return }
         let client = client
         Task.detached(priority: .userInitiated) {
@@ -246,15 +247,36 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Registration
 
-    /// Says so when launchd's daemon registration points outside the bundle this menu is in.
-    private func registrationWarning() -> String? {
-        guard let registered = LaunchAgentManager.daemonRegistration().path, let enclosingBundle else {
-            return nil
+    /// Asks the bundled CLI where the login item points, as the menu starts and each time it opens.
+    /// Not with every poll: that would start a process every two seconds to read what an install
+    /// changes. An open menu is rebuilt in place if the answer differs.
+    private func readRegistration() {
+        guard let enclosingBundle, !registrationReadInFlight else { return }
+        registrationReadInFlight = true
+        let cli = enclosingBundle.appendingPathComponent(AppBundle.bundledCLIRelativePath)
+        Task.detached(priority: .utility) {
+            let read = Result { try RegistrationReader.registeredPath(askedOf: cli) }
+            await MainActor.run { [weak self] in
+                self?.apply(registeredPath: read, enclosingBundle: enclosingBundle)
+            }
         }
-        guard !registered.hasPrefix(enclosingBundle.standardizedFileURL.path + "/") else {
-            return nil
+    }
+
+    private func apply(registeredPath: Result<String?, Error>, enclosingBundle: URL) {
+        registrationReadInFlight = false
+        var warning: String?
+        switch registeredPath {
+        case let .success(path):
+            warning = RegistrationReader.warning(registeredPath: path, enclosingBundle: enclosingBundle)
+        case let .failure(error):
+            // The menu says nothing it does not know; menu.err.log says why.
+            FileHandle.standardError.write(Data("could not read the registration: \(error)\n".utf8))
         }
-        return "Login item points at \(registered)"
+        guard warning != inputs.registrationWarning else { return }
+        inputs.registrationWarning = warning
+        if let openMenu {
+            menuNeedsUpdate(openMenu)
+        }
     }
 
     /// Whether this menu presents a daemon on a socket other than the production one, as a bench or

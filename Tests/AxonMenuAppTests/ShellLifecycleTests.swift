@@ -10,19 +10,78 @@ private func temporaryDirectory(_ name: String) throws -> URL {
     return url
 }
 
-/// The shell's one process-spawning dependency in shell-v2: the enclosing bundle's CLI and exactly
-/// `daemon install`, so a different CLI can stand behind that path without touching the shell.
-@Test func theFinisherRunsTheEnclosingBundlesCLIWithDaemonInstall() {
-    let configuration = UpdateFinisher.configuration(
-        enclosingBundle: URL(fileURLWithPath: "/Applications/Axon.app"),
+/// `<bundle>/Contents/Resources/bin/axon daemon install`, run once: the exact job 0.4.1 writes, so
+/// that any menu can hand an update to any later release's CLI.
+@Test func theFinisherIsTheJobPublishedMenusWrite() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let fixture = try String(contentsOf: root.appendingPathComponent("schema/fixtures/launchd/updater.plist"), encoding: .utf8)
+    let written = try UpdateFinisher.propertyList(
+        enclosingBundle: URL(fileURLWithPath: "/Users/axon/.local/lib/axon/0.4.1/Axon.app"),
         socketPath: "/tmp/axon.sock"
     )
-    #expect(configuration.label == "dev.axon.updater")
-    #expect(configuration.propertyListObject["ProgramArguments"] as? [String] == [
-        "/Applications/Axon.app/Contents/Resources/bin/axon", "daemon", "install"
-    ])
-    #expect(configuration.keepAlive == .never)
+    #expect(String(decoding: written, as: UTF8.self)
+        == fixture.replacingOccurrences(of: "/Users/axon/Library/", with: "\(NSHomeDirectory())/Library/"))
     #expect(ShellContract.finisherArguments == ["daemon", "install"])
+}
+
+/// A launchd that answers each call with the next exit code, and remembers the calls.
+private final class ScriptedLaunchctl {
+    var calls: [String] = []
+    private var exitCodes: [Int32]
+    private let output: String
+
+    init(_ exitCodes: [Int32], output: String = "") {
+        self.exitCodes = exitCodes
+        self.output = output
+    }
+
+    func run(_ arguments: [String]) -> (exitCode: Int32, output: String) {
+        calls.append(arguments[0])
+        return (exitCodes.isEmpty ? 0 : exitCodes.removeFirst(), output)
+    }
+}
+
+@Test func armingReplacesAnEarlierUpdatesJob() throws {
+    let directory = try temporaryDirectory("arm")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let plist = directory.appendingPathComponent("updater.plist")
+    func arm(_ launchctl: ScriptedLaunchctl) throws {
+        try UpdateFinisher.arm(
+            enclosingBundle: URL(fileURLWithPath: "/Applications/Axon.app"),
+            socketPath: "/tmp/axon.sock",
+            plistURL: plist,
+            launchctl: launchctl.run
+        )
+    }
+
+    let loaded = ScriptedLaunchctl([5, 0, 0])
+    try arm(loaded)
+    #expect(loaded.calls == ["bootstrap", "bootout", "bootstrap"])
+    #expect(FileManager.default.fileExists(atPath: plist.path))
+
+    let refused = ScriptedLaunchctl([5, 0, 5, 113])
+    #expect(throws: UpdateFinisher.LoadFailed.self) { try arm(refused) }
+    #expect(refused.calls == ["bootstrap", "bootout", "bootstrap", "kickstart"])
+}
+
+@Test func reapingClearsAFinishedJobAndLeavesARunningOne() throws {
+    let directory = try temporaryDirectory("reap")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let plist = directory.appendingPathComponent("updater.plist")
+    try Data("placeholder".utf8).write(to: plist)
+
+    let running = ScriptedLaunchctl([0], output: "gui/501/dev.axon.updater = {\n\tstate = running\n\tpid = 900\n}\n")
+    UpdateFinisher.reap(plistURL: plist, launchctl: running.run)
+    #expect(running.calls == ["print"])
+    #expect(FileManager.default.fileExists(atPath: plist.path))
+
+    let exited = ScriptedLaunchctl([], output: "gui/501/dev.axon.updater = {\n\tstate = not running\n}\n")
+    for _ in 0..<2 {
+        UpdateFinisher.reap(plistURL: plist, launchctl: exited.run)
+        #expect(!FileManager.default.fileExists(atPath: plist.path))
+    }
+    #expect(exited.calls == ["print", "bootout", "print", "bootout"])
 }
 
 /// The update replaces the enclosing `Axon.app`, and its layout is detected from there, not from
