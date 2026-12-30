@@ -211,6 +211,37 @@ fn ways_to_run(root: &Path, cli: &Path) -> Vec<PathBuf> {
     vec![cli.into(), bin.join("axon"), bin.join("axon-again")]
 }
 
+#[test]
+fn unregistered_status_never_calls_the_install_in_use_safe_to_remove() {
+    let root = temporary();
+    let installs = root.path().join(".local/lib/axon");
+    let [unused, running, linked] = ["0.3.0", "0.4.0", "0.5.0"].map(|version| {
+        let install = installs.join(version);
+        let cli = fake_app(&install, "com.bleugreen.axon");
+        fs::write(install.join(".axon-install-complete"), version).unwrap();
+        (install, cli)
+    });
+    let bin = root.path().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("axon");
+    symlink(&linked.1, &link).unwrap();
+
+    for (program, expected) in [
+        (&running.1, vec![&unused.0]),
+        (&link, vec![&running.0, &unused.0]),
+    ] {
+        let output = axon(program, root.path(), &["status"]).output().unwrap();
+        assert!(output.status.success());
+        let status = text(&output.stdout);
+        let removable: Vec<PathBuf> = status
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" (safe to remove)"))
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(removable.iter().collect::<Vec<_>>(), expected, "{status}");
+    }
+}
+
 /// Asserts that running `arguments` became `program`: same pid, arguments, environment, stdin and
 /// exit status.
 #[track_caller]
