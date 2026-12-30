@@ -123,7 +123,7 @@ fn usage_and_transport_failures_have_their_own_exit_codes() {
             2,
             "axon: unexpected status argument: --yaml",
         ),
-        (&["look"], 1, "axon: connect failed: "),
+        (&["look"], 1, "axon: could not connect to "),
     ] {
         let output = axon(AXON, root.path(), arguments).output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{arguments:?}");

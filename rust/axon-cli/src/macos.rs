@@ -206,7 +206,7 @@ impl Socket {
     fn send(&self, line: &str, timeout: Duration) -> Result<String, SocketError> {
         let mut stream = UnixStream::connect(&self.path).map_err(|error| SocketError {
             absent: true,
-            message: format!("connect failed: {error} ({})", self.path.display()),
+            message: format!("could not connect to {}: {error}", self.path.display()),
         })?;
         let failed = |message: String| SocketError {
             absent: false,

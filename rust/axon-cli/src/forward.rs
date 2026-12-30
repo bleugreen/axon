@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_transport_error_is_a_failure_with_its_own_words() {
-        let outcome = run("look", &[], |_, _| Err("connect failed: refused".into())).unwrap();
-        assert_eq!(outcome, Err(Failure::failed("connect failed: refused")));
+        let outcome = run("look", &[], |_, _| Err("no daemon".into())).unwrap();
+        assert_eq!(outcome, Err(Failure::failed("no daemon")));
     }
 }
