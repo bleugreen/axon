@@ -602,6 +602,7 @@ function Invoke-Axon {
             return [pscustomobject]@{ ExitCode = 0; Output = ($script:Machine.Health | ConvertTo-Json -Depth 10) }
         }
         'version' { return [pscustomobject]@{ ExitCode = 0; Output = $script:Machine.VersionOutput } }
+        'look' { return [pscustomobject]@{ ExitCode = 0; Output = "apps: 1`n- Microsoft Edge" } }
         'shutdown' {
             # What the real command reports when the daemon it asked to stop is still there when its
             # own ten-second wait expires (status::shutdown in rust/axon-win/src/main.rs).
