@@ -73,17 +73,6 @@ pub fn tools() -> Vec<Tool> {
             availability: Availability::MAC,
         },
         Tool {
-            name: "find",
-            description: "Resolve an AX locator against a fresh app snapshot.",
-            params: vec![
-                Param::string("app", "Bundle id, pid, exact app name, or partial app name.").required(),
-                Param::locator("locator", "AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.").required(),
-            ],
-            cli_usage: Some("axon find <app> '<locator-json>'"),
-            exactly_one_of: &[],
-            availability: Availability::ALL,
-        },
-        Tool {
             name: "wait_for_value",
             description: "Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.",
             params: vec![
@@ -95,7 +84,7 @@ pub fn tools() -> Vec<Tool> {
                 Param::integer("intervalMs", "Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.").default(100),
             ],
             cli_usage: Some("axon wait_for_value '<target-json>' (--contains text | --equals text | --matches regex) [--timeout-ms n] [--interval-ms n]"),
-            exactly_one_of: &[],
+            exactly_one_of: &["contains", "equals", "matches"],
             availability: Availability::ALL,
         },
         Tool {

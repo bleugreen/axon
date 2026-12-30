@@ -18,7 +18,6 @@ from ._generated import (
     CaptureScreenParams,
     ClickParams,
     DragParams,
-    FindParams,
     InvokeParams,
     KeyboardParams,
     LookParams,
@@ -179,9 +178,6 @@ class RawAxonClient(RawClient):
 
     def tabs(self, params: TabsParams) -> dict[str, Any]:
         return self.request("tabs", params)
-
-    def find(self, params: FindParams) -> dict[str, Any]:
-        return self.request("find", params)
 
     def wait_for_value(self, params: WaitForValueParams) -> dict[str, Any]:
         return self.request("wait_for_value", params)
@@ -378,11 +374,6 @@ class App:
     def wait_for_stability(self, **options: Any) -> dict[str, Any]:
         return self.raw.wait_for_stability(
             cast(WaitForStabilityParams, {**options, "app": self.app_selector})
-        )
-
-    def find(self, locator: Mapping[str, Any], **options: Any) -> dict[str, Any]:
-        return self.raw.find(
-            cast(FindParams, {**options, "app": self.app_selector, "locator": locator})
         )
 
     def _remember(self, result: dict[str, Any]) -> dict[str, Any]:

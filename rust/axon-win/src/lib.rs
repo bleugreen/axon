@@ -601,10 +601,6 @@ impl<
             "look" => self.look(params),
             "wait_for_value" => self.wait_for_value(params),
             "wait_for_stability" => self.wait_for_stability(params, false),
-            "find" => {
-                let (handle, resolution) = self.resolve(params)?;
-                Ok(json!({"handle": handle, "resolution": resolution}))
-            }
             "click" => {
                 if let Some(location) = params
                     .get("target")
@@ -3020,7 +3016,6 @@ mod tests {
             |tool| {
                 Some(match tool {
                     "look" => json!({}),
-                    "find" => json!({"app":"App","locator":{"role":"Button"}}),
                     "wait_for_value" => json!({"target":save,"contains":"Save"}),
                     "wait_for_stability" => json!({"app":"App"}),
                     "click" | "scroll" => json!({"target":save}),

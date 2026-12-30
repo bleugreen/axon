@@ -118,11 +118,6 @@ fn param_schema(param: &Param) -> Value {
         ParamKind::Boolean => described("boolean", param.description),
         ParamKind::Integer => described("integer", param.description),
         ParamKind::Number => described("number", param.description),
-        ParamKind::Locator => {
-            let mut schema = described("object", param.description);
-            schema["additionalProperties"] = json!(true);
-            schema
-        }
         ParamKind::Element => json!({
             "description": param.description,
             "anyOf": [targets::semantic_name()],

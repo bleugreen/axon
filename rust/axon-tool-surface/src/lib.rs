@@ -51,7 +51,6 @@ pub enum ParamKind {
     Boolean,
     Integer,
     Number,
-    Locator,
     /// A target naming an element.
     Element,
     /// A target naming an element, a point, or visible text.
@@ -96,10 +95,6 @@ impl Param {
 
     fn number(name: &'static str, description: &'static str) -> Self {
         Self::new(name, ParamKind::Number, description)
-    }
-
-    fn locator(name: &'static str, description: &'static str) -> Self {
-        Self::new(name, ParamKind::Locator, description)
     }
 
     fn element(name: &'static str, description: &'static str) -> Self {

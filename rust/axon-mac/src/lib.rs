@@ -1079,10 +1079,6 @@ impl<
             "look" => self.look(params),
             "wait_for_value" => self.wait_for_value(params),
             "wait_for_stability" => self.wait_for_stability(params),
-            "find" => {
-                let (handle, resolution) = self.resolve(params)?;
-                Ok(json!({"handle": handle, "resolution": resolution}))
-            }
             "click" => {
                 if let Some(location) = text_location(params) {
                     let (target, point, resolution) = self.resolve_text_location(&location)?;
@@ -4451,12 +4447,12 @@ mod tests {
             assert!(file.get("children").is_none());
             assert_eq!(file["childCount"], 1);
             // Its items were captured and named all the same, so they resolve undisplayed.
-            let found = ok(
+            let invoked = ok(
                 &mut router,
-                "find",
-                json!({"target":{"app":"TextEdit","name":"menu/file/open"}}),
+                "invoke",
+                json!({"target":{"app":"TextEdit","name":"menu/file/open"},"name":"AXPress"}),
             );
-            assert_eq!(found["resolution"]["status"], "unique");
+            assert_eq!(invoked["resolution"]["status"], "unique");
         }
 
         fn windowed_menu_router() -> Router<NativeFake> {
@@ -4636,7 +4632,6 @@ mod tests {
                         "look" => json!({}),
                         "navigate" => json!({"app":"Safari","url":"https://example.com/"}),
                         "windows" | "tabs" => json!({"app":"Safari"}),
-                        "find" => json!({"app":"TextEdit","locator":{"role":"AXButton"}}),
                         "wait_for_value" => json!({"target":save,"contains":"Save"}),
                         "wait_for_stability" => json!({"app":"TextEdit"}),
                         "click" | "scroll" => json!({"target":save}),
@@ -5295,9 +5290,13 @@ mod tests {
         fn semantic_coverage_paging_after_action_and_previous_page_uses_fresh_handles() {
             let mut router = router(NativeFake::new());
             let target = observed_save(&mut router);
-            // Finding the target performs a new capture and invalidates the observed handle.
-            let found = ok(&mut router, "find", json!({"target":target}));
-            assert_eq!(found["resolution"]["status"], "unique");
+            // Resolving the target performs a new capture and invalidates the observed handle.
+            let waited = ok(
+                &mut router,
+                "wait_for_value",
+                json!({"target":target,"contains":"Save","timeoutMs":0}),
+            );
+            assert_eq!(waited["wait"]["resolution"]["status"], "unique");
             empty_save_page(&mut router, target.clone());
             // Paging also replaces the active native cache.
             empty_save_page(&mut router, target.clone());

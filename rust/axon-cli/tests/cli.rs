@@ -58,10 +58,9 @@ fn every_forwarder_sends_its_method_and_prints_the_answer() {
     let answer = json!({"jsonrpc": "2.0", "id": "x", "result": {"path": "menu/file/new"}});
     for (arguments, params) in [
         (
-            &["find", "Notes", r#"{"role":"AXButton"}"#][..],
-            json!({"app": "Notes", "locator": {"role": "AXButton"}}),
+            &["wait_for_stability", "Notes"][..],
+            json!({"app": "Notes"}),
         ),
-        (&["wait_for_stability", "Notes"], json!({"app": "Notes"})),
         (
             &["wait_for_value", TARGET, "--equals", "done"],
             json!({"target": {"app": "Notes", "name": "main/submit"}, "equals": "done"}),

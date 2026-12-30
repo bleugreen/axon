@@ -777,7 +777,6 @@ mod tests {
                 "navigate",
                 "windows",
                 "tabs",
-                "find",
                 "wait_for_value",
                 "wait_for_stability",
                 "permit",

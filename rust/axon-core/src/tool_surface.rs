@@ -614,7 +614,6 @@ mod tests {
                 "navigate",
                 "windows",
                 "tabs",
-                "find",
                 "wait_for_value",
                 "wait_for_stability",
                 "permit",
@@ -629,7 +628,6 @@ mod tests {
             names(ToolBackend::Windows),
             [
                 "look",
-                "find",
                 "wait_for_value",
                 "wait_for_stability",
                 "click",
@@ -644,7 +642,6 @@ mod tests {
             [
                 "capture_screen",
                 "look",
-                "find",
                 "wait_for_value",
                 "wait_for_stability",
                 "click",

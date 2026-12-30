@@ -27,13 +27,13 @@ def test_sends_one_newline_terminated_object_per_connection() -> None:
     with FakeDaemon.start(lambda received: ok(received, {"seen": received.method})) as daemon:
         transport = SocketTransport(daemon.path)
         first = transport.send(request("look", 1))
-        second = transport.send(request("find", 2))
+        second = transport.send(request("tabs", 2))
 
     assert first.get("result") == {"seen": "look"}
-    assert second.get("result") == {"seen": "find"}
+    assert second.get("result") == {"seen": "tabs"}
     # One connection per request is the daemon's contract, not an implementation detail.
     assert daemon.connections == 2
-    assert [received.method for received in daemon.received] == ["look", "find"]
+    assert [received.method for received in daemon.received] == ["look", "tabs"]
     assert json.loads(daemon.received[0].text) == request("look", 1)
     assert "\n" not in daemon.received[0].text
 

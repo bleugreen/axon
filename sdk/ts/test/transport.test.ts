@@ -13,11 +13,11 @@ describe("socket framing", () => {
       expect(await transport.send(request("look", 1))).toEqual(
         { jsonrpc: "2.0", id: 1, result: { echoed: "look" } } as never,
       );
-      await transport.send(request("find", 2));
+      await transport.send(request("tabs", 2));
 
       // Each request gets its own connection: the daemon never multiplexes.
       expect(daemon.connections).toBe(2);
-      expect(daemon.received.map((r) => r.method)).toEqual(["look", "find"]);
+      expect(daemon.received.map((r) => r.method)).toEqual(["look", "tabs"]);
       expect(daemon.received.every((r) => r.jsonrpc === "2.0")).toBe(true);
       expect(daemon.received[0]!.text).not.toContain("\n");
     } finally {
