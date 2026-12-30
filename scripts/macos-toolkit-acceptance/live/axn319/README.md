@@ -40,9 +40,16 @@ as it will for users, and the install has something to prune.
 | 9 | Are the install folder, the link and both plists what they were before? |
 
 After steps 1, 2, 3 and 9: both permissions held, a window captured, one daemon and one menu, no dialog, and the
-same rows in the privacy database as at the start. A dialog that was seen fails the run even if someone closes it.
+same rows in the privacy database as at the start. A dialog that was seen fails the run even if someone closes it,
+with one exception: macOS's "Axon is requesting to bypass the system private window picker" reminder is recorded as
+informational. macOS remembers it by path, so every versioned install raises it once, whichever installer put it
+there, and Axon holds the grant and captures the screen while it is open.
 
-## Four things that are easy to get wrong
+## Five things that are easy to get wrong
+
+- **`axon start` does not wait for the daemon to answer.** When its copy is registered it loads the two jobs and
+  returns, as 0.4.1's did, so the bench allows the daemon 30 seconds. `daemon install` and `daemon restart` wait up
+  to 30 seconds for an answer themselves, and bare `axon` up to 5.
 
 - **The backup is the whole of `~/.local/lib/axon`.** An install keeps the two newest versions and deletes the
   rest, so saving only the 0.4.1 folder would lose whatever else was there. The bench adds a fake `0.0.1` so that

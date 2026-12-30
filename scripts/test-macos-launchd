@@ -63,10 +63,13 @@ def place(app, version):
 
 def serving(app, step):
     """Both jobs run from `app`, and the daemon launchd started is the one that answers."""
+    # `start` returns once the jobs are loaded, which can be before the daemon answers.
     deadline = time.time() + 20
-    while None in pids() and time.time() < deadline:
+    while True:
+        status = json.loads(run(app / "Contents/Resources/bin/axon", "status", "--json"))
+        if (None not in pids() and status["daemon"]["running"]) or time.time() >= deadline:
+            break
         time.sleep(0.25)
-    status = json.loads(run(app / "Contents/Resources/bin/axon", "status", "--json"))
     daemon, menu = job(DAEMON) or {}, job(MENU) or {}
     check(step, None not in pids()
           and daemon["program"] == str(app / "Contents/MacOS/Axon") == status["registration"]["path"]

@@ -55,12 +55,24 @@ def one_of_each(app, now):
 
 
 wait_for_a_person = b.settle_dialogs
+# macOS raises this once for each path that captures the screen, so once for each versioned install, whoever
+# installed it. The grant is already held and capture works while it is open.
+REMINDER = ("\u201cAxon\u201d is requesting to bypass the system private window picker and directly access your "
+            "screen and audio.")
+
+
+def is_reminder(app, window):
+    return app == "UserNotificationCenter" and isinstance(window, list) and window[:1] == [REMINDER]
 
 
 def no_dialog(step):
-    """A dialog seen is a failure, whether or not someone then answers it. Called at the end of every serving()."""
+    """Any dialog but the reminder is a failure, whether or not someone then answers it. Called at the end of every
+    serving()."""
     dialogs = b.alerts()
-    if not b.verdict(f"{step}-no-dialog", not any(dialogs.values()), dialogs=dialogs):
+    reminders = [w for app, windows in dialogs.items() for w in windows if is_reminder(app, w)]
+    if reminders:
+        b.say(f"{step}-screen-capture-reminder", verdict="informational", open=len(reminders))
+    if not b.verdict(f"{step}-no-dialog", sum(map(len, dialogs.values())) == len(reminders), dialogs=dialogs):
         wait_for_a_person(step)
 
 
@@ -251,9 +263,11 @@ def uninstall_and_install(app):
     b.verdict("2-restart", out[0] == 0 and None not in pids() and not set(was) & set(pids()), output=out, before=was, after=pids())
     out = b.sh(cli, "shutdown")
     b.verdict("2-shutdown", out[0] == 0 and not any(b.job(label) for label in JOBS) and plists() == installed, output=out)
+    # `start` loads the jobs and returns, as 0.4.1's did; only install, restart and bare `axon` wait for an answer.
     out = b.sh(cli, "start")
-    b.wait_for(lambda: None not in pids(), 20)
-    b.verdict("2-start", out[0] == 0 and str(app) in out[1] and None not in pids() and b.answering(), output=out)
+    at_once = bool(b.answering())
+    up = bool(b.wait_for(lambda: None not in pids() and b.answering(), 30))
+    b.verdict("2-start", out[0] == 0 and str(app) in out[1] and up, output=out, answeringAtOnce=at_once, answering=up, after=pids())
     was = pids()
     out = b.sh(cli)
     b.verdict("2-setup", out[0] == 0 and "Daemon: running" in out[1] and "Accessibility: granted" in out[1] and was == pids(), output=out)

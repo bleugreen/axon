@@ -109,6 +109,8 @@ axon mcp       # the stdio MCP entrypoint clients run: the daemon's facade, Cont
 
 `axon setup` remains an explicit alias for no-arg `axon` for scripts that prefer named commands.
 
+When this copy is already registered, `axon start` returns once launchd has loaded both, without waiting for the daemon to answer. A script that needs the daemon next should run `axon status --json` until `daemon.running` is true, or use `axon daemon restart`, which waits.
+
 `axon shutdown` leaves both login items registered, so they return at the next login or the next `axon start`. `axon daemon uninstall` stops both and removes their registrations, after which removing `Axon.app` is an ordinary delete.
 
 Developers bundling Axon into another product should use the managed lifecycle described in [Embedding Axon](embedding.md).
