@@ -240,8 +240,8 @@ fn unregistered_status_never_calls_the_install_in_use_safe_to_remove() {
             .map(PathBuf::from)
             .collect()
     };
-    assert_eq!(removable(&running.1), [unused.0.clone()]);
-    assert_eq!(removable(&link), [running.0.clone(), unused.0.clone()]);
+    assert_eq!(removable(&running.1), [unused.0.as_path()]);
+    assert_eq!(removable(&link), [running.0.as_path(), &unused.0]);
 
     // A daemon launched by hand from the install nothing else uses.
     let health = json!({"jsonrpc": "2.0", "id": "health", "result": {
