@@ -6,8 +6,8 @@
 
 /// The exit-code contract every Axon CLI honors.
 ///
-/// A consumer scripting a lifecycle depends on telling "you used this wrongly" apart from "it
-/// could not be done", so the meanings are stated once here rather than at each exit site.
+/// A script depends on telling "you used this wrongly", "it could not be done" and "the daemon says
+/// it did not succeed" apart, so the meanings are stated once here rather than at each exit site.
 pub mod exit_code {
     /// A lifecycle operation succeeded, or status successfully described any state — including a
     /// daemon that is not running.
@@ -16,6 +16,9 @@ pub mod exit_code {
     pub const FAILURE: i32 = 1;
     /// The command was used wrongly.
     pub const USAGE: i32 = 2;
+    /// The daemon answered, and its answer says that the action was not delivered or that the wait
+    /// did not succeed.
+    pub const UNSUCCESSFUL: i32 = 3;
 }
 
 /// Path fragments that mark a location as temporary or build-scoped.

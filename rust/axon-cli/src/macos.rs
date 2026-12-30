@@ -73,10 +73,12 @@ pub fn main() -> i32 {
         Some("shutdown") => shutdown(&socket, &Jobs::installed()),
         Some("version" | "--version") => Ok(VERSION.into()),
         Some("help" | "--help" | "-h") => Ok(usage()),
-        Some(verb) => forward::run(verb, rest, |line, timeout| {
+        Some(verb) => match forward::run(verb, rest, |line, timeout| {
             socket.send(line, timeout).map_err(|error| error.message)
-        })
-        .unwrap_or_else(|| Err(Failure::usage(format!("unknown command: {verb}")))),
+        }) {
+            Some(outcome) => return report("axon", outcome),
+            None => Err(Failure::usage(format!("unknown command: {verb}"))),
+        },
     };
     report("axon", outcome)
 }

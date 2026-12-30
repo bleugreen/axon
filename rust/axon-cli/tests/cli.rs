@@ -99,7 +99,7 @@ fn every_forwarder_sends_its_method_and_prints_the_answer() {
 }
 
 #[test]
-fn a_daemon_error_fails_look_and_is_printed_by_the_rest() {
+fn a_daemon_error_fails_every_verb_and_only_look_does_not_print_the_answer() {
     let answer =
         "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"error\":{\"code\":-1,\"message\":\"no such app\"}}\n";
     let (_, look) = against(&["look", "Nope"], answer);
@@ -108,8 +108,35 @@ fn a_daemon_error_fails_look_and_is_printed_by_the_rest() {
     assert!(look.stdout.is_empty());
 
     let (_, click) = against(&["click", TARGET], answer);
-    assert_eq!(click.status.code(), Some(0));
-    assert!(text(&click.stdout).contains("no such app"));
+    assert_eq!(click.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&click.stdout).unwrap(),
+        serde_json::from_str::<Value>(answer).unwrap()
+    );
+    assert_eq!(text(&click.stderr), "");
+}
+
+#[test]
+fn an_answer_that_reports_no_success_is_printed_and_exits_3() {
+    for (arguments, result) in [
+        (
+            &["click", TARGET][..],
+            json!({"success": false, "dispatchSuccess": false, "delivery": null}),
+        ),
+        (
+            &["wait_for_stability", "Notes"],
+            json!({"wait": {"success": false, "status": "timeout"}}),
+        ),
+    ] {
+        let answer = json!({"jsonrpc": "2.0", "id": "x", "result": result});
+        let (_, output) = against(arguments, &format!("{answer}\n"));
+        assert_eq!(output.status.code(), Some(3), "{arguments:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            answer
+        );
+        assert_eq!(text(&output.stderr), "");
+    }
 }
 
 #[test]
@@ -175,6 +202,25 @@ fn a_reader_that_leaves_early_ends_the_command_quietly() {
     drop(child.stdout.take());
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
+    assert_eq!(text(&output.stderr), "");
+
+    let listener = UnixListener::bind(root.path().join("d.sock")).unwrap();
+    let mut child = axon(AXON, root.path(), &["click", TARGET])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    stream
+        .write_all(b"{\"result\":{\"dispatchSuccess\":false}}\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(text(&output.stderr), "");
 }
 
