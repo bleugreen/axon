@@ -290,12 +290,6 @@ class TestAppHandle:
             app.text("hello")
             assert daemon.last("keyboard").params == {"app": "Safari", "text": "hello"}
 
-            app.drag("row:1", "row:4")
-            assert daemon.last("drag").params == {
-                "from": {"app": "Safari", "name": "row:1"},
-                "to": {"app": "Safari", "name": "row:4"},
-            }
-
             app.wait_for_value("field:Search", equals="axon", timeoutMs=1000)
             assert daemon.last("wait_for_value").params == {
                 "target": target,
@@ -311,6 +305,22 @@ class TestAppHandle:
 
             app.find({"role": "AXButton"})
             assert daemon.last("find").params == {"app": "Safari", "locator": {"role": "AXButton"}}
+        finally:
+            daemon.stop()
+
+    def test_drag_names_both_ends_and_is_refused_where_no_daemon_serves_it(self) -> None:
+        daemon, axon = connect_to(socket_health(), lambda _: {})
+        try:
+            app = axon.app("Safari")
+            with pytest.raises(AxonError, match='"drag" is not available on macos'):
+                app.drag("row:1", "row:4")
+
+            axon.raw.platform = None  # without a platform the client sends every call
+            app.drag("row:1", "row:4")
+            assert daemon.last("drag").params == {
+                "from": {"app": "Safari", "name": "row:1"},
+                "to": {"app": "Safari", "name": "row:4"},
+            }
         finally:
             daemon.stop()
 
