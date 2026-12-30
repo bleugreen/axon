@@ -9,21 +9,21 @@ SCHEMA_PRODUCT_VERSION: Final = "0.4.1"
 
 # Per-tool platform availability, keyed by socket method then by daemon facade.
 AVAILABILITY: Final[Mapping[str, Mapping[str, bool]]] = {
-    "capture_screen": {"linux": True, "mac": False, "swift": False, "windows": False},
-    "look": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "navigate": {"linux": False, "mac": True, "swift": True, "windows": False},
-    "windows": {"linux": False, "mac": True, "swift": True, "windows": False},
-    "tabs": {"linux": False, "mac": True, "swift": True, "windows": False},
-    "find": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "wait_for_value": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "wait_for_stability": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "permit": {"linux": False, "mac": True, "swift": True, "windows": False},
-    "click": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "type": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "keyboard": {"linux": True, "mac": True, "swift": True, "windows": True},
-    "scroll": {"linux": False, "mac": True, "swift": True, "windows": True},
-    "drag": {"linux": False, "mac": False, "swift": True, "windows": False},
-    "invoke": {"linux": True, "mac": True, "swift": True, "windows": True},
+    "capture_screen": {"linux": True, "mac": False, "windows": False},
+    "look": {"linux": True, "mac": True, "windows": True},
+    "navigate": {"linux": False, "mac": True, "windows": False},
+    "windows": {"linux": False, "mac": True, "windows": False},
+    "tabs": {"linux": False, "mac": True, "windows": False},
+    "find": {"linux": True, "mac": True, "windows": True},
+    "wait_for_value": {"linux": True, "mac": True, "windows": True},
+    "wait_for_stability": {"linux": True, "mac": True, "windows": True},
+    "permit": {"linux": False, "mac": True, "windows": False},
+    "click": {"linux": True, "mac": True, "windows": True},
+    "type": {"linux": True, "mac": True, "windows": True},
+    "keyboard": {"linux": True, "mac": True, "windows": True},
+    "scroll": {"linux": False, "mac": True, "windows": True},
+    "drag": {"linux": False, "mac": False, "windows": False},
+    "invoke": {"linux": True, "mac": True, "windows": True},
 }
 
 

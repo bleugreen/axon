@@ -7,91 +7,76 @@ export const availability = {
   "capture_screen": {
     "linux": true,
     "mac": false,
-    "swift": false,
     "windows": false
   },
   "look": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "navigate": {
     "linux": false,
     "mac": true,
-    "swift": true,
     "windows": false
   },
   "windows": {
     "linux": false,
     "mac": true,
-    "swift": true,
     "windows": false
   },
   "tabs": {
     "linux": false,
     "mac": true,
-    "swift": true,
     "windows": false
   },
   "find": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "wait_for_value": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "wait_for_stability": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "permit": {
     "linux": false,
     "mac": true,
-    "swift": true,
     "windows": false
   },
   "click": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "type": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "keyboard": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "scroll": {
     "linux": false,
     "mac": true,
-    "swift": true,
     "windows": true
   },
   "drag": {
     "linux": false,
     "mac": false,
-    "swift": true,
     "windows": false
   },
   "invoke": {
     "linux": true,
     "mac": true,
-    "swift": true,
     "windows": true
   }
 } as const;
