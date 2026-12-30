@@ -14,7 +14,7 @@
 # The nested menu shell (`Axon Menu.app`) must carry none at all. It is unprivileged by design: it
 # asks macOS for nothing, so nothing is ever recorded against it, and the daemon does every
 # privileged thing under its own identity. Gaining an entitlement is a privacy-boundary regression.
-# The CLI and its lifecycle helper are clients of the daemon in the same way.
+# The CLI is a client of the daemon in the same way.
 set -euo pipefail
 
 APP="${1:-dist/Axon.app}"
@@ -44,7 +44,7 @@ if [[ ! -d "$MENU" ]]; then
   printf '%s: missing nested Axon Menu.app\n' "$APP" >&2
   exit 1
 fi
-for UNPRIVILEGED in "$MENU" "$APP/Contents/Resources/bin/axon" "$APP/Contents/Resources/libexec/axon-lifecycle"; do
+for UNPRIVILEGED in "$MENU" "$APP/Contents/Resources/bin/axon"; do
   if ! /usr/bin/codesign --verify --strict "$UNPRIVILEGED" 2>/dev/null; then
     printf '%s: missing or not validly signed\n' "$UNPRIVILEGED" >&2
     exit 1

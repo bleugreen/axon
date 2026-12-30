@@ -1,19 +1,13 @@
 import Foundation
 
-/// A macOS `.app` bundle on disk, found from a path inside it.
+/// A macOS `.app` bundle on disk.
 ///
 /// Axon ships one bundle. It holds the Rust daemon at `Contents/MacOS/Axon`, the Rust CLI at
-/// `Contents/Resources/bin/axon` with its Swift lifecycle helper in `Contents/Resources/libexec`,
-/// and one nested app, the menu bar shell at
-/// `Contents/Library/Applications/Axon Menu.app`. More than one decision depends on finding one of
-/// these from another — the menu from the daemon, the CLI from the menu, and the identity
-/// `daemon install` registers — so the walks live here rather than once per caller.
+/// `Contents/Resources/bin/axon`, and one nested app, the menu bar shell at
+/// `Contents/Library/Applications/Axon Menu.app`. The menu finds the others from where it is, and the
+/// updater checks that a downloaded bundle has all three.
 public struct AppBundle: Equatable, Sendable {
-    /// The identifier of Axon's own daemon app bundle.
-    ///
-    /// Three modules assert this string independently — the CLI locating the running app, the app
-    /// declaring itself, and `DaemonProgram` deciding whose privacy grants a registration may
-    /// inherit — so it lives in one place rather than three that can drift apart.
+    /// The identifier of Axon's own daemon app bundle, which privacy grants are recorded against.
     public static let axonDaemonIdentifier = "com.bleugreen.axon"
 
     /// The relative path of the CLI inside the daemon bundle.
@@ -107,31 +101,14 @@ public struct AppBundle: Equatable, Sendable {
     /// bundle is keyed by that executable's absolute path.
     public let mainExecutablePath: String?
 
-    /// The innermost `.app` directory containing `path`, if there is one.
-    public static func enclosing(_ path: String, fileManager: FileManager = .default) -> AppBundle? {
-        var url = URL(fileURLWithPath: path).deletingLastPathComponent()
-        while url.path != "/" {
-            if url.pathExtension == "app" {
-                return AppBundle(existingBundleURL: url, fileManager: fileManager)
-            }
-            url.deleteLastPathComponent()
-        }
-        return nil
-    }
-
     /// The bundle at `bundleURL`, or nil when nothing there declares itself one.
     public init?(bundleURL: URL, fileManager: FileManager = .default) {
-        guard Self.infoDictionary(at: bundleURL.appendingPathComponent("Contents/Info.plist")) != nil else {
+        guard let info = Self.infoDictionary(at: bundleURL.appendingPathComponent("Contents/Info.plist")) else {
             return nil
         }
-        self.init(existingBundleURL: bundleURL, fileManager: fileManager)
-    }
-
-    private init(existingBundleURL bundleURL: URL, fileManager: FileManager) {
         path = bundleURL.path
-        let info = Self.infoDictionary(at: bundleURL.appendingPathComponent("Contents/Info.plist"))
-        identifier = info?["CFBundleIdentifier"] as? String
-        mainExecutablePath = (info?["CFBundleExecutable"] as? String)
+        identifier = info["CFBundleIdentifier"] as? String
+        mainExecutablePath = (info["CFBundleExecutable"] as? String)
             .map { bundleURL.appendingPathComponent("Contents/MacOS/\($0)").path }
             .flatMap { Self.isExecutableRegularFile(atPath: $0, fileManager: fileManager) ? $0 : nil }
     }

@@ -19,10 +19,8 @@ Axon-<version>-macos-aarch64.zip
         │               └── MacOS
         │                   └── AxonMenu
         └── Resources
-            ├── bin
-            │   └── axon              the Rust CLI (axon-cli), a client of the daemon
-            └── libexec
-                └── axon-lifecycle    the Swift helper the CLI runs to install and start the jobs
+            └── bin
+                └── axon              the Rust CLI (axon-cli), a client of the daemon
 ```
 
 The archive root is the application itself, so extracting it yields one `Axon.app` to drag into
@@ -37,13 +35,12 @@ covers everything inside.
 
 `scripts/check-app-layout` is the one definition of this shape. It requires the main executable to
 be the Rust daemon at the release version (it answers `version` itself and links no Swift runtime),
-the CLI to report the same version, to reach its helper through a link, and to link no framework that
+the CLI to report the same version, to work through a link, and to link no framework that
 raises a privacy prompt, the menu to carry its identifier and the version, no other
 nested app, nothing else in `Contents/MacOS`, and the entitlements below; with `--team` it also requires the
 designated requirement to be `com.bleugreen.axon` anchored to that Developer ID team, which is what
-the grants are recorded against, and the CLI and its helper to be signed by that team with the hardened
-runtime. Their signing identifiers are `axon` and `axon-lifecycle`, from their file names; no grant or
-update check depends on either.
+the grants are recorded against, and the CLI to be signed by that team with the hardened runtime. Its
+signing identifier is `axon`, from its file name; no grant or update check depends on it.
 
 The Homebrew cask installs the one app and links `Axon.app/Contents/Resources/bin/axon`.
 
@@ -84,7 +81,7 @@ make package-app
 
 `scripts/package-app` needs both toolchains. It builds the daemon and the CLI
 with `cargo build --release --locked -p axon-mac -p axon-cli` (for the same minimum macOS the bundle
-declares), then the Swift lifecycle helper and menu products with SwiftPM, and assembles them into the layout above. It
+declares), then the Swift menu with SwiftPM, and assembles them into the layout above. It
 writes:
 
 ```text
@@ -370,8 +367,8 @@ To develop against the default path instead, stop the installed daemon first wit
 `axon status` reports the endpoint and, through `daemon.provenance`, the executable serving it, so a
 surprising result is diagnosable.
 
-`daemon install` registers only a packaged `Axon.app`; run from a build directory, the CLI and
-its helper refuse and say so. To exercise the real lifecycle, package with `scripts/package-app` and install from the
+`daemon install` registers only a packaged `Axon.app`; run from a build directory, the CLI
+refuses and says so. To exercise the real lifecycle, package with `scripts/package-app` and install from the
 resulting bundle at a path that will outlive the session.
 
 Branch builds on the bench machines run under a separate identity, `dev.axon.mac-bench`, staged by

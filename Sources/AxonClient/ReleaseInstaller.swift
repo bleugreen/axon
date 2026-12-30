@@ -43,59 +43,20 @@ public enum InstallLayout: Equatable, Sendable {
     }
 }
 
-/// Which superseded install directories are safe to remove.
-///
-/// Every release before the stable-alias work left its own directory under `~/.local/lib/axon` and
-/// nothing ever removed one, so a CLI three releases old was still on disk and still serving MCP to
-/// whatever client held its absolute path. Pruning is the answer, and it is deliberately timid: it
-/// removes only directories Axon itself created, only after a newer one is proven to work, and
-/// never one anything still points at.
-public enum InstallPruning {
-    /// How many version directories survive: the current one and the one before it, so a bad
-    /// release can be rolled back to by hand.
-    public static let keepCount = 2
+/// What a finished child process left behind.
+public struct ProcessResult: Equatable, Sendable {
+    public let exitCode: Int32
+    public let output: String
+    public let error: String
 
-    /// Version directories under `root` that Axon itself installed, newest first.
-    ///
-    /// A directory qualifies only when it is version-shaped, carries Axon's completion marker, and
-    /// contains an `Axon.app`. That precondition stays strict on purpose: a hand-assembled layout
-    /// has no marker, and the caller here is deleting.
-    public static func completeInstalls(root: URL, fileManager: FileManager = .default) -> [URL] {
-        ((try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [])
-            .filter { InstallLayout.isVersionShaped($0) }
-            .map { root.appendingPathComponent($0, isDirectory: true) }
-            .filter { directory in
-                fileManager.fileExists(atPath: directory.appendingPathComponent(InstallLayout.markerName).path)
-                    && fileManager.fileExists(atPath: directory.appendingPathComponent("Axon.app").path)
-            }
-            .sorted { ReleaseUpdateChecker.isVersion($0.lastPathComponent, newerThan: $1.lastPathComponent) }
+    public init(exitCode: Int32, output: String = "", error: String = "") {
+        self.exitCode = exitCode
+        self.output = output
+        self.error = error
     }
 
-    /// Version directories under `root` that may be removed, oldest first.
-    ///
-    /// Anything holding a protected path — the live registration, the running bundle — is never a
-    /// candidate no matter how old it looks.
-    public static func superseded(
-        root: URL,
-        keeping keepCount: Int = InstallPruning.keepCount,
-        protecting protectedPaths: [String],
-        fileManager: FileManager = .default
-    ) -> [URL] {
-        completeInstalls(root: root, fileManager: fileManager)
-            .dropFirst(keepCount)
-            .filter { !$0.contains(anyOf: protectedPaths) }
-            .reversed()
-    }
-}
-
-private extension URL {
-    /// Whether any of `paths` is this directory or lives inside it.
-    func contains(anyOf paths: [String]) -> Bool {
-        let directory = standardizedFileURL.path
-        let prefix = directory + "/"
-        return paths
-            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
-            .contains { $0 == directory || $0.hasPrefix(prefix) }
+    public var combinedOutput: String {
+        [output, error].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 

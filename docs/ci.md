@@ -151,7 +151,6 @@ batch first.
       test -f "$ZIP"
       test -f "$ZIP.sha256"
       test -x "dist/Axon.app/Contents/Resources/bin/axon"
-      test -x "dist/Axon.app/Contents/Resources/libexec/axon-lifecycle"
       test -x "dist/Axon.app/Contents/MacOS/Axon"
       LISTING="$(unzip -l "$ZIP")"
       grep -q " Axon.app/" <<<"$LISTING"

@@ -1359,13 +1359,18 @@ the terminal. So it only talks to the daemon's socket, reads the launchd plists 
 runs `launchctl`, and it never depends on `axon-mac`, whose frameworks raise those
 prompts. `scripts/check-app-layout` refuses a CLI that links one of them.
 
-Installing and supervising the launchd jobs is still Swift, in
-`Sources/AxonLifecycle`, shipped as `Contents/Resources/libexec/axon-lifecycle`. The
-CLI execs it for `start`, `setup`, `daemon` and no verb at all. It must exec and not
-spawn: the updater runs `axon daemon install` as a launchd job, and the helper retires
-that job only when launchd's pid for it is its own. The CLI resolves links before it
-looks for the bundle around it, because macOS reports the link a program was started
-through.
+The same binary installs and supervises the launchd jobs. `src/macos/launchd.rs` renders
+the plists and runs `launchctl`, and `src/macos/supervision.rs` holds the transaction behind
+`daemon install`, the decisions behind `start`, and what an install cleans up. The updater
+runs `axon daemon install` as a launchd job, and the CLI removes that job's plist only when
+launchd's pid for it is its own. The plists are byte for byte what 0.4.1 wrote
+(`schema/fixtures/launchd`), except that accented paths keep the spelling on disk where
+Foundation decomposed them. The CLI resolves links before it looks for the bundle around it,
+because macOS reports the link a program was started through.
+
+Tests that run the real binary must stop short of changing a job. launchd knows a job by its
+label whatever home a test sets, so a test that got further would replace the Axon of whoever
+ran it. `scripts/test-macos-launchd` is the exception, and runs only on a discarded runner.
 
 The durable bglab-mac development identity is packaged by
 `scripts/package-macos-rust-bench` at `~/AxonBench/AxonMacDev.app`, with the
@@ -1591,14 +1596,14 @@ The macOS product is two processes. The daemon is `rust/axon-mac`, the outer
 `Axon.app`'s main executable and the only Axon process macOS grants anything to. The menu shell is
 `Axon Menu.app` (`Sources/AxonMenuApp`), nested at `Axon.app/Contents/Library/Applications`,
 signed with no entitlements and holding no TCC row. The shell links only `AxonClient`, the
-privacy-free half of the Swift code (socket client, health and contract models, bundle and launchd
-plumbing, the updater). Nothing that calls a privacy-gated API is reachable from it, which the
+privacy-free half of the Swift code (socket client, health and contract models, bundle lookup, the
+updater). Nothing that calls a privacy-gated API is reachable from it, which the
 package graph enforces and `Tests/AxonClientTests/PrivacyBoundaryTests.swift` checks by scanning
 the shell's sources for privileged imports, symbols, and protected-folder paths. Everything the
 shell shows or does that needs a grant is a request the daemon carries out under its own identity.
 
 Since 0.4.0 this is the shipping layout. `scripts/package-app` builds it, `scripts/check-app-layout`
-defines it, and `Sources/AxonClient/Supervision.swift` registers both jobs as one install
+defines it, and `rust/axon-cli` registers both jobs as one install
 transaction (see [Embedding Axon](embedding.md#two-jobs-on-macos)).
 
 ### Versioning
@@ -1655,12 +1660,17 @@ Each fixture is produced by the code path the daemon answers with
 consent service), and decoded and re-encoded by the shell's models
 (`Tests/AxonClientTests/ShellContractConformanceTests.swift`).
 
-### The shell's one process-spawning dependency
+### What the shell asks of the CLI
 
 To update, and for Use This Copy, the shell arms the one-shot `dev.axon.updater` job with exactly
 `<enclosing Axon.app>/Contents/Resources/bin/axon daemon install`. That is a path and two words, which
 is how the Rust CLI could take that path in 0.5.0 without the shell changing. Menus already installed
-call it too, so the path and the words have to keep working.
+call it too, so the path and the words have to keep working. That job is the only one the shell knows how
+to write (`Sources/AxonMenuApp/UpdateFinisher.swift`).
+
+To say when the login item points at another copy, the shell runs the same CLI's `status --json` and
+reads one field, `registration.path`. It does so as it starts and each time its menu opens, never with
+the two-second poll. If the CLI fails, the menu shows no warning and `menu.err.log` says why.
 
 The updater stays in the shell because it needs no grant. It anchors a downloaded bundle to the
 running code's Team ID and to the outer bundle's fixed identifier, `com.bleugreen.axon`, never to
@@ -1680,8 +1690,8 @@ the other, so neither inherits the other's attribution.
 
 | Job | Program | KeepAlive | Environment | Written by |
 | --- | --- | --- | --- | --- |
-| `dev.axon.daemon` | `Axon.app/Contents/MacOS/Axon`, no arguments | `true` | `AXON_SOCKET_PATH`, `AXON_DAEMON_MANAGED_BY_LAUNCHD=1` | `daemon install` (`LaunchAgentConfiguration`), with the menu as one `Supervision` transaction |
-| `dev.axon.menu` | `Axon.app/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu` | `{SuccessfulExit: false}` | `AXON_SOCKET_PATH` | `daemon install` (`LaunchAgentConfiguration.menu`), with the daemon |
+| `dev.axon.daemon` | `Axon.app/Contents/MacOS/Axon`, no arguments | `true` | `AXON_SOCKET_PATH`, `AXON_DAEMON_MANAGED_BY_LAUNCHD=1` | `daemon install`, with the menu as one transaction |
+| `dev.axon.menu` | `Axon.app/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu` | `{SuccessfulExit: false}` | `AXON_SOCKET_PATH` | `daemon install`, with the daemon |
 | `dev.axon.updater` | the bundle CLI, `daemon install` | `false` | `AXON_SOCKET_PATH` | the menu, for an update or Use This Copy; the finisher removes its own plist |
 
 All three are Aqua, Interactive, `RunAtLoad`, and log to `~/Library/Logs/Axon/<daemon|menu|updater>.{out,err}.log`.

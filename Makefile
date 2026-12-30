@@ -40,10 +40,10 @@ serve:
 	cd rust && AXON_SOCKET_PATH=$${AXON_SOCKET_PATH:-/tmp/axon-dev.sock} cargo run -p axon-mac -- serve
 
 uninstall-daemon:
-	$(SWIFT) run axon-lifecycle daemon uninstall
+	$(AXON) daemon uninstall
 
 restart-daemon:
-	$(SWIFT) run axon-lifecycle daemon restart
+	$(AXON) daemon restart
 
 shutdown:
 	$(AXON) shutdown

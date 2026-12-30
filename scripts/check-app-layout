@@ -5,15 +5,15 @@
 #
 #   Contents/MacOS/Axon                          the Rust daemon (axon-mac), the bundle's main
 #                                                executable and only TCC subject
-#   Contents/Resources/bin/axon                  the Rust CLI, whose `mcp` execs the daemon's facade
-#   Contents/Resources/libexec/axon-lifecycle    the Swift helper the CLI execs to install and start
+#   Contents/Resources/bin/axon                  the Rust CLI, which registers the jobs and whose
+#                                                `mcp` execs the daemon's facade
 #   Contents/Library/Applications/Axon Menu.app  the unprivileged menu shell, the only nested app
 #
 # With --team, also requires the outer bundle's designated requirement to be Axon's identifier
 # anchored to that Developer ID team: the requirement TCC grants are recorded against, so a
-# release that changed it would re-prompt every user, and the CLI and its helper to be signed by that
-# team under the hardened runtime, which notarization demands of every executable. Used by the release job (after stapling)
-# and the self-hosted package smoke test, so both check one definition of the shape.
+# release that changed it would re-prompt every user, and the CLI to be signed by that team under the
+# hardened runtime, which notarization demands of every executable. Used by the release job (after
+# stapling) and the self-hosted package smoke test, so both check one definition of the shape.
 set -euo pipefail
 
 APP="${1:?usage: check-app-layout <Axon.app> <version> [--team TEAMID]}"
@@ -77,15 +77,15 @@ if [[ -x "$CLI" ]]; then
   # CLI shipped.
   LINKED="$(/usr/bin/otool -L "$CLI" | grep -Eo 'libswiftCore|(ApplicationServices|CoreGraphics|ScreenCaptureKit|CoreServices|AppKit|Carbon|Vision)\.framework' | sort -u | tr '\n' ' ' || true)"
   [[ -z "$LINKED" ]] || fail "bundled CLI links $LINKED"
-  # A bare `daemon` names no action, so it changes nothing, and only the helper words this refusal.
-  # Run through a link, because that is how an installed CLI is reached.
+  # A bare `daemon` names no action, so it changes nothing. Run through a link, because
+  # that is how an installed CLI is reached.
   LINK_DIR="$(mktemp -d -t axon-layout)"
   ln -s "$(cd "$(dirname "$CLI")" && pwd)/axon" "$LINK_DIR/axon"
-  HANDOFF_STATUS=0
-  HANDOFF="$("$LINK_DIR/axon" daemon 2>&1)" || HANDOFF_STATUS=$?
+  REFUSAL_STATUS=0
+  REFUSAL="$("$LINK_DIR/axon" daemon 2>&1)" || REFUSAL_STATUS=$?
   rm -rf "$LINK_DIR"
-  [[ "$HANDOFF_STATUS" == 2 && "$HANDOFF" == "axon: daemon requires install, uninstall, or restart" ]] \
-    || fail "bundled CLI did not hand \`daemon\` to Contents/Resources/libexec/axon-lifecycle: exit $HANDOFF_STATUS, '$HANDOFF'"
+  [[ "$REFUSAL_STATUS" == 2 && "$REFUSAL" == "axon: daemon requires install, uninstall, or restart" ]] \
+    || fail "bundled CLI did not refuse a bare \`daemon\`: exit $REFUSAL_STATUS, '$REFUSAL'"
 else
   fail "Contents/Resources/bin/axon is missing or not executable"
 fi
@@ -110,6 +110,9 @@ NESTED_EXTRA="$(find "$APP/Contents/Library/Applications" -mindepth 1 -maxdepth 
 EXTRA="$(find "$APP/Contents/MacOS" -mindepth 1 ! -name Axon -print)"
 [[ -z "$EXTRA" ]] || fail "unexpected files in Contents/MacOS: $EXTRA"
 
+# The CLI does all of its own work. A program here would be one it no longer starts.
+[[ ! -e "$APP/Contents/Resources/libexec" ]] || fail "unexpected Contents/Resources/libexec"
+
 if [[ -n "$TEAM" ]]; then
   REQUIREMENT="$(/usr/bin/codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
   # The team clause ends the requirement codesign prints, so it is matched as a suffix: a prefix
@@ -118,13 +121,11 @@ if [[ -n "$TEAM" ]]; then
     || [[ "$REQUIREMENT" != *"certificate leaf[subject.OU] = $TEAM" && "$REQUIREMENT" != *"certificate leaf[subject.OU] = \"$TEAM\"" ]]; then
     fail "designated requirement is '${REQUIREMENT:-<none>}', expected Axon's identifier anchored to team $TEAM"
   fi
-  for executable in bin/axon libexec/axon-lifecycle; do
-    SIGNATURE="$(/usr/bin/codesign -d --verbose=4 "$APP/Contents/Resources/$executable" 2>&1 || true)"
-    IDENTIFIER="$(sed -n 's/^Identifier=//p' <<<"$SIGNATURE")"
-    [[ "$IDENTIFIER" == "$(basename "$executable")" ]] || fail "$executable is signed as '${IDENTIFIER:-<none>}'"
-    grep -q "^Authority=Developer ID Application: .*($TEAM)$" <<<"$SIGNATURE" || fail "$executable is not signed with team $TEAM's Developer ID"
-    grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$SIGNATURE" || fail "$executable is not signed with the hardened runtime"
-  done
+  SIGNATURE="$(/usr/bin/codesign -d --verbose=4 "$CLI" 2>&1 || true)"
+  IDENTIFIER="$(sed -n 's/^Identifier=//p' <<<"$SIGNATURE")"
+  [[ "$IDENTIFIER" == axon ]] || fail "bundled CLI is signed as '${IDENTIFIER:-<none>}'"
+  grep -q "^Authority=Developer ID Application: .*($TEAM)$" <<<"$SIGNATURE" || fail "bundled CLI is not signed with team $TEAM's Developer ID"
+  grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$SIGNATURE" || fail "bundled CLI is not signed with the hardened runtime"
 fi
 
 "$(dirname "${BASH_SOURCE[0]}")/check-app-entitlements" "$APP" || failures=$((failures + 1))

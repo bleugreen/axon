@@ -1,8 +1,7 @@
 import Foundation
 
-// What the daemon answers a `health` request with, and the registration read from its plist. This
-// mirrors the parts of `rust/axon-core/src/health.rs` that the menu and the lifecycle helper read;
-// the Rust CLI alone composes the published status document.
+// What the daemon answers a `health` request with: the parts of `rust/axon-core/src/health.rs` that the
+// menu reads. The Rust CLI alone composes the published status document.
 
 public struct DaemonProvenance: Codable, Equatable, Sendable {
     public var backend: String
@@ -24,50 +23,10 @@ public enum HealthPlatform: String, Codable, Equatable, Sendable {
     case linux
 }
 
-/// The platform-native mechanism that starts the daemon at login.
-public enum RegistrationMechanism: String, Codable, Equatable, Sendable {
-    case launchd
-    case scheduledTask
-    case systemdUser
-}
-
 /// The permission gates Axon reports on macOS.
 public enum HealthPermission {
     public static let accessibility = "accessibility"
     public static let screenRecording = "screenRecording"
-}
-
-public struct RegistrationHealth: Codable, Equatable, Sendable {
-    public var registered: Bool
-    public var mechanism: RegistrationMechanism
-    public var path: String?
-    public var reason: String?
-    public var detail: String?
-
-    public init(
-        registered: Bool,
-        mechanism: RegistrationMechanism,
-        path: String? = nil,
-        reason: String? = nil,
-        detail: String? = nil
-    ) {
-        self.registered = registered
-        self.mechanism = mechanism
-        self.path = path
-        self.reason = reason
-        self.detail = detail
-    }
-
-    public static func absent(mechanism: RegistrationMechanism = .launchd) -> RegistrationHealth {
-        RegistrationHealth(registered: false, mechanism: mechanism, reason: "not-registered")
-    }
-
-    public static func present(
-        mechanism: RegistrationMechanism = .launchd,
-        path: String
-    ) -> RegistrationHealth {
-        RegistrationHealth(registered: true, mechanism: mechanism, path: path)
-    }
 }
 
 public struct SessionHealth: Codable, Equatable, Sendable {

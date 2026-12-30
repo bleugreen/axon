@@ -18,8 +18,8 @@ jobs:
       cancel-in-progress: false
     timeout-minutes: 30
     env:
-      # The two labels `LaunchAgentConfiguration` registers an installed Axon by, in
-      # `Sources/AxonClient/LaunchAgentManager.swift`: the Rust daemon (the bundle's main
+      # The two labels `axon daemon install` registers an installed Axon by, in
+      # `rust/axon-cli/src/macos/launchd.rs`: the Rust daemon (the bundle's main
       # executable) and the menu-bar shell. Named here because the parking and restore steps ask
       # launchd directly whether each is loaded, which is the one fact they need and no Axon
       # subcommand reports for a job that is booted out.
@@ -105,7 +105,7 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "found this desktop as: $AXON_LAUNCH_AGENT_LABEL loaded=$daemon_was_loaded, $AXON_MENU_AGENT_LABEL loaded=$menu_was_loaded"
 
-          # The labels above are this workflow's copy of `LaunchAgentConfiguration`'s, and nothing
+          # The labels above are this workflow's copy of the CLI's own, and nothing
           # makes the two agree. Drift would fail in the worst way available: `launchctl print`
           # would report the desktop's job as not loaded, `shutdown` would boot it out under the
           # CLI's own label regardless, and the restore would then leave the machine stopped on
@@ -116,13 +116,13 @@ jobs:
           registration="$("$cli" status --json)"
           if printf '%s' "$registration" | jq -e '.registration.registered' >/dev/null \
             && [ ! -e "$HOME/Library/LaunchAgents/$AXON_LAUNCH_AGENT_LABEL.plist" ]; then
-            echo "::error::the CLI reports a LaunchAgent registration, but none exists at ~/Library/LaunchAgents/$AXON_LAUNCH_AGENT_LABEL.plist; AXON_LAUNCH_AGENT_LABEL has drifted from LaunchAgentConfiguration and this job cannot address this desktop's agent"
+            echo "::error::the CLI reports a LaunchAgent registration, but none exists at ~/Library/LaunchAgents/$AXON_LAUNCH_AGENT_LABEL.plist; AXON_LAUNCH_AGENT_LABEL has drifted from the CLI and this job cannot address this desktop's agent"
             exit 1
           fi
           unknown_jobs="$(printf '%s' "$registration" | jq -r --arg daemon "$AXON_LAUNCH_AGENT_LABEL" --arg menu "$AXON_MENU_AGENT_LABEL" \
             '[.registration.jobs[]?.label | select(. != $daemon and . != $menu)] | join(" ")')"
           if [ -n "$unknown_jobs" ]; then
-            echo "::error::the CLI supervises job(s) $unknown_jobs that this workflow does not name; AXON_LAUNCH_AGENT_LABEL or AXON_MENU_AGENT_LABEL has drifted from LaunchAgentConfiguration and this job cannot record or restore them"
+            echo "::error::the CLI supervises job(s) $unknown_jobs that this workflow does not name; AXON_LAUNCH_AGENT_LABEL or AXON_MENU_AGENT_LABEL has drifted from the CLI and this job cannot record or restore them"
             exit 1
           fi
 

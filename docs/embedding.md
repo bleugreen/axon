@@ -181,7 +181,8 @@ without checking first.
 
 ### Two jobs on macOS
 
-On macOS an install is two launchd jobs managed as one unit by `Sources/AxonClient/Supervision.swift`:
+On macOS an install is two launchd jobs managed as one unit by the CLI
+(`rust/axon-cli/src/macos/supervision.rs`):
 the daemon, and the menu bar app that presents it. They are separate jobs so that each is its own
 responsible process and neither inherits the other's privacy attribution, and every verb acts on
 both.
@@ -232,8 +233,8 @@ copies the binary anywhere. Which executable of that install it names depends on
 on macOS the answer is decided by the operating system's privacy model rather than by convenience.
 
 On macOS the release ships one `Axon.app`. Its main executable, `Contents/MacOS/Axon`, is the
-daemon, built from `rust/axon-mac`. The CLI at `Contents/Resources/bin/axon` is only a client of
-it and hands `daemon install` to a helper in `Contents/Resources/libexec`, and the menu is nested at `Contents/Library/Applications`. **`daemon install`
+daemon, built from `rust/axon-mac`. The CLI at `Contents/Resources/bin/axon` is a client of
+it that also registers it, and the menu is nested at `Contents/Library/Applications`. **`daemon install`
 registers the main executable**, argument-less, beside the menu. macOS attributes a privacy grant —
 Accessibility, Screen Recording — to a bundle identity only for that bundle's *main* executable;
 anything else, including a helper binary under `Contents/Resources`, is recorded against its

@@ -1,11 +1,14 @@
-//! What only the macOS CLI knows: the daemon's socket, its launchd jobs, and the other two programs
-//! in Axon.app that it hands a command to.
+//! What only the macOS CLI knows: the daemon's socket, its launchd jobs, and the daemon's MCP facade.
+
+mod launchd;
+mod supervision;
 
 use axon_cli::{Failure, forward, print, report, status};
 use axon_core::{
-    DaemonReport, HealthPlatform, HealthReport, JobState, NotRunningHealth, PermissionState,
-    RegistrationHealth, RegistrationMechanism, SessionHealth, health::reason,
+    DaemonReport, HealthPlatform, HealthReport, NotRunningHealth, PermissionState, SessionHealth,
+    exit_code, health::reason,
 };
+use launchd::Jobs;
 use serde_json::{Value, json};
 use std::{
     cmp::Ordering,
@@ -21,13 +24,9 @@ use std::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DAEMON_LABEL: &str = "dev.axon.daemon";
-const MENU_LABEL: &str = "dev.axon.menu";
 const BUNDLE_IDENTIFIER: &str = "com.bleugreen.axon";
 const ACCESSIBILITY: &str = "accessibility";
 const SCREEN_RECORDING: &str = "screenRecording";
-/// The Swift program that owns installing and supervising the launchd jobs, inside Axon.app.
-const LIFECYCLE_HELPER: &str = "Contents/Resources/libexec/axon-lifecycle";
 /// How long `status` waits for a daemon that accepted the connection. The first permission query
 /// against a newly installed executable has been measured at several seconds.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,7 +42,13 @@ pub fn main() -> i32 {
     let rest = arguments.get(1..).unwrap_or_default();
     let socket = Socket::from_environment();
     let outcome = match verb {
-        None | Some("start" | "setup" | "bootstrap" | "daemon") => Err(lifecycle(&raw)),
+        // These say what they are doing as they go, so nothing is left to print.
+        None | Some("start" | "setup" | "bootstrap" | "daemon") => {
+            return match supervision::run(verb, rest, &socket) {
+                Ok(()) => exit_code::SUCCESS,
+                Err(failure) => report("axon", Err::<String, _>(failure)),
+            };
+        }
         Some("mcp") => Err(mcp(&raw)),
         Some("status") => status::run(
             rest,
@@ -115,27 +120,6 @@ commands:
 }
 
 // MARK: Handing the process over
-
-/// Becomes the lifecycle helper, which reads the same arguments.
-///
-/// Exec, not spawn: an update runs `axon daemon install` as a launchd job, and the helper retires
-/// that job only when launchd's pid for it is its own.
-fn lifecycle(arguments: &[OsString]) -> Failure {
-    let executable = match resolved_executable() {
-        Ok(executable) => executable,
-        Err(failure) => return failure,
-    };
-    let helper = enclosing_app(&executable).map(|app| app.join(LIFECYCLE_HELPER));
-    match helper.filter(|helper| is_executable_file(helper)) {
-        Some(helper) => replace_process(&helper, arguments),
-        None => Failure::failed(format!(
-            "starting and installing Axon needs a helper that ships inside Axon.app, and there is none \
-             around this CLI ({}). Run Axon.app/Contents/Resources/bin/axon; from a source checkout, run \
-             `swift run axon-lifecycle` with the same arguments.",
-            executable.display()
-        )),
-    }
-}
 
 /// Becomes the daemon's MCP facade, the main executable of the Axon.app around this CLI. Only
 /// Axon's own bundle will do: another one's main executable is some other program.
@@ -257,92 +241,15 @@ impl Socket {
     }
 }
 
-// MARK: launchd
-
-/// `launchctl` with these arguments: its exit code, stdout and stderr.
-type Launchctl = Box<dyn Fn(&[&str]) -> io::Result<(i32, String)>>;
-
-/// The daemon and menu jobs as they are registered on disk, whichever copy of Axon is asking.
-struct Jobs {
-    agents: PathBuf,
-    domain: String,
-    launchctl: Launchctl,
-}
-
-impl Jobs {
-    fn installed() -> Self {
-        Self {
-            agents: home().join("Library/LaunchAgents"),
-            domain: format!("gui/{}", user_id()),
-            launchctl: Box::new(|arguments| {
-                let output = Command::new("/bin/launchctl").args(arguments).output()?;
-                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                text.push_str(&String::from_utf8_lossy(&output.stderr));
-                Ok((output.status.code().unwrap_or(-1), text))
-            }),
-        }
-    }
-
-    /// The program a job's plist runs, or `None` without a readable plist.
-    fn program(&self, label: &str) -> Option<String> {
-        let plist = plist::Value::from_file(self.agents.join(format!("{label}.plist"))).ok()?;
-        let arguments = plist.as_dictionary()?.get("ProgramArguments")?;
-        Some(arguments.as_array()?.first()?.as_string()?.to_owned())
-    }
-
-    fn state(&self, label: &str) -> JobState {
-        let printed = (self.launchctl)(&["print", &format!("{}/{label}", self.domain)])
-            .ok()
-            .filter(|(code, _)| *code == 0);
-        JobState {
-            label: label.into(),
-            loaded: printed.is_some(),
-            process_id: printed.and_then(|(_, text)| {
-                text.lines()
-                    .find_map(|line| line.trim().strip_prefix("pid = "))
-                    .and_then(|pid| pid.trim().parse().ok())
-            }),
-            path: self.program(label),
-        }
-    }
-
-    /// The registration is the daemon's; the menu appears only among the jobs.
-    fn registration(&self) -> RegistrationHealth {
-        let mechanism = RegistrationMechanism::Launchd;
-        let mut registration = match self.program(DAEMON_LABEL) {
-            Some(path) => RegistrationHealth::present(mechanism, path),
-            None => RegistrationHealth::absent(mechanism),
-        };
-        registration.jobs = Some(vec![self.state(DAEMON_LABEL), self.state(MENU_LABEL)]);
-        registration
-    }
-
-    /// Unloads both jobs and leaves both plists. The menu goes first so that it never shows a daemon
-    /// going away.
-    fn unload(&self) -> Result<(), Failure> {
-        for label in [MENU_LABEL, DAEMON_LABEL] {
-            let (code, text) = (self.launchctl)(&["bootout", &format!("{}/{label}", self.domain)])
-                .map_err(|error| Failure::failed(format!("could not run launchctl: {error}")))?;
-            let missing =
-                text.contains("No such process") || text.contains("Could not find service");
-            if code != 0 && !missing {
-                return Err(Failure::failed(format!(
-                    "launchctl bootout {label} failed with exit code {code}: {}",
-                    text.trim()
-                )));
-            }
-        }
-        Ok(())
-    }
-}
+// MARK: The user
 
 fn user_id() -> libc::uid_t {
     // SAFETY: getuid takes nothing and cannot fail.
     unsafe { libc::getuid() }
 }
 
-/// The user's home as Foundation's `NSHomeDirectory` finds it, because the lifecycle helper writes
-/// the plists there: from the user record, ignoring `HOME`.
+/// The user's home as Foundation's `NSHomeDirectory` finds it, because every release has kept
+/// its plists there: from the user record, ignoring `HOME`.
 fn home() -> PathBuf {
     if let Some(fixed) = env::var_os("CFFIXED_USER_HOME") {
         return fixed.into();
@@ -419,7 +326,7 @@ fn current(socket: &Socket, jobs: &Jobs) -> HealthReport {
 /// it between the two.
 fn shutdown(socket: &Socket, jobs: &Jobs) -> Result<String, Failure> {
     let running = current(socket, jobs).daemon.process_id;
-    jobs.unload()?;
+    jobs.unload_all()?;
     // Whatever still answers is a daemon launchd does not own.
     let _ = socket.call("shutdown", Duration::from_secs(2));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -501,23 +408,33 @@ fn install_root() -> PathBuf {
     home().join(".local/lib/axon")
 }
 
-/// The complete installs under `root` that hold none of the `in_use` programs, newest first.
-/// `install.sh` writes the marker last, so a directory without one is not a finished install of
-/// Axon's.
+/// The finished installs under `root` that hold none of the `in_use` programs, newest first.
 fn orphans(root: &Path, in_use: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found = finished_installs(root);
+    found.retain(|path| !in_use.iter().any(|program| is_inside(program, path)));
+    found
+}
+
+/// The installs of Axon's under `root`, newest first.
+fn finished_installs(root: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| is_version(&entry.file_name().to_string_lossy()))
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.join(".axon-install-complete").exists() && path.join("Axon.app").exists()
-        })
-        .filter(|path| !in_use.iter().any(|program| is_inside(program, path)))
+        .filter(|path| is_finished_install(path))
         .collect();
     found.sort_by(|left, right| newest_first(left, right));
     found
+}
+
+/// `install.sh` and the updater write the marker only into a whole install, so a directory without one
+/// is unfinished or not Axon's.
+fn is_finished_install(directory: &Path) -> bool {
+    let name = directory.file_name().unwrap_or_default().to_string_lossy();
+    is_version(&name)
+        && directory.join(".axon-install-complete").exists()
+        && directory.join("Axon.app").exists()
 }
 
 /// Whether `path` is in `directory`, by its spelling with `..` resolved or by where links lead. Either
@@ -566,7 +483,8 @@ fn newest_first(left: &Path, right: &Path) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axon_core::exit_code;
+    use axon_core::JobState;
+    use launchd::{DAEMON_LABEL, MENU_LABEL};
     use std::{cell::RefCell, os::unix::net::UnixListener, rc::Rc};
 
     struct Fixture {
@@ -592,6 +510,7 @@ mod tests {
             let calls = Rc::clone(&self.calls);
             Jobs {
                 agents: self.root.path().into(),
+                logs: self.root.path().join("logs"),
                 domain: "gui/501".into(),
                 launchctl: Box::new(move |arguments| {
                     if arguments[0] == "bootout" {

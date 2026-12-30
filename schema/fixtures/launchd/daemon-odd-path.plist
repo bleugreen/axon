@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AXON_DAEMON_MANAGED_BY_LAUNCHD</key>
+		<string>1</string>
+		<key>AXON_SOCKET_PATH</key>
+		<string>/tmp/axon.sock</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>dev.axon.daemon</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/axon/R&amp;D &lt;new&gt; "q" 'é' 100%/Axon.app/Contents/MacOS/Axon</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/axon/Library/Logs/Axon/daemon.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/axon/Library/Logs/Axon/daemon.out.log</string>
+</dict>
+</plist>
