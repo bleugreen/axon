@@ -220,7 +220,13 @@ fn answer(
     if BufReader::new(stream.try_clone()?).read_line(&mut line)? == 0 {
         return Ok(());
     }
-    let (response, stop) = dispatch(line.trim(), router, consent, endpoint);
+    let (response, stop) = dispatch(
+        line.trim(),
+        router,
+        consent,
+        accessibility::permit,
+        endpoint,
+    );
     write_response(&mut stream, &response)?;
     if stop {
         stopping.store(true, Ordering::Release);
@@ -322,6 +328,7 @@ fn dispatch(
     line: &str,
     router: &mpsc::Sender<RouterRequest>,
     consent: &ConsentService,
+    permit: impl FnOnce() -> axon_core::PermitResult,
     endpoint: &std::path::Path,
 ) -> (Value, bool) {
     let request = match parse_request(line) {
@@ -336,10 +343,7 @@ fn dispatch(
         // the same reason `health` is: the backend worker is serialized and may be owned by a
         // wait for a minute, and `automation.request` blocks for as long as a consent dialog is
         // on screen. Neither touches backend state; the consent ledger has its own lock.
-        "permit" => (
-            reply(id, no_params(&request).map(|_| accessibility::permit())),
-            false,
-        ),
+        "permit" => (reply(id, no_params(&request).map(|_| permit())), false),
         "automation.status" => (
             reply(id, no_params(&request).map(|_| consent.status())),
             false,
@@ -636,6 +640,7 @@ mod tests {
             &request,
             &router,
             &no_browsers(),
+            no_prompt,
             std::path::Path::new("/tmp/test.sock"),
         );
 
@@ -669,6 +674,30 @@ mod tests {
         ConsentService::new(Box::new(NoBrowsers))
     }
 
+    fn no_prompt() -> axon_core::PermitResult {
+        panic!("this request must not show the Accessibility prompt")
+    }
+
+    #[test]
+    fn a_minimal_permit_call_prompts_and_answers() {
+        let (router, _receiver) = mpsc::channel();
+        let response = mcp_response(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"permit","arguments":{}}}),
+            |rpc| {
+                let prompt = || axon_core::PermitResult {
+                    accessibility: axon_core::AccessibilityTrust::Trusted,
+                    prompted: true,
+                };
+                let endpoint = std::path::Path::new("/tmp/test.sock");
+                Ok(dispatch(rpc, &router, &no_browsers(), prompt, endpoint)
+                    .0
+                    .to_string())
+            },
+        );
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert_eq!(response["result"]["structuredContent"]["prompted"], true);
+    }
+
     fn call(method: &str, params: Value, router: &mpsc::Sender<RouterRequest>) -> Value {
         let request = serde_json::to_string(&JsonRpcRequest::new(
             Some(JsonRpcId::Integer(1)),
@@ -680,6 +709,7 @@ mod tests {
             &request,
             router,
             &no_browsers(),
+            no_prompt,
             std::path::Path::new("/tmp/test.sock"),
         )
         .0

@@ -8,11 +8,12 @@ use axon_core::{
 };
 use serde_json::Value;
 
-/// Tools the daemon answers before its router, so no router test can reach them.
+/// Tools the daemon answers before its router. Each has its own test of a minimal call through the
+/// daemon's dispatch.
 const ANSWERED_BEFORE_THE_ROUTER: &[(ToolBackend, &str)] = &[
-    // Shows the system's Accessibility prompt. `axon-mac/src/socket.rs` tests its dispatch.
+    // Shows the Accessibility prompt: `a_minimal_permit_call_prompts_and_answers`.
     (ToolBackend::Mac, "permit"),
-    // Needs the desktop portal's consent. `axon-linux/src/socket.rs` tests it with a fake capture.
+    // Waits on the desktop portal: `a_minimal_capture_screen_call_is_dispatched_and_answers`.
     (ToolBackend::Linux, "capture_screen"),
 ];
 

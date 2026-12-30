@@ -48,7 +48,7 @@ pub fn path() -> io::Result<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn dispatch_shared(
+pub(crate) fn dispatch_shared(
     line: &str,
     router: &Arc<Mutex<Router<LinuxBackend>>>,
     reported: &[CapabilityInfo],
