@@ -46,7 +46,7 @@ pub fn main() -> i32 {
         None | Some("start" | "setup" | "bootstrap" | "daemon") => {
             return match supervision::run(verb, rest, &socket) {
                 Ok(()) => exit_code::SUCCESS,
-                Err(failure) => report("axon", Err(failure)),
+                Err(failure) => report("axon", Err::<String, _>(failure)),
             };
         }
         Some("mcp") => Err(mcp(&raw)),
