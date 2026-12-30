@@ -1,0 +1,313 @@
+"""axn/319 bench on bgsrv-mac: when the Rust command line installs Axon, does an updating 0.4.1 user keep a
+working daemon and every permission, and is there a way back?
+
+    python3 bench.py check <files>   reads and unpacks only; changes no install and no job
+    python3 bench.py go <files>      the whole run; always restores what was there
+
+<files> holds update-bench (0.4.1's installer and update finisher, as axn/302 and axn/318 used it) and
+Axon-<version>-macos-aarch64.zip with its .sha256, of a version higher than 0.4.1. Run from a checkout of the
+commit under test, over ssh as the console user: a sandboxed executor cannot load launchd jobs. Calculator must
+be closed. Needs the network, because the rollback runs the published installer.
+
+Touches: ~/.local/lib/axon, ~/.local/bin/axon, the dev.axon.daemon / .menu / .updater jobs and plists, a
+temporary dev.axon.bench302.probe job, Calculator, and ~/AxonBench/u319. Everything in the first group is saved
+before it is changed and compared after it is put back. The privacy database and log are read, never written;
+their rows stay in ~/AxonBench/u319/private.
+"""
+import importlib.util, os, pathlib, re, shutil, sys, time
+
+REPO = pathlib.Path(__file__).resolve().parents[4]
+spec = importlib.util.spec_from_file_location("axn318", REPO / "scripts/macos-toolkit-acceptance/live/axn318/bench.py")
+earlier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(earlier)
+b = earlier.b
+b.BENCH = earlier.BENCH = BENCH = b.HOME / "AxonBench/u319"
+ROOT, LINK = b.HOME / ".local/lib/axon", b.HOME / ".local/bin/axon"
+MARKER = ".axon-install-complete"
+OLDEST = ROOT / "0.0.1"  # a finished install the bench adds, so that there is one for the update to prune
+JOBS = (b.DAEMON, b.MENU)
+
+
+def plist_of(label):
+    return b.AGENTS / f"{label}.plist"
+
+
+def plists():
+    return {label: plist_of(label).read_text() if plist_of(label).exists() else None for label in JOBS}
+
+
+def state():
+    """Everything of Axon's that launchd, the disk and the process table hold, to show there is one of each."""
+    listed = b.sh("/bin/launchctl", "print", b.DOMAIN)[1]
+    running = b.sh("/bin/ps", "-axo", "command=")[1].splitlines()
+    return {
+        "loaded": sorted(set(re.findall(r"\bdev\.axon\.[\w.]+", listed)) - {b.UPDATER}),
+        "plists": sorted(path.name for path in b.AGENTS.glob("dev.axon.*")),
+        "daemons": [line for line in running if line.endswith("Axon.app/Contents/MacOS/Axon")],
+        "menus": [line for line in running if line.endswith("/Contents/MacOS/AxonMenu")],
+    }
+
+
+def one_of_each(app, now):
+    return (now["loaded"] == sorted(JOBS) and now["plists"] == sorted(f"{label}.plist" for label in JOBS)
+            and now["daemons"] == [str(b.main_of(app))] and len(now["menus"]) == 1 and now["menus"][0].startswith(f"{app}/"))
+
+
+def settled(app, expected_main, step, before, name):
+    """Serving with its grants, one of everything, no dialog, and the same privacy rows as at the start."""
+    b.serving(app, expected_main, f"{step}-serving")
+    now = state()
+    b.verdict(f"{step}-one-of-each", one_of_each(app, now), **now)
+    dialogs = b.alerts()
+    b.verdict(f"{step}-no-dialog", not any(dialogs.values()), dialogs=dialogs)
+    earlier.grants(f"{step}-grants-unchanged", before, b.tcc(name))
+
+
+def preconditions(files):
+    d, m = b.job(b.DAEMON), b.job(b.MENU)
+    program = pathlib.Path(d.get("program") or "/nowhere")
+    published = program.parents[2] if len(program.parents) > 2 else program
+    zips, harness = list(files.glob("Axon-*-macos-aarch64.zip")), files / "update-bench"
+    facts = {"app": published}
+    checks = {
+        "publishedMain": program.exists() and b.sha(program) == b.PUBLISHED_MAIN,
+        "versionedInstall": published == ROOT / "0.4.1/Axon.app" and (ROOT / "0.4.1" / MARKER).exists(),
+        "jobsRunning": d.get("state") == m.get("state") == "running",
+        "oneOfEach": one_of_each(published, state()),
+        "noLeftoverJobs": not any(b.job(label) for label in (b.UPDATER, b.PROBE, b.EYES)),
+        "noLiveLane": b.sh("/usr/bin/pgrep", "-f", "Runner.Worker")[0] == 1,
+        "calculatorClosed": not earlier.running("Calculator"),
+        "noDialogOpen": not any(b.alerts().values()),
+        "freshFolder": not (BENCH / "backup").exists() and not OLDEST.exists(),
+        "linkIsALink": LINK.is_symlink() or not LINK.exists(),
+        "oneArchive": len(zips) == 1,
+    }
+    verify = layout = ""
+    signed = {}
+    if len(zips) == 1:
+        archive = facts["zip"] = zips[0]
+        checks["archiveChecksum"] = b.sha(archive) == pathlib.Path(f"{archive}.sha256").read_text().split()[0]
+        candidate = facts["candidate"] = BENCH / "candidate/Axon.app"
+        shutil.rmtree(candidate.parent, ignore_errors=True)
+        b.sh("/usr/bin/ditto", "-x", "-k", archive, candidate.parent)
+        facts["version"], facts["main"] = b.version_of(candidate), b.sha(b.main_of(candidate))
+        checks["higherVersion"] = [int(n) for n in facts["version"].split(".")] > [0, 4, 1]
+        checks["notInstalledYet"] = not (ROOT / facts["version"]).exists()
+        code, layout = b.sh(REPO / "scripts/check-app-layout", candidate, facts["version"], "--team", earlier.TEAM)
+        checks["releaseLayout"] = code == 0
+        code, verify = b.sh(harness, "verify", archive, facts["version"])
+        checks["publishedInstallerAcceptsArchive"] = code == 0
+        # The harness is v0.4.1's code: that tag's installer still knows the editor, which this branch's does not.
+        checks["harnessIsThePublishedInstaller"] = (
+            "linked AxonClient 0.4.1" in verify and "Axon Editor.app" in b.sh("/usr/bin/strings", "-a", harness)[1])
+        signed = {"update-bench": earlier.signature(harness), "candidate CLI": earlier.signature(b.cli_of(candidate))}
+        s = signed["candidate CLI"]
+        checks["harnessSignedByTeam"] = signed["update-bench"]["team"] == earlier.TEAM
+        checks["cliSignedHardenedNotEntitled"] = (s["identifier"] == "axon" and s["team"] == earlier.TEAM
+                                                  and "runtime" in (s["flags"] or "") and not s["entitled"])
+    ok = b.verdict("0-preconditions", all(checks.values()), checks=checks, facts={k: str(v) for k, v in facts.items()},
+                   installs=sorted(p.name for p in ROOT.iterdir()) if ROOT.exists() else [], signatures=signed,
+                   harness=verify.splitlines(), layout=layout.splitlines(), state=state())
+    return facts if ok else None
+
+
+# ------------------------------------------------------------------------------------- saving and putting back
+
+def save():
+    """All of it, because installing a third version deletes the oldest: the 0.4.1 folder alone is not enough."""
+    backup = BENCH / "backup"
+    b.sh("/usr/bin/ditto", ROOT, backup / "root")
+    for label in JOBS:
+        shutil.copy2(plist_of(label), backup)
+    link = os.readlink(LINK) if LINK.is_symlink() else None
+    same, diff = b.sh("/usr/bin/diff", "-r", ROOT, backup / "root")
+    ok = same == 0 and all((backup / plist_of(label).name).read_bytes() == plist_of(label).read_bytes() for label in JOBS)
+    return b.verdict("0-backup", ok, diff=diff[:300], link=link, installs=sorted(p.name for p in ROOT.iterdir())), link
+
+
+def restore(facts, link):
+    """The folder, the link and both plists as they were, loaded by launchd and not by either installer."""
+    b.require_jobs()
+    b.quit_calculator()
+    backup, removed = BENCH / "backup", BENCH / "removed"
+    for label in (b.PROBE, b.UPDATER, b.MENU, b.DAEMON):
+        if b.job(label):
+            b.bootout(label)
+    b.wait_for(lambda: not b.answering() and not any(b.job(label) for label in JOBS), 20)
+    removed.mkdir(exist_ok=True)
+    if ROOT.exists():
+        shutil.move(str(ROOT), str(removed / f"root-{int(time.time())}"))
+    if plist_of(b.UPDATER).exists():
+        shutil.move(str(plist_of(b.UPDATER)), str(removed / plist_of(b.UPDATER).name))
+    copied = b.sh("/usr/bin/ditto", backup / "root", ROOT)
+    if LINK.is_symlink():
+        LINK.unlink()
+    if link is not None:
+        LINK.symlink_to(link)
+    loaded = {}
+    for label in JOBS:
+        shutil.copy2(backup / plist_of(label).name, plist_of(label))
+        loaded[label] = b.sh("/bin/launchctl", "bootstrap", b.DOMAIN, plist_of(label))
+        if label == b.DAEMON:
+            b.wait_for(b.answering, 30)
+    if any(code for code, _ in loaded.values()) or not b.wait_for(lambda: b.job(b.MENU).get("pid") and b.answering(), 30):
+        b.say("9-restore-fallback", install=b.sh(b.cli_of(facts["app"]), "daemon", "install"))
+    b.rest(5)
+    same, diff = b.sh("/usr/bin/diff", "-r", backup / "root", ROOT)
+    b.verdict("9-identical-to-backup", same == 0 and (os.readlink(LINK) if LINK.is_symlink() else None) == link and all(
+        (backup / plist_of(label).name).read_bytes() == plist_of(label).read_bytes() for label in JOBS),
+        copied=copied, loaded=loaded, diff=diff[:300], link=link)
+
+
+# ------------------------------------------------------------------------------------- the three steps
+
+def update(files, facts, app, original):
+    """0.4.1's installer places the build and arms its finisher. Whatever runs `daemon install` after that is launchd's."""
+    (OLDEST / "Axon.app").mkdir(parents=True)
+    (OLDEST / MARKER).write_text("0.0.1\n")
+    before = {label: b.job(label).get("pid") for label in JOBS}
+    log = b.HOME / "Library/Logs/Axon/updater.out.log"
+    logged = log.stat().st_size if log.exists() else 0
+    code, out = b.sh(files / "update-bench", "install", facts["zip"], facts["version"], facts["app"], b.SOCK)
+    if not b.verdict("1-installer-accepted", code == 0, output=out.splitlines()):
+        return False
+    sightings, end, plist = [], time.time() + 60, plist_of(b.UPDATER)
+    while time.time() < end:
+        seen = earlier.updater_seen()
+        if seen and seen not in sightings:
+            sightings.append(seen)
+        if not seen and not plist.exists() and b.job(b.MENU).get("pid") not in (None, before[b.MENU]) and b.answering():
+            break
+        time.sleep(0.02)
+    finished = b.job(b.UPDATER)
+    with log.open("rb") as stream:
+        stream.seek(logged)
+        printed = stream.read().decode(errors="replace").splitlines()
+    cli = str(b.cli_of(app))
+    ran = [s for s in sightings if s["process"].split(None, 2)[2:] == [f"{cli} daemon install"]]
+    b.verdict("1-launchd-ran-the-rust-install", bool(ran) and all(
+        s["launchdProgram"] == cli and s["process"].split()[:2] == [s["launchdPid"], "1"] for s in ran)
+        and finished.get("last exit code") == "0" and not plist.exists() and any(l.startswith("daemon ready (pid ") for l in printed),
+        sightings=sightings, jobAfterwards=finished, plistLeft=plist.exists(), log=printed)
+    now = plists()
+    old, new = str(facts["app"]), str(app)
+    b.verdict("1-only-the-path-changed", all(now[label] == original[label].replace(old, new) != original[label] for label in JOBS), plists=now)
+    kept = sorted(p.name for p in ROOT.iterdir() if (p / MARKER).exists())
+    b.verdict("1-pruned-to-two", kept == sorted(["0.4.1", facts["version"]]) and b.sha(b.main_of(facts["app"])) == b.PUBLISHED_MAIN, kept=kept)
+    b.verdict("1-link-follows", not LINK.is_symlink() or os.readlink(LINK) == cli, link=os.readlink(LINK) if LINK.is_symlink() else None)
+    return b.job(b.DAEMON).get("program") == str(b.main_of(app))
+
+
+def menu_says_where_the_login_item_points(version):
+    """The menu asks the CLI. Silence proves nothing, so it is also shown a plist that points elsewhere."""
+    items, seen = b.read_menu()
+    text = " | ".join(items)
+    b.verdict("1-menu-has-no-warning", f"Daemon {version}: ready" in text and "Login item" not in text, items=items, **seen)
+    path = plist_of(b.DAEMON)
+    real = path.read_bytes()
+    try:
+        path.write_bytes(re.sub(rb"<string>[^<]*/Contents/MacOS/Axon</string>", b"<string>/nowhere/Axon.app/Contents/MacOS/Axon</string>", real))
+        items = b.wait_for(lambda: (i := b.read_menu()[0]) and "Login item points at /nowhere" in " | ".join(i) and i, 20)
+        b.verdict("1-menu-warns-when-it-should", bool(items), items=items or b.menu_state()[0])
+    finally:
+        path.write_bytes(real)
+    items = b.wait_for(lambda: (i := b.read_menu()[0]) and "Login item" not in " | ".join(i) and i, 20)
+    b.verdict("1-menu-warning-clears", bool(items), items=items or b.menu_state()[0])
+
+
+def uninstall_and_install(app):
+    cli, installed = b.cli_of(app), plists()
+    pids = lambda: [b.job(label).get("pid") for label in JOBS]
+    out = b.sh(cli, "daemon", "uninstall")
+    b.wait_for(lambda: not state()["daemons"] and not state()["menus"], 10)
+    now = state()
+    b.verdict("2-uninstall", out[0] == 0 and not any(now.values()) and not b.answering(), output=out, **now)
+    out = b.sh(cli, "daemon", "install")
+    b.wait_for(lambda: None not in pids(), 20)
+    b.verdict("2-install", out[0] == 0 and plists() == installed, output=(out[0], out[1].splitlines()))
+    was = pids()
+    out = b.sh(cli, "daemon", "restart")
+    b.wait_for(lambda: None not in pids(), 20)
+    b.verdict("2-restart", out[0] == 0 and None not in pids() and not set(was) & set(pids()), output=out, before=was, after=pids())
+    out = b.sh(cli, "shutdown")
+    b.verdict("2-shutdown", out[0] == 0 and not any(b.job(label) for label in JOBS) and plists() == installed, output=out)
+    out = b.sh(cli, "start")
+    b.wait_for(lambda: None not in pids(), 20)
+    b.verdict("2-start", out[0] == 0 and str(app) in out[1] and None not in pids() and b.answering(), output=out)
+    was = pids()
+    out = b.sh(cli)
+    b.verdict("2-setup", out[0] == 0 and "Daemon: running" in out[1] and "Accessibility: granted" in out[1] and was == pids(), output=out)
+
+
+def roll_back(facts):
+    """What a person would do: the published installer, pinned to 0.4.1, over what the Rust CLI registered."""
+    published = facts["app"]
+    # Out of the way, so that the installer downloads the release instead of finding it already here.
+    (BENCH / "removed").mkdir(exist_ok=True)
+    shutil.move(str(published.parent), str(BENCH / "removed/0.4.1"))
+    script = BENCH / "install.sh"
+    fetched = b.sh("/usr/bin/curl", "-fsSL", "-o", script, "https://axn.dev/install.sh")
+    # No Homebrew on this PATH: a stale cask receipt on this Mac would make the installer stop before it starts.
+    env = {"HOME": str(b.HOME), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "AXON_VERSION": "0.4.1", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+    code, out = b.sh("/bin/sh", script, timeout=600, env=env) if fetched[0] == 0 else fetched
+    b.wait_for(lambda: b.job(b.MENU).get("pid") and b.answering(), 30)
+    b.verdict("3-installer", code == 0 and "installed successfully" in out, output=out.splitlines()[-25:],
+              installerSha256=b.sha(script) if script.exists() else None, sameAsThisCheckout=script.exists()
+              and script.read_bytes() == (REPO / "site/public/install.sh").read_bytes())
+    same, diff = b.sh("/usr/bin/diff", "-r", BENCH / "backup/root/0.4.1", published.parent)
+    b.verdict("3-published-bytes", same == 0, diff=diff[:300])
+    now = plists()
+    b.verdict("3-plists-name-only-0.4.1", all(now[label] and facts["version"] not in now[label] and str(published) in now[label] for label in JOBS), plists=now)
+    b.verdict("3-link", LINK.is_symlink() and os.readlink(LINK) == str(b.cli_of(published)), link=os.readlink(LINK) if LINK.is_symlink() else None)
+
+
+def privacy_log(start, end):
+    """No request macOS logged may name the command line, whether launchd, the menu or this script ran it."""
+    b.read_log("candidate", start, end)
+    lines = (BENCH / "private/tcc-log-candidate.ndjson").read_text().splitlines()
+    naming = [line for line in lines if "Resources/bin/axon" in line]
+    b.verdict("2-no-privacy-request-names-the-cli", any("com.bleugreen.axon" in line for line in lines) and not naming,
+              lines=len(lines), naming=[line[:600] for line in naming[:5]])
+
+
+def main(mode, files):
+    files = pathlib.Path(files).resolve()
+    BENCH.mkdir(parents=True, exist_ok=True)
+    facts = preconditions(files)
+    if not facts or mode != "go" or not b.can_load_jobs():
+        print("nothing was changed", flush=True)
+        return b.finish()
+    saved, link = save()
+    if not saved:
+        print("the backup is not identical; nothing was changed", flush=True)
+        return b.finish()
+    app, original, before = ROOT / facts["version"] / "Axon.app", plists(), b.tcc("tcc-before")
+    menu_log = b.HOME / "Library/Logs/Axon/menu.err.log"
+    logged = menu_log.stat().st_size if menu_log.exists() else 0
+    try:
+        start = time.strftime("%Y-%m-%d %H:%M:%S")
+        if update(files, facts, app, original):
+            settled(app, facts["main"], "1", before, "tcc-updated")
+            menu_says_where_the_login_item_points(facts["version"])
+            uninstall_and_install(app)
+            settled(app, facts["main"], "2", before, "tcc-reinstalled")
+            time.sleep(3)
+            privacy_log(start, time.strftime("%Y-%m-%d %H:%M:%S"))
+            with menu_log.open("rb") as stream:
+                stream.seek(logged)
+                complaints = [l for l in stream.read().decode(errors="replace").splitlines() if "registration" in l]
+            b.verdict("2-menu-could-always-ask", not complaints, complaints=complaints)
+            roll_back(facts)
+            settled(facts["app"], b.PUBLISHED_MAIN, "3", before, "tcc-rolled-back")
+    except Exception as e:
+        b.verdict("run-error", False, error=repr(e))
+    finally:
+        restore(facts, link)
+    settled(facts["app"], b.PUBLISHED_MAIN, "9", before, "tcc-after")
+    return b.finish()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("check", "go"):
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1], sys.argv[2]))
