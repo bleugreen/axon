@@ -6,7 +6,6 @@
       "availability" : {
         "linux" : true,
         "mac" : false,
-        "swift" : false,
         "windows" : false
       },
       "description" : "Capture the user-authorized desktop ScreenCast source. The selected source is not associated with any application.",
@@ -29,7 +28,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Observe Axon's current surface: no app lists apps, app captures state, a semantic target pages children, and since returns a change check. On macOS the observation also carries app.menuBars: the menu bar, whose items are named menu/<menu>/<item>, and the application's status items. An observation whose note is no-windows means the application is running with no window open; its menu bars are still there, so open a window by invoking a menu item such as menu/file/new before acting.",
@@ -136,7 +134,6 @@
       "availability" : {
         "linux" : false,
         "mac" : true,
-        "swift" : true,
         "windows" : false
       },
       "description" : "Navigate the active tab of a supported browser through its application scripting dictionary and verify the URL by read-back once the tab settles.",
@@ -166,7 +163,6 @@
       "availability" : {
         "linux" : false,
         "mac" : true,
-        "swift" : true,
         "windows" : false
       },
       "description" : "Enumerate browser windows authoritatively through the supported app's scripting dictionary and cross-check them against AX when available.",
@@ -191,7 +187,6 @@
       "availability" : {
         "linux" : false,
         "mac" : true,
-        "swift" : true,
         "windows" : false
       },
       "description" : "Enumerate browser tabs authoritatively through the supported app's scripting dictionary.",
@@ -220,7 +215,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Resolve an AX locator against a fresh app snapshot.",
@@ -251,7 +245,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.",
@@ -318,7 +311,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Poll full app observations until the accessibility surface remains unchanged for a stability window or changes from its initial state; timeout returns the final observation.",
@@ -363,7 +355,6 @@
       "availability" : {
         "linux" : false,
         "mac" : true,
-        "swift" : true,
         "windows" : false
       },
       "description" : "Ask macOS to show the Accessibility permission prompt for the running Axon daemon identity.",
@@ -382,7 +373,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Click an app-scoped semantic element name, explicit point, or text location.",
@@ -631,7 +621,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Fill a writable field by setting AXValue directly on a target, avoiding focus and keystroke timing races.",
@@ -686,7 +675,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Post keyboard input for shortcuts, special keys, or raw text when field-level type is not the right intent.",
@@ -733,7 +721,6 @@
       "availability" : {
         "linux" : false,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result.",
@@ -993,7 +980,6 @@
       "availability" : {
         "linux" : false,
         "mac" : false,
-        "swift" : true,
         "windows" : false
       },
       "description" : "Drag from one semantic name, explicit point, or text location to another. Pointer dispatch and verified semantic outcome are reported separately.",
@@ -1474,7 +1460,6 @@
       "availability" : {
         "linux" : true,
         "mac" : true,
-        "swift" : true,
         "windows" : true
       },
       "description" : "Invoke a named accessibility action on an app-scoped semantic element name.",

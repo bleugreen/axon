@@ -3,10 +3,9 @@ import Foundation
 
 /// The command line's translation from argv into the wire parameters the daemon's router reads.
 ///
-/// This lives beside `ToolSurfaceSpec` rather than inside `AxonCLI` because the two halves describe
-/// one surface: the spec states what a tool's parameters are, and this states how a command line
-/// spells them. Keeping the mapping in the library is also the only way it can be held to that
-/// contract by a test. The router validates params at the wire and rejects a malformed object, but
+/// `rust/axon-tool-surface` states what a tool's parameters are, and this states how a command line
+/// spells them. It lives here rather than inside `AxonCLI` because keeping the mapping in the library
+/// is the only way it can be held to that contract by a test. The router validates params at the wire and rejects a malformed object, but
 /// nothing observes what the CLI actually packs, so a divergence between the two is invisible to
 /// every MCP-side and router-side test — which is how the semantic-names cutover left `look`,
 /// `invoke`, and `type` sending a bare string where the router requires an `{app,name}` object.

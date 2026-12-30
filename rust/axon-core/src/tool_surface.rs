@@ -6,12 +6,11 @@ use std::sync::OnceLock;
 const ARTIFACT_JSON: &str = include_str!("../../../schema/tool-surface-v1.json");
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
-const BACKENDS: &[&str] = &["swift", "mac", "windows", "linux"];
+const BACKENDS: &[&str] = &["mac", "windows", "linux"];
 const TOOLS_CALL_PROTOCOL_PARAMS: &[&str] = &["_meta"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolBackend {
-    Swift,
     Mac,
     Windows,
     Linux,
@@ -28,7 +27,6 @@ fn internal(message: &str) -> JsonRpcError {
 impl ToolBackend {
     fn key(self) -> &'static str {
         match self {
-            Self::Swift => "swift",
             Self::Mac => "mac",
             Self::Windows => "windows",
             Self::Linux => "linux",
@@ -82,7 +80,7 @@ fn parse_artifact(source: &str) -> Result<Value, String> {
             .ok_or_else(|| format!("{path}.availability must be an object"))?;
         if availability.len() != BACKENDS.len() {
             return Err(format!(
-                "{path}.availability must contain exactly swift, mac, windows, and linux"
+                "{path}.availability must contain exactly mac, windows, and linux"
             ));
         }
         for backend in BACKENDS {
@@ -588,7 +586,7 @@ mod tests {
                 "description": "Test tool",
                 "socketMethod": "test",
                 "availability": {
-                    "swift": true, "mac": true, "windows": false, "linux": false
+                    "mac": true, "windows": false, "linux": false
                 },
                 "inputSchema": schema
             }]
@@ -655,12 +653,7 @@ mod tests {
                 "invoke",
             ]
         );
-        for backend in [
-            ToolBackend::Swift,
-            ToolBackend::Mac,
-            ToolBackend::Windows,
-            ToolBackend::Linux,
-        ] {
+        for backend in [ToolBackend::Mac, ToolBackend::Windows, ToolBackend::Linux] {
             let names = names(backend);
             for socket_rpc in ["health", "shutdown"] {
                 assert!(!names.contains(&socket_rpc.to_string()), "{socket_rpc}");
@@ -677,7 +670,7 @@ mod tests {
             validate_tool_arguments(ToolBackend::Linux, "capture_screen", json!({"app":"Notes"}))
                 .is_err()
         );
-        for backend in [ToolBackend::Swift, ToolBackend::Mac, ToolBackend::Windows] {
+        for backend in [ToolBackend::Mac, ToolBackend::Windows] {
             assert!(validate_tool_arguments(backend, "capture_screen", json!({})).is_err());
         }
         let value = validate_tool_arguments(ToolBackend::Linux, "look", json!({})).unwrap();
@@ -907,6 +900,9 @@ mod tests {
             .unwrap()
             .remove("linux");
         cases.push(incomplete);
+        let mut unknown_backend = valid.clone();
+        unknown_backend["tools"][0]["availability"]["swift"] = json!(true);
+        cases.push(unknown_backend);
         let mut non_boolean = valid.clone();
         non_boolean["tools"][0]["availability"]["linux"] = json!("false");
         cases.push(non_boolean);

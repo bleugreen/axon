@@ -89,10 +89,12 @@ dist/Axon-0.4.0-macos-aarch64.zip.sha256
 ```
 
 The version comes from the repository-root `VERSION` file. `Sources/AxonClient/AxonVersion.swift`,
-the Rust workspace package in `rust/Cargo.toml`, `sdk/ts/package.json`,
+the Rust workspace package in `rust/Cargo.toml`, the product crates' entries in `rust/Cargo.lock`,
+`sdk/ts/package.json`,
 `sdk/python/pyproject.toml`, and the `productVersion` in `schema/tool-surface-v1.json` are derived
 copies, and every product crate, `axon-mac` included, must inherit the workspace version rather than
-pin its own. After editing `VERSION`, run `./scripts/check-version --write` to synchronize them.
+pin its own. After editing `VERSION`, run `./scripts/check-version --write` to synchronize them,
+then `./scripts/check-tool-surface --write` to regenerate the SDK clients, which carry it too.
 Archives are named with the version and the target so a consumer pinning a release can name the
 artifact it wants; see [Embedding Axon](embedding.md).
 
@@ -150,7 +152,7 @@ daemon build, then verifies the
 result twice with `scripts/check-app-layout --team JBS95V8M7P`: once on the stapled bundle and once
 on the bundle extracted from the archive users download. The test workflow's package smoke step runs
 the same script without `--team`, and `scripts/check-tool-surface` runs in CI so the generated
-`schema/tool-surface-v1.json` cannot drift from `ToolSurfaceSpec.swift`.
+`schema/tool-surface-v1.json` cannot drift from `rust/axon-tool-surface`.
 
 ### The Windows and Linux daemons
 

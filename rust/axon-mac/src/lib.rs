@@ -506,8 +506,8 @@ impl<
         self
     }
 
-    /// One browser verb. The parameter errors are worded as Swift's `ToolParamDecoder` words them,
-    /// and every other refusal comes from the service already in its wire shape.
+    /// One browser verb. `schema/fixtures/browser` pins the wording of the parameter errors, and
+    /// every other refusal comes from the service already in its wire shape.
     fn browser_verb(
         &mut self,
         method: &str,

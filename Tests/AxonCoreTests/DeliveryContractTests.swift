@@ -14,19 +14,6 @@ private let foreground = DeliveryCandidate(rung: .foreground, capability: .globa
     #expect(throws: JSONRPCError.self) {
         try DeliveryPolicy.validated("whateverItTakes")
     }
-
-    let decoder = ToolParamDecoder(toolName: "click", params: ["target": .string("s1:2")])
-    #expect(try decoder.deliveryPolicy() == .backgroundOnly)
-}
-
-@Test func deliveryPolicyIsAcceptedByEveryMutatingToolAndNoOthers() {
-    #expect(ToolSurfaceSpec.mutatingToolNames == ["click", "type", "keyboard", "scroll", "drag", "invoke"])
-    for name in ToolSurfaceSpec.mutatingToolNames {
-        let parameter = ToolSurfaceSpec.tool(named: name)?.params.first { $0.name == "deliveryPolicy" }
-        #expect(parameter?.required == false)
-        #expect(parameter?.defaultValue == .string("backgroundOnly"))
-    }
-    #expect(ToolSurfaceSpec.tool(named: "look")?.params.contains { $0.name == "deliveryPolicy" } == false)
 }
 
 @Test func plannerTakesTheLowestRungThePolicyAndRuntimeAllow() {

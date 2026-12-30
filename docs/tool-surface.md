@@ -99,11 +99,10 @@ For platform-specific limits, see [Cross-platform support](cross-platform.md).
 
 ## Protocol reference
 
-The Swift-owned contract in `Sources/AxonCore/ToolSurfaceSpec.swift` is exported as the
-versioned `schema/tool-surface-v1.json` artifact. The MCP facades (the Swift CLI on macOS, the
-Rust binaries on Windows and Linux) consume that single ordered contract with its explicit
-platform availability; runtime health remains the authority for whether an advertised operation is
-currently usable. Run
+The tools are declared in Rust, in `rust/axon-tool-surface/src/tools.rs`, and exported as the
+versioned `schema/tool-surface-v1.json` artifact. Each platform's daemon binary is its own MCP
+facade: it embeds that single ordered contract and lists only the tools its platform serves.
+Runtime health remains the authority for whether an advertised operation is currently usable. Run
 `scripts/check-tool-surface` to detect generated-artifact drift, or pass `--write` to regenerate it.
 
 The artifact has a second consumer: the client SDKs under `sdk/`, whose per-tool method signatures

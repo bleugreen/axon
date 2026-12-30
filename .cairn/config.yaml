@@ -10,9 +10,8 @@
 #   - bgsrv-mac is never used for Rust: macOS Local Network privacy blocks cargo
 #     from reaching the crate mirror in its ~/.cargo/config.toml, so the macOS
 #     checks name a machine rather than `os: macos`.
-#   - There is no swift check yet: no fleet Mac but the operator's desktop has a
-#     full Swift toolchain, so test.yml's `swift` job stays on GitHub Actions.
-#     docs/ci.md holds the definition to restore once bginf-studio has one.
+#   - There is no swift check yet, so test.yml's `swift` job stays on GitHub
+#     Actions. docs/ci.md holds the definition to restore on bginf-studio.
 #   - rust-linux needs Xvfb, xdpyinfo and Tesseract; only
 #     bginf-halo (Fedora, formerly enrolled as "fedora") has them, executors
 #     cannot apt-get install, and no toolchain selector can name them.
@@ -30,7 +29,9 @@ checks:
       - scripts/check-version
       - Sources/AxonClient/AxonVersion.swift
       - rust/Cargo.toml
+      - rust/Cargo.lock
       - rust/axon-core/Cargo.toml
+      - rust/axon-tool-surface/Cargo.toml
       - rust/axon-mac/Cargo.toml
       - rust/axon-win/Cargo.toml
       - rust/axon-linux/Cargo.toml
@@ -152,14 +153,19 @@ checks:
       cd rust
       rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
-      cargo test -p axon-core
+      ../scripts/check-tool-surface
+      cargo test --locked -p axon-core -p axon-tool-surface
       cargo fmt --all -- --check
-      cargo clippy --workspace --all-targets -- -D warnings
+      cargo clippy --locked --workspace --all-targets -- -D warnings
     when: review
     policy: advisory
     impact:
       - rust/**
       - rust-toolchain.toml
+      - schema/**
+      - scripts/check-tool-surface
+      - Sources/AxonCLI/ToolUsage.generated.swift
+      - docs/tool-surface.md
     executor:
       name: bgsrv-ub
     verdictPlatforms: [linux]

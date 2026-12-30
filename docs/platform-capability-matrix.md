@@ -4,7 +4,7 @@ This is the contributor-facing census for the public v1 tool surface. [Cross-pla
 
 ## Methodology
 
-The source of truth for static advertisement is `Sources/AxonCore/ToolSurfaceSpec.swift`; `scripts/check-tool-surface --write` is the only supported way to regenerate `schema/tool-surface-v1.json`. **Implemented** means a facade has at least one real route. **Partial** means that route is advertised, while unsupported target forms, parameters, delivery rungs, permissions, or sessions refuse explicitly. **Not implemented** means the facade does not advertise the tool; a direct socket request must still return JSON-RPC `-32004` with capability-unavailable / not-implemented data rather than dispatching natively.
+The source of truth for static advertisement is `rust/axon-tool-surface/src/tools.rs`; `scripts/check-tool-surface --write` is the only supported way to regenerate `schema/tool-surface-v1.json`. **Implemented** means a facade has at least one real route. **Partial** means that route is advertised, while unsupported target forms, parameters, delivery rungs, permissions, or sessions refuse explicitly. **Not implemented** means the facade does not advertise the tool; a direct socket request must still return JSON-RPC `-32004` with capability-unavailable / not-implemented data rather than dispatching natively.
 
 Static availability is not a claim that every runtime environment works. Permissions and session facts belong in `health-v1` and delivery refusals. A valid but deliberately declined delivery rung is a successful structured refusal; malformed input is `-32602`; a statically absent capability is `-32004`. This keeps schema evidence, source evidence, refusal evidence, and live session evidence distinct.
 
@@ -13,7 +13,7 @@ Static availability is not a claim that every runtime environment works. Permiss
 - **I/A**: implemented and advertised. **P/A**: partial and advertised. **N/—**: not implemented and not advertised.
 - **M**, **W**, and **L** are the platform routers/backends: `rust/axon-{mac,win,linux}/src/lib.rs` and `platform.rs`. Shared contracts live in `rust/axon-core/src/{backend,delivery,health,tool_surface}.rs`. Since 0.4.0 `axon-mac` is the only macOS daemon; the Swift daemon it replaced was deleted.
 - For every **N/—** cell, the platform router's excluded-tool test is refusal evidence: direct socket bypass returns `-32004`, reason `not-implemented`, and performs zero backend dispatch.
-- Advertisement is the artifact's per-facade `availability` flag (`mac`, `windows`, `linux`). On macOS the MCP facade is the Swift CLI, which lists every tool in the artifact with those flags, so a tool whose `mac` flag is false is still callable there and is refused by the daemon. The artifact also still carries a `swift` flag for the deleted Swift daemon; it describes no running implementation.
+- Advertisement is the artifact's per-facade `availability` flag (`mac`, `windows`, `linux`). Each daemon binary is its own MCP facade, macOS included, where `axon mcp` runs the daemon's. A facade lists only the tools whose flag for its platform is true, and answers `tools/call` for any other with `-32602`.
 - For **P/A**, router/backend tests establish explicit refusal before unsafe native dispatch. Delivery restrictions use stable delivery reasons such as `wayland-restricted`, `no-graphical-session`, or target/session-specific unavailability. The detailed live and hermetic evidence ledger is [Cross-platform internals](cross-platform-internals.md).
 
 ## Exhaustive 15 × 3 census
@@ -33,7 +33,7 @@ Static availability is not a claim that every runtime environment works. Permiss
 | `type` (`type`) | **I/A M** AXValue | **I/A W** UIA ValuePattern | **I/A L** AT-SPI EditableText |
 | `keyboard` (`keyboard`) | **P/A M** unmodified text and keys to a named application at the `application` rung (`CGEventPostToPid`); chords and unaimed input only at the foreground HID tap; static US-ANSI key codes [P-M-KEY] | **P/A W** bounded foreground/global-input ladder; interactive-session and target proof required [P-W-KEY] | **P/A L** measured X11/toolkit ladder; Chromium and multi-window limits; all Wayland/XWayland refused [P-L-INPUT] |
 | `scroll` (`scroll`) | **P/A M** zero delta is AXScrollToVisible; any delta is a pixel wheel burst at the HID tap under `foregroundPermitted`, refused by mechanism under `backgroundOnly` [P-M-SCROLL] | **P/A W** a delta is UIA ScrollPattern on the element or its nearest scrollable ancestor, verified by position readback; zero delta is ScrollItemPattern, unverified; semantic targets only [P-W-SCROLL] | **N/— L** AT-SPI has no portable delta-scroll operation [N-L] |
-| `drag` (`drag`) | **N/— M** an accepted degradation of the 0.4.0 flip: the CLI and SDKs keep the verb, and the daemon refuses it with `PointerDrag` [N-M] | **N/— W** [N-W] | **N/— L** [N-L] |
+| `drag` (`drag`) | **N/— M** an accepted degradation of the 0.4.0 flip: the CLI and SDKs keep the verb; the SDKs refuse it before calling, and the daemon refuses it with `PointerDrag` [N-M] | **N/— W** [N-W] | **N/— L** [N-L] |
 | `invoke` (`invoke`) | **I/A M** named AX action | **P/A W** UIA InvokePattern only [P-W-INVOKE] | **I/A L** named AT-SPI action |
 
 Beyond the tool rows, health reports `observeChanges` unusable with `not-implemented` on every Rust backend, macOS included, even with every grant held. The capability names an Accessibility event observer: on the Swift daemon (0.3.x and earlier) it was the `AXObserver` stream the daemon used internally, and 0.3.6 reported it usable. No Rust backend has one, and nothing in Axon's own surface depends on it: `look(since:)` compares a fresh capture with the retained one, and `wait_for_value` and `wait_for_stability` poll. An embedder that gated a feature on `observeChanges` should gate on the tool it actually calls instead.
@@ -81,7 +81,7 @@ X11 is eligible for the measured XTest pixel and keyboard ladders only when an i
 
 ## Evidence maintenance
 
-A cell is promoted by a named live lane or dated probe, never by API availability alone. The macOS, Windows, and Linux live loops and hermetic tests are catalogued in [Cross-platform internals](cross-platform-internals.md). Changes to a platform router or backend must reconcile five views: this census, `ToolSurfaceSpec.swift`, the generated schema, router refusal tests, and live evidence. If any disagree, the advertised claim is wrong.
+A cell is promoted by a named live lane or dated probe, never by API availability alone. The macOS, Windows, and Linux live loops and hermetic tests are catalogued in [Cross-platform internals](cross-platform-internals.md). Changes to a platform router or backend must reconcile five views: this census, `rust/axon-tool-surface`, the generated schema, router refusal tests, and live evidence. If any disagree, the advertised claim is wrong.
 
 ## Roadmap
 

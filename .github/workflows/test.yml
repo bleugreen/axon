@@ -88,7 +88,7 @@ jobs:
           node-version: "20"
 
       # sdk/ts/src/generated.ts is derived from schema/tool-surface-v1.json the way that artifact
-      # is derived from ToolSurfaceSpec.swift. Without this step a schema change lands a client
+      # is derived from rust/axon-tool-surface. Without this step a schema change lands a client
       # that silently describes the previous tool surface.
       - name: Check generated client agreement
         run: ./scripts/check-sdk-ts
@@ -192,11 +192,6 @@ jobs:
       - name: Run Swift tests
         run: swift test
 
-      # schema/tool-surface-v1.json and the generated SDK tables are derived from
-      # ToolSurfaceSpec.swift; a change to one without regenerating the others drifts silently.
-      - name: Check the tool surface artifact
-        run: ./scripts/check-tool-surface
-
       # For the macOS FFI spike and the packaged daemon.
       - name: Install the Rust toolchain pinned in rust-toolchain.toml
         run: |
@@ -297,9 +292,15 @@ jobs:
           workspaces: rust -> target
           shared-key: core
 
-      - name: Run axon-core tests
+      # schema/tool-surface-v1.json and the Swift CLI's usage lines are generated from
+      # rust/axon-tool-surface; a change to one without regenerating the others drifts silently.
+      - name: Check the tool surface artifact
+        run: ./scripts/check-tool-surface
+
+      # Locked, so a stale Cargo.lock fails here instead of being rewritten in the checkout.
+      - name: Run axon-core and axon-tool-surface tests
         working-directory: rust
-        run: cargo test -p axon-core
+        run: cargo test --locked -p axon-core -p axon-tool-surface
 
       - name: Check Rust formatting
         working-directory: rust
@@ -307,7 +308,7 @@ jobs:
 
       - name: Run Clippy
         working-directory: rust
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   rust-windows:
     name: Rust Windows

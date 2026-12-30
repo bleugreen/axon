@@ -36,11 +36,11 @@ If a bounded `swift test` run is killed and later SwiftPM commands block silentl
 
 Treat these as the canonical implementation points:
 
-- `Sources/AxonCore/ToolSurfaceSpec.swift` declares the public tools and parameters used to derive MCP schemas, CLI usage, and documentation signatures.
+- `rust/axon-tool-surface` declares the public tools and parameters used to derive MCP schemas, both SDKs, CLI usage, and documentation signatures. `scripts/check-tool-surface --write` regenerates all but the documentation, and needs cargo and Bun, not Swift.
 - `Sources/AxonCore/ToolTarget.swift` owns target polymorphism.
-- `docs/tool-surface.md` contains the generated signature block checked by `Tests/AxonCoreTests/ToolSurfaceSpecTests.swift`.
+- `docs/tool-surface.md` contains the signature block checked by `rust/axon-tool-surface/tests/surface.rs`.
 
-Start a tool-surface change in `ToolSurfaceSpec`, then update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
+Start a tool-surface change in `rust/axon-tool-surface/src/tools.rs`, then regenerate and update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
 
 The JSON-RPC result envelope is also a public contract: the MCP facade forwards the socket result into MCP `structuredContent`, so a renamed result key is visible to MCP clients. Preserve the envelope unless the work explicitly includes a protocol migration.
 

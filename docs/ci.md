@@ -28,7 +28,7 @@ bgsrv-win's single compile slot on its first run.
 | `rust-linux` | `rust-linux` | review | bginf-halo (Fedora 43) | 28–66 s | Full |
 | `rust-macos` | `rust-macos` | review | bginf-studio | 1–7 s (15 s) | Full |
 | `rust-windows` | `rust-windows` | review | Windows (bgsrv-win) | 104 s (254 s) | Full |
-| `swift` | none yet | — | stays on GitHub Actions | — | Not moved: no fleet Mac but the operator's desktop can build the Swift tests (below) |
+| `swift` | none yet | — | stays on GitHub Actions | — | Not moved yet; bginf-studio can now run its tests (below) |
 
 The `write` checks run right after a commit that touches their inputs; the `review` checks run
 at the turn end of a job that ships a PR. Each check's `impact` globs name the files it reads, so
@@ -60,22 +60,17 @@ run where that is already installed.
 - **No Rust check may run on bgsrv-mac.** Its `~/.cargo/config.toml` points crates.io at the LAN
   mirror `http://cache.bglab.lan`, and macOS Local Network privacy refuses that connection to
   cargo (`Couldn't connect to server ... after 2 ms`) from both the GitHub runner and a Cairn
-  batch, while Homebrew's python3 reaches the same URL. This is the cause of the red `swift` job
-  on GitHub. bginf-studio uses the same mirror and its cargo reaches it, so the macOS Rust check
+  batch, while Homebrew's python3 reaches the same URL. It also turned the GitHub `swift`
+  job red for a time; that job passes again as of 2026-12-29. bginf-studio uses the same mirror and its cargo reaches it, so the macOS Rust check
   names bginf-studio instead of `os: macos`. The fix for bgsrv-mac is the operator's: grant the
   runner and `cairn-exec` Local Network access, or remove the mirror from that account's cargo
   config.
-- **There is no `swift` check, because it needs a full Swift toolchain, which only `local` has.** The package's tests use Swift
-  Testing. bginf-studio and bgsrv-mac carry Command Line Tools only: on bgsrv-mac (Swift 6.3.3)
-  `import Testing` fails with `no such module 'Testing'`, and on bginf-studio (Swift 6.4.2) every
-  `@Test` fails with `plugin for module 'TestingMacros' not found`. Both reproduce on `main`.
-  GitHub's job installs a swift.org toolchain with `setup-swift`, which an executor cannot do
-  without writing outside its sandbox. `local` has Xcode, but it is the operator's working
-  desktop: a request pinned there waited more than an hour behind that machine's own load and
-  was never placed, and with `rust/**` and `scripts/**` in its impact nearly every PR would
-  queue a clean Swift build and `package-app` there. So the job stays on GitHub Actions until a
-  full Swift toolchain (Xcode or a swift.org package) is on bginf-studio; "Restoring the `swift`
-  check" below has the definition.
+- **There is no `swift` check yet, but bginf-studio can now run one.** The package's tests use Swift
+  Testing, which the Command Line Tools cannot build, so the check waited for a fleet Mac with a full
+  toolchain. bginf-studio now has Xcode (Swift 6.3.3), and the whole suite passes there when
+  `DEVELOPER_DIR` names it and `CFFIXED_USER_HOME` points at a scratch home; without the scratch home
+  the launch-agent tests fail on the executor's sandbox. It should not run on `local`, which is the
+  operator's working desktop. "Restoring the `swift` check" below has the definition.
 - **`powershell-installer` and `rust-windows` need Windows**, the only executor with `pwsh`. Their
   commands run under Git Bash there.
 
@@ -84,8 +79,8 @@ run where that is already installed.
 - **Rust is the same version on both sides; Swift is not.** Both read `rust-toolchain.toml` at the
   repository root (see "Rust toolchain" in `CONTRIBUTING.md`), and every Rust job and check runs
   `rustup toolchain install` for it and prints `rustc --version`. On an executor it lands in the
-  machine's `~/.rustup` and leaves that machine's default toolchain alone. Swift on `local`
-  is Xcode's 6.3.3, where the job pins 6.2.
+  machine's `~/.rustup` and leaves that machine's default toolchain alone. Swift on
+  bginf-studio is Xcode's 6.3.3, where the job pins 6.2.
 - **Python and Node are installed by the check.** `sdk-python` installs Python 3.11 with uv into
   `$CAIRN_TOOL_CACHE` (the one machine-wide directory a confined cell may write) and builds a
   venv with pip, pytest, pyright and build, as `setup-python` and `pip install` do. It sets
@@ -94,8 +89,7 @@ run where that is already installed.
   clean-consumer import still proves the `engines: >=20` claim; npm itself runs on the
   executor's Node 24.
 - **(`swift`, once restored) SwiftPM runs with `--disable-sandbox`.** SwiftPM sandboxes manifest evaluation with
-  `sandbox-exec`, which macOS refuses inside the executor's own sandbox.
-  `scripts/check-tool-surface` already passes the flag for the same reason. `scripts/package-app`
+  `sandbox-exec`, which macOS refuses inside the executor's own sandbox. `scripts/package-app`
   is unchanged; the check hands it a `$SWIFT` shim that adds the flag.
 - **(`swift`, once restored) The macOS package is signed ad hoc.** The GitHub job unlocks the login keychain with the
   `BGLAB_MAC_KEYCHAIN_PASSWORD` secret and signs with the Developer ID identity. The check sets
@@ -113,8 +107,7 @@ run where that is already installed.
   self-hosted bench runners. It is out of scope here.
 - **`release.yml`** holds the signing and notarization secrets and publishes to npm, PyPI and
   GitHub Releases. Cairn's configuration carries no secrets.
-- **The `swift` job**, until a fleet Mac other than the operator's desktop has a full Swift
-  toolchain. It is currently red on GitHub for the bgsrv-mac crate-mirror reason above.
+- **The `swift` job**, until the check below is restored and has shown parity.
 - **The Developer ID half of the `swift` job's packaging smoke step**, even after the check is
   restored, for the reason above.
 
@@ -123,10 +116,9 @@ this file states it, with links to the observations.
 
 ## Restoring the `swift` check
 
-Once bginf-studio has a full Swift toolchain, confirm from a `run` batch there that
-`swift build --build-tests --disable-sandbox` succeeds, then add this under `checks:` in
-`.cairn/config.yaml`. Its command was exercised on bginf-studio as far as `swift test`, where the
-Command Line Tools toolchain stopped it; the steps after that have not run on the fleet.
+Add this under `checks:` in `.cairn/config.yaml`. Its command has been exercised on bginf-studio
+through `swift test`; the steps after that have not run on the fleet, so try them there in a `run`
+batch first.
 
 ```yaml
   swift:
@@ -136,10 +128,13 @@ Command Line Tools toolchain stopped it; the steps after that have not run on th
       # A reused cell may hold incremental Swift records that have skipped changed test
       # sources before; compilation starts clean, as on the GitHub runner.
       rm -rf .build
+      export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+      # The launch-agent tests write under the home directory, which the executor's sandbox refuses.
+      export CFFIXED_USER_HOME="$(mktemp -d)"
+      mkdir -p "$CFFIXED_USER_HOME/Library/Logs"
       # SwiftPM sandboxes manifest evaluation with sandbox-exec, which macOS refuses inside the
-      # executor's own sandbox; check-tool-surface passes the same flag for the same reason.
+      # executor's own sandbox.
       swift test --disable-sandbox
-      ./scripts/check-tool-surface
       (cd rust && cargo clippy -p axon-spike-mac --all-targets -- -D warnings)
 
       # Release package layout, signed ad hoc: the Developer ID identity needs a keychain

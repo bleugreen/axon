@@ -73,15 +73,11 @@ export class AxonRpcError extends Error {
   }
 }
 
-export type Facade = "swift" | "mac" | "windows" | "linux";
+export type Facade = "mac" | "windows" | "linux";
 
-/**
- * A platform can be served by more than one daemon build, and health-v1 names the operating
- * system rather than the build. macOS therefore admits any tool either macOS facade advertises;
- * the daemon stays the authority and refuses what it does not implement.
- */
-const facadesFor = (platform: Health["platform"]): readonly Facade[] =>
-  platform === "macos" ? ["swift", "mac"] : [platform === "linux" ? "linux" : "windows"];
+/** The daemon facade serving a platform; health-v1 says "macos" where availability says "mac". */
+const facadeFor = (platform: Health["platform"]): Facade =>
+  platform === "macos" ? "mac" : platform;
 
 /** One typed method per tool over one transport. Results stay loose; the daemon owns their shape. */
 export class RawAxonClient implements RawClient {
@@ -96,7 +92,7 @@ export class RawAxonClient implements RawClient {
   supports(method: string): boolean {
     const support = availability[method as keyof typeof availability];
     if (!support || !this.platform) return true;
-    return facadesFor(this.platform).some((facade) => support[facade]);
+    return support[facadeFor(this.platform)];
   }
 
   async request(method: string, params: object = {}): Promise<Record<string, unknown>> {

@@ -9,21 +9,21 @@ to this document and the machine-readable surface.
 ## Sources of truth
 
 The public tools and their parameter schemas have one machine-readable source of
-truth: [`Sources/AxonCore/ToolSurfaceSpec.swift`](../Sources/AxonCore/ToolSurfaceSpec.swift).
+truth: [`rust/axon-tool-surface/src/tools.rs`](../rust/axon-tool-surface/src/tools.rs).
 The generated signatures in [`tool-surface.md`](tool-surface.md) are checked
 against it. Implementations must expose the tools declared there: `look`, `find`,
 `permit`, `click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`,
 `wait_for_value`, and `wait_for_stability`.
 
 This document deliberately does not copy their signatures. A surface change
-starts in `ToolSurfaceSpec.swift`, updates its generated documentation, and then
+starts in `rust/axon-tool-surface`, updates its generated documentation, and then
 updates shared conformance fixtures. The behavioral descriptions in
 [`tool-surface.md`](tool-surface.md) are normative alongside this document.
 
 ## Targets
 
 An action target is polymorphic. Its shapes are declared in
-`ToolSurfaceSpec.swift`, and the canonical decoding rules live in `rust/axon-core`:
+`rust/axon-tool-surface/src/targets.rs`, and the canonical decoding rules live in `rust/axon-core`:
 `WireElementTarget` in `snapshot.rs` for element targets and `point.rs` for
 points.
 
