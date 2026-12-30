@@ -217,39 +217,26 @@
         "mac" : true,
         "windows" : true
       },
-      "description" : "Resolve an AX locator against a fresh app snapshot.",
-      "inputSchema" : {
-        "additionalProperties" : false,
-        "properties" : {
-          "app" : {
-            "description" : "Bundle id, pid, exact app name, or partial app name.",
-            "type" : "string"
-          },
-          "locator" : {
-            "additionalProperties" : true,
-            "description" : "AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.",
-            "type" : "object"
-          }
-        },
-        "required" : [
-          "app",
-          "locator"
-        ],
-        "type" : "object"
-      },
-      "name" : "find",
-      "socketMethod" : "find",
-      "title" : "find"
-    },
-    {
-      "availability" : {
-        "linux" : true,
-        "mac" : true,
-        "windows" : true
-      },
       "description" : "Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.",
       "inputSchema" : {
         "additionalProperties" : false,
+        "oneOf" : [
+          {
+            "required" : [
+              "contains"
+            ]
+          },
+          {
+            "required" : [
+              "equals"
+            ]
+          },
+          {
+            "required" : [
+              "matches"
+            ]
+          }
+        ],
         "properties" : {
           "contains" : {
             "description" : "Succeed when any readable field contains this text.",

@@ -39,11 +39,11 @@ mod automation;
 mod background;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod browser;
+#[cfg(target_os = "macos")]
+mod core_foundation;
 #[cfg(test)]
 #[path = "../../test-support/every_tool_answers.rs"]
 mod every_tool_answers;
-#[cfg(target_os = "macos")]
-mod core_foundation;
 mod input;
 #[cfg(target_os = "macos")]
 mod platform;

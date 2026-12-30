@@ -14,7 +14,6 @@ AVAILABILITY: Final[Mapping[str, Mapping[str, bool]]] = {
     "navigate": {"linux": False, "mac": True, "windows": False},
     "windows": {"linux": False, "mac": True, "windows": False},
     "tabs": {"linux": False, "mac": True, "windows": False},
-    "find": {"linux": True, "mac": True, "windows": True},
     "wait_for_value": {"linux": True, "mac": True, "windows": True},
     "wait_for_stability": {"linux": True, "mac": True, "windows": True},
     "permit": {"linux": False, "mac": True, "windows": False},
@@ -101,16 +100,7 @@ class TabsParams(TypedDict, total=False):
     window: NotRequired[int]
 
 
-class FindParams(TypedDict, total=False):
-    """Resolve an AX locator against a fresh app snapshot."""
-
-    # Bundle id, pid, exact app name, or partial app name.
-    app: Required[str]
-    # AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.
-    locator: Required[dict[str, Any]]
-
-
-class WaitForValueParamsTarget(TypedDict, total=False):
+class WaitForValueParamsContainsTarget(TypedDict, total=False):
     """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
 
     # Bundle id, pid, app name, or partial app name.
@@ -119,7 +109,59 @@ class WaitForValueParamsTarget(TypedDict, total=False):
     name: Required[str]
 
 
-class WaitForValueParams(TypedDict, total=False):
+class WaitForValueParamsContains(TypedDict, total=False):
+    """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
+
+    # Succeed when any readable field contains this text.
+    contains: Required[str]
+    # Succeed when any readable field exactly equals this text.
+    equals: NotRequired[str]
+    # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+    intervalMs: NotRequired[int]
+    # Succeed when any readable field matches this regular expression.
+    matches: NotRequired[str]
+    # App-scoped semantic name target returned by look.
+    target: Required[WaitForValueParamsContainsTarget]
+    # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+    timeoutMs: NotRequired[int]
+
+
+class WaitForValueParamsEqualsTarget(TypedDict, total=False):
+    """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
+
+    # Bundle id, pid, app name, or partial app name.
+    app: Required[str]
+    # Semantic element name returned by look.
+    name: Required[str]
+
+
+class WaitForValueParamsEquals(TypedDict, total=False):
+    """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
+
+    # Succeed when any readable field contains this text.
+    contains: NotRequired[str]
+    # Succeed when any readable field exactly equals this text.
+    equals: Required[str]
+    # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+    intervalMs: NotRequired[int]
+    # Succeed when any readable field matches this regular expression.
+    matches: NotRequired[str]
+    # App-scoped semantic name target returned by look.
+    target: Required[WaitForValueParamsEqualsTarget]
+    # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+    timeoutMs: NotRequired[int]
+
+
+class WaitForValueParamsMatchesTarget(TypedDict, total=False):
+    """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
+
+    # Bundle id, pid, app name, or partial app name.
+    app: Required[str]
+    # Semantic element name returned by look.
+    name: Required[str]
+
+
+class WaitForValueParamsMatches(TypedDict, total=False):
     """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
 
     # Succeed when any readable field contains this text.
@@ -129,11 +171,15 @@ class WaitForValueParams(TypedDict, total=False):
     # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
     intervalMs: NotRequired[int]
     # Succeed when any readable field matches this regular expression.
-    matches: NotRequired[str]
+    matches: Required[str]
     # App-scoped semantic name target returned by look.
-    target: Required[WaitForValueParamsTarget]
+    target: Required[WaitForValueParamsMatchesTarget]
     # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
     timeoutMs: NotRequired[int]
+
+
+# Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.
+WaitForValueParams: TypeAlias = WaitForValueParamsContains | WaitForValueParamsEquals | WaitForValueParamsMatches
 
 
 class WaitForStabilityParams(TypedDict, total=False):
@@ -653,10 +699,6 @@ class RawClient(Protocol):
 
     def tabs(self, params: TabsParams) -> dict[str, Any]:
         """Enumerate browser tabs authoritatively through the supported app's scripting dictionary."""
-        ...
-
-    def find(self, params: FindParams) -> dict[str, Any]:
-        """Resolve an AX locator against a fresh app snapshot."""
         ...
 
     def wait_for_value(self, params: WaitForValueParams) -> dict[str, Any]:

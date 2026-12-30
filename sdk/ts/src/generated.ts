@@ -29,11 +29,6 @@ export const availability = {
     "mac": true,
     "windows": false
   },
-  "find": {
-    "linux": true,
-    "mac": true,
-    "windows": true
-  },
   "wait_for_value": {
     "linux": true,
     "mac": true,
@@ -201,29 +196,13 @@ export interface TabsParams {
 }
 
 /**
- * Resolve an AX locator against a fresh app snapshot.
- */
-export interface FindParams {
-  /**
-   * Bundle id, pid, exact app name, or partial app name.
-   */
-  app: string;
-  /**
-   * AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.
-   */
-  locator: {
-  [key: string]: unknown;
-};
-}
-
-/**
  * Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.
  */
-export interface WaitForValueParams {
+export type WaitForValueParams = {
   /**
    * Succeed when any readable field contains this text.
    */
-  contains?: string;
+  contains: string;
   /**
    * Succeed when any readable field exactly equals this text.
    */
@@ -253,7 +232,75 @@ export interface WaitForValueParams {
    * Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
    */
   timeoutMs?: number;
-}
+} | {
+  /**
+   * Succeed when any readable field contains this text.
+   */
+  contains?: string;
+  /**
+   * Succeed when any readable field exactly equals this text.
+   */
+  equals: string;
+  /**
+   * Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+   */
+  intervalMs?: number;
+  /**
+   * Succeed when any readable field matches this regular expression.
+   */
+  matches?: string;
+  /**
+   * App-scoped semantic name target returned by look.
+   */
+  target: {
+  /**
+   * Bundle id, pid, app name, or partial app name.
+   */
+  app: string;
+  /**
+   * Semantic element name returned by look.
+   */
+  name: string;
+};
+  /**
+   * Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+   */
+  timeoutMs?: number;
+} | {
+  /**
+   * Succeed when any readable field contains this text.
+   */
+  contains?: string;
+  /**
+   * Succeed when any readable field exactly equals this text.
+   */
+  equals?: string;
+  /**
+   * Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+   */
+  intervalMs?: number;
+  /**
+   * Succeed when any readable field matches this regular expression.
+   */
+  matches: string;
+  /**
+   * App-scoped semantic name target returned by look.
+   */
+  target: {
+  /**
+   * Bundle id, pid, app name, or partial app name.
+   */
+  app: string;
+  /**
+   * Semantic element name returned by look.
+   */
+  name: string;
+};
+  /**
+   * Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+   */
+  timeoutMs?: number;
+};
 
 /**
  * Poll full app observations until the accessibility surface remains unchanged for a stability window or changes from its initial state; timeout returns the final observation.
@@ -950,10 +997,6 @@ export interface RawClient {
    * Enumerate browser tabs authoritatively through the supported app's scripting dictionary.
    */
   tabs(params: TabsParams): Promise<Record<string, unknown>>;
-  /**
-   * Resolve an AX locator against a fresh app snapshot.
-   */
-  find(params: FindParams): Promise<Record<string, unknown>>;
   /**
    * Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.
    */
