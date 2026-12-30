@@ -6,13 +6,13 @@ publish.workspace = true
 
 [dependencies]
 axon-core = { path = "../axon-core" }
-axon-cli = { path = "../axon-cli" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 regex = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+axon-cli = { path = "../axon-cli" }
 # Proxies and the wire types only. `atspi-connection` is deliberately absent from this crate's
 # dependencies: its `AccessibilityConnection` is inseparable from a peer-to-peer subsystem this
 # backend never reads, and that subsystem cannot be switched off through a feature, because the
