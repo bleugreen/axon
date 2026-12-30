@@ -1465,6 +1465,173 @@ pub(crate) mod since_tests {
         assert_eq!(empty["children"], serde_json::json!([]));
     }
 
+    /// One element inside each kind of thing that withholds its value, and one that nothing does.
+    fn withheld_from_above() -> Snapshot {
+        let mut observed = snapshot();
+        let plain = Node {
+            title: None,
+            children: vec![],
+            ..observed.app.windows[0].root.clone()
+        };
+        let text = |value: &str| Node {
+            role: "AXStaticText".into(),
+            value: Some(value.into()),
+            ..plain.clone()
+        };
+        let inside = |outer: Node, value: &str| Node {
+            role: "AXGroup".into(),
+            children: vec![Node {
+                role: "AXList".into(),
+                children: vec![text(value)],
+                ..plain.clone()
+            }],
+            ..outer
+        };
+        let secret = || Some("Recovery_code".to_owned());
+        let titled = Node {
+            title: secret(),
+            ..plain.clone()
+        };
+        // A nearer title hides the secret one above it.
+        let mut hidden = inside(titled.clone(), "shown beneath a nearer title");
+        hidden.children[0].title = Some("Cities".into());
+        let root = Node {
+            children: vec![
+                inside(titled, "hunter title"),
+                inside(
+                    Node {
+                        label: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter label",
+                ),
+                inside(
+                    Node {
+                        description: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter description",
+                ),
+                inside(
+                    Node {
+                        identifier: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter identifier",
+                ),
+                inside(
+                    Node {
+                        subrole: Some("AXSecureTextField".into()),
+                        ..plain.clone()
+                    },
+                    "hunter mark",
+                ),
+                hidden,
+            ],
+            ..plain.clone()
+        };
+        let item = |menu_title: Option<String>, value: &str| Node {
+            role: "AXMenuItem".into(),
+            children: vec![Node {
+                role: "AXMenu".into(),
+                title: menu_title,
+                children: vec![text(value)],
+                ..plain.clone()
+            }],
+            ..plain.clone()
+        };
+        observed.app.identifier = Some("com.example.Fixture".into());
+        observed.app.windows = vec![
+            Window {
+                title: Some("Cities".into()),
+                root,
+            },
+            Window {
+                title: Some("Reset password".into()),
+                root: inside(plain.clone(), "hunter window"),
+            },
+        ];
+        observed.app.menu_bars = vec![Node {
+            role: "AXMenuBar".into(),
+            children: vec![
+                item(secret(), "hunter menu"),
+                item(None, "shown in a menu"),
+            ],
+            ..plain
+        }];
+        observed
+    }
+
+    #[test]
+    fn a_child_page_withholds_exactly_what_a_full_look_withholds() {
+        let observed = withheld_from_above();
+        let full = redact_snapshot(&observed);
+        let printed = serde_json::to_string(&full).unwrap();
+        assert!(!printed.contains("hunter"), "{printed}");
+        assert!(printed.contains("shown beneath a nearer title"));
+        assert!(printed.contains("shown in a menu"));
+
+        let above = RedactionContext::above_each(&observed);
+        // The index of each child follows its elder siblings' whole subtrees.
+        fn size(node: &Node) -> usize {
+            1 + node.children.iter().map(size).sum::<usize>()
+        }
+        for (index, context) in above.iter().enumerate() {
+            let parent = observed.node(index).unwrap();
+            let shown = full.node(index).unwrap();
+            let mut pages = vec![(None, parent.children.clone(), shown, index + 1)];
+            if parent.role == "AXMenuItem" {
+                let mut menu = parent.children[0].clone();
+                let items = std::mem::take(&mut menu.children);
+                pages.push((Some(menu), items, &shown.children[0], index + 2));
+            }
+            for (skipped_container, children, shown, first_child) in pages {
+                let page = ChildPage::new(
+                    observed.app.clone(),
+                    context.clone(),
+                    ChildPageCapture {
+                        snapshot: SnapshotId("page".into()),
+                        parent: Node {
+                            children: vec![],
+                            ..parent.clone()
+                        },
+                        skipped_container,
+                        offset: 0,
+                        limit: children.len(),
+                        total: Some(children.len()),
+                        children: children.clone(),
+                    },
+                );
+                assert_eq!(
+                    page.redacted_snapshot().app.windows[0].root.children,
+                    shown.children
+                );
+                let mut registry = crate::SemanticNameRegistry::default();
+                let names = registry.register_page_with_liveness(&page, |_| true);
+                let options = LookDisplayOptions {
+                    depth: None,
+                    tree: true,
+                    frames: true,
+                    format: LookFormat::Observation,
+                };
+                let target = WireElementTarget {
+                    app: "Fixture".into(),
+                    name: "paged".into(),
+                };
+                let answer = format_child_page(&page, &target, &names, &options).to_string();
+                assert!(!answer.contains("hunter"), "{answer}");
+
+                // What the page hands on to a page of its own elements is what the full look knew.
+                let count: usize = children.iter().map(size).sum();
+                assert_eq!(page.above_each()[0], *context);
+                assert_eq!(
+                    page.above_each()[1..],
+                    above[first_child..first_child + count]
+                );
+            }
+        }
+    }
+
     #[test]
     fn token_round_trip_and_validation() {
         let token = SinceToken::new("fixture.app", &SnapshotId("s.1/opaque".into()), 42);

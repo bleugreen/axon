@@ -4247,6 +4247,80 @@ mod tests {
             assert_eq!(result["resolution"]["status"], "unique");
         }
 
+        const WITHHELD: &str = "<redacted: auth-credential>";
+
+        /// A window holding group > list "Codes" > the text `alpha bravo`.
+        fn code_router(panel_description: &str) -> Router<NativeFake> {
+            let bounds = rect(0.0, 0.0, 10.0, 10.0);
+            let mut code = node("AXStaticText", None, &[], bounds);
+            code.value = Some("alpha bravo".into());
+            let mut list = node("AXList", Some("Codes"), &[], bounds);
+            list.children = vec![code];
+            let mut panel = node("AXGroup", None, &[], bounds);
+            panel.description = Some(panel_description.into());
+            panel.children = vec![list];
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.windows[0].root.children = vec![panel];
+            router(fake)
+        }
+
+        fn child_page(router: &mut Router<NativeFake>, name: &Value) -> Value {
+            let page = ok(
+                router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":name}}),
+            );
+            assert!(!page.to_string().contains("alpha"), "{page}");
+            page["children"]["children"].clone()
+        }
+
+        #[test]
+        fn a_child_page_withholds_what_a_full_look_withholds() {
+            let mut router = code_router("Recovery code");
+            let full = look(&mut router);
+            let panel = &full["app"]["windows"][0]["root"]["children"][0];
+            let list = &panel["children"][0];
+            assert_eq!(list["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+
+            // A page of an element that a page named keeps what stood above the first page.
+            look(&mut router);
+            let page = child_page(&mut router, &panel["name"]);
+            assert_eq!(page[0]["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &page[0]["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+            assert_eq!(router.backend.capture_queries.len(), 2, "both came from pages");
+        }
+
+        #[test]
+        fn a_child_page_of_a_recaptured_application_withholds_by_the_new_capture() {
+            let mut router = code_router("Panel");
+            let full = look(&mut router);
+            let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+            assert_eq!(list["children"][0]["value"], "alpha bravo");
+            router.backend.snapshot.app.windows[0].root.children[0].description =
+                Some("Recovery code".into());
+            router.backend.stale_page_failures = 1;
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+        }
+
+        #[test]
+        fn a_menu_page_withholds_by_the_menu_it_skips() {
+            let mut router = status_router(false);
+            let status = &mut router.backend.snapshot.app.menu_bars[1].children[0];
+            status.children[0].description = Some("Recovery codes".into());
+            let item = &mut status.children[0].children[0];
+            item.title = None;
+            item.value = Some("alpha bravo".into());
+            let full = look(&mut router);
+            let status = &full["app"]["menuBars"][1]["children"][0];
+            assert_eq!(status["children"][0]["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &status["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+        }
+
         #[test]
         fn invoking_a_disabled_item_answers_element_disabled_without_dispatching() {
             let mut router = status_router(false);

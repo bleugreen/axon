@@ -2214,6 +2214,69 @@ mod tests {
         assert!(!request.include_descendants);
     }
 
+    const WITHHELD: &str = "<redacted: auth-credential>";
+
+    /// A window holding Panel > List > the text `alpha bravo`, none of them titled.
+    fn code_router(window_title: &str, panel_description: &str) -> Router<FakeBackend> {
+        let untitled = |identifier: &str, children: Vec<Node>| Node {
+            title: None,
+            label: None,
+            child_count: Some(children.len()),
+            children,
+            ..node(identifier)
+        };
+        let mut code = untitled("Code", vec![]);
+        code.value = Some("alpha bravo".into());
+        let mut panel = untitled("Panel", vec![untitled("List", vec![code])]);
+        panel.description = Some(panel_description.into());
+        let mut fake = backend(vec![], None);
+        fake.snapshot.app.process_id = Some(4242);
+        fake.fresh_capture_ids = true;
+        fake.snapshot.app.windows[0] = Window {
+            title: Some(window_title.into()),
+            root: untitled("Root", vec![panel]),
+        };
+        Router::new(fake)
+    }
+
+    fn withheld_page(router: &mut Router<FakeBackend>, name: &Value) -> Value {
+        let page = coverage_request(router, "look", json!({"target":{"app":"App","name":name}}));
+        assert!(!page.to_string().contains("alpha"), "{page}");
+        page["children"]["children"].clone()
+    }
+
+    #[test]
+    fn a_child_page_withholds_what_a_full_look_withholds() {
+        for (window_title, panel_description) in
+            [("Main", "Recovery code"), ("Reset password", "Panel")]
+        {
+            let mut router = code_router(window_title, panel_description);
+            let full =
+                coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+            let panel = &full["app"]["windows"][0]["root"]["children"][0];
+            assert_eq!(panel["children"][0]["children"][0]["value"], WITHHELD);
+            let page = withheld_page(&mut router, &panel["name"]);
+            assert_eq!(page[0]["children"][0]["value"], WITHHELD);
+            // A page of an element that a page named keeps what stood above the first page.
+            let page = withheld_page(&mut router, &page[0]["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+            assert_eq!(router.backend.capture_queries.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_child_page_of_a_recaptured_application_withholds_by_the_new_capture() {
+        let mut router = code_router("Main", "Panel");
+        let full = coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+        let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+        assert_eq!(list["children"][0]["value"], "alpha bravo");
+        router.backend.snapshot.app.windows[0].root.children[0].description =
+            Some("Recovery code".into());
+        router.backend.stale_pages_remaining = 1;
+        let page = withheld_page(&mut router, &list["name"]);
+        assert_eq!(page[0]["value"], WITHHELD);
+    }
+
     #[test]
     fn coverage_retains_name_after_depth_zero_capture() {
         let mut router = coverage_router();
