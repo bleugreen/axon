@@ -1,8 +1,38 @@
 # axn/318 bench: a signed 0.4.1 updating to a build with a Rust command line
 
-Not run yet. The questions are whether the published 0.4.1 accepts and installs a bundle whose
+bgsrv-mac, 2026-12-30. The questions were whether the published 0.4.1 accepts and installs a bundle whose
 `Contents/Resources/bin/axon` is a different program with a helper beside it, whether every command works
-from a terminal, and whether macOS records anything new.
+from a terminal, and whether macOS records anything new. It installs, every command does what the bench
+expects of it, and no privacy grant changed.
+
+| Run | Time (PST) | Bench from | Result |
+| --- | --- | --- | --- |
+| 1 | 00:10 to 00:13 | `7298937e` | Stopped at step 5. The Mac had run out of memory and paused Terminal, so the script never started. 0.4.1 was restored |
+| 2 | 00:17 to 00:18 | `7298937e` | 21 of 22 judged steps passed. `find` was refused, as it is by the published command line |
+| 3 | 00:21 | `adad58cd` | 23 of 23 passed, with the published refusal of `find` now required |
+
+Every run used the same archive, from signed Release dry run 52708110933 at `7298937e` (sha256 `475b1633...`).
+The commits after it change only this bench, a live-lane step with its test, and the release notes.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `transcript-run1.jsonl`, `transcript-run2.jsonl`, `transcript-run3.jsonl` | Each complete run, one JSON object per step |
+| `bench.py` | The driver, exactly as run the third time (sha256 `8ab83613...`) |
+
+## Results of run 3
+
+| Step | What was measured |
+| --- | --- |
+| 0 | The harness is 0.4.1's code, signed by the team. The command line is signed as `axon`, as before, and the helper as `axon-lifecycle`; neither has entitlements |
+| 2 | Same `status`, `status --json`, `doctor` and `find` refusal from both command lines |
+| 3 | launchd started `axon daemon install` at pid 92777, the helper was then seen at that pid, and the job exited 0. Both grants held and Calculator could be captured |
+| 4 | The helper and the MCP facade answered through a link and a link to a link |
+| 5 | 21 command lines run from zsh in a Terminal window all gave the expected result |
+| 6 | `daemon restart`, `shutdown` (twice), `start` and bare `axon` did what they say |
+| 7 | None of 1,581 privacy log lines named the command line or helper. 121 grant rows before and after, none added or removed |
+| 8, 9 | The published 0.4.1 was back and identical to its backup, with the same grants |
 
 ## Running it
 
