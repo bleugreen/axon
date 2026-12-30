@@ -4312,13 +4312,17 @@ mod tests {
 
         #[test]
         fn a_menu_page_withholds_by_the_menu_it_skips() {
-            let mut router = status_router(false);
+            let mut router = status_router(true);
             let status = &mut router.backend.snapshot.app.menu_bars[1].children[0];
             status.children[0].description = Some("Recovery codes".into());
             let item = &mut status.children[0].children[0];
             item.title = None;
             item.value = Some("alpha bravo".into());
-            let full = look(&mut router);
+            let full = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false,"depth":9}),
+            );
             let status = &full["app"]["menuBars"][1]["children"][0];
             assert_eq!(status["children"][0]["children"][0]["value"], WITHHELD);
             let page = child_page(&mut router, &status["name"]);
