@@ -578,7 +578,31 @@ pub fn is_unresponsive_daemon(error: &io::Error) -> bool {
     )
 }
 
+/// Sends one line and reads one back, giving up after `timeout`.
+///
+/// A blocking pipe read has no timeout of its own, so a thread does the reading. One left behind by
+/// a silent daemon ends with this process.
+pub fn request(line: &str, timeout: Duration) -> io::Result<String> {
+    let line = line.to_owned();
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = tx.send(exchange(&line));
+    });
+    rx.recv_timeout(timeout).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("nothing within {}s", timeout.as_secs()),
+        )
+    })?
+}
+
 fn send_rpc(request: &JsonRpcRequest) -> io::Result<Value> {
+    Ok(serde_json::from_str(&exchange(&serde_json::to_string(
+        request,
+    )?)?)?)
+}
+
+fn exchange(line: &str) -> io::Result<String> {
     let start = Instant::now();
     let mut stream = loop {
         match OpenOptions::new().read(true).write(true).open(PIPE) {
@@ -592,12 +616,11 @@ fn send_rpc(request: &JsonRpcRequest) -> io::Result<Value> {
             Err(error) => return Err(error),
         }
     };
-    writeln!(stream, "{}", serde_json::to_string(request)?)?;
+    writeln!(stream, "{line}")?;
     stream.flush()?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    Ok(serde_json::from_str(&line)?)
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer)?;
+    Ok(answer)
 }
 
 pub fn mcp() -> io::Result<()> {
