@@ -6,8 +6,8 @@ every verb work from a terminal, and does macOS record nothing new?
 
 <files> holds update-bench (the harness axn/302 used; ~/AxonBench/u302b-files has it), and
 Axon-<version>-macos-aarch64.zip with its .sha256. Run from a checkout of the commit the archive was built from,
-over ssh as the console user: a sandboxed executor cannot load launchd jobs. Calculator, TextEdit and Terminal must
-be closed first.
+over ssh as the console user: a sandboxed executor cannot load launchd jobs. Calculator and TextEdit must be closed
+first. Terminal may be open: the bench adds one window and quits Terminal only if it started it.
 
 Touches: the install the dev.axon.daemon job runs from, the dev.axon.daemon / .menu / .updater jobs, a temporary
 dev.axon.bench302.probe job, processes of Calculator, TextEdit and Terminal that it starts, and ~/AxonBench/u318.
@@ -61,13 +61,13 @@ def preconditions(files):
     program = pathlib.Path(d.get("program") or "/nowhere")
     published = program.parents[2] if len(program.parents) > 2 else program
     zips, harness = list(files.glob("Axon-*-macos-aarch64.zip")), files / "update-bench"
-    facts = {"app": published}
+    facts = {"app": published, "terminalWasOpen": running("Terminal")}
     checks = {
         "publishedMain": program.exists() and b.sha(program) == b.PUBLISHED_MAIN,
         "jobsRunning": d.get("state") == m.get("state") == "running",
         "noLeftoverJobs": not any(b.job(label) for label in (b.UPDATER, b.PROBE, b.EYES)),
         "noLiveLane": b.sh("/usr/bin/pgrep", "-f", "Runner.Worker")[0] == 1,
-        "appsClosed": not any(running(name) for name in ("Calculator", "TextEdit", "Terminal")),
+        "appsClosed": not any(running(name) for name in ("Calculator", "TextEdit")),
         "freshFolder": not (BENCH / "backup").exists(),
         "oneArchive": len(zips) == 1,
     }
@@ -253,10 +253,11 @@ def forwarders():
               exitCodes=codes, failures={name: [part[:600] for part in done[name][1:]] for name in failed})
 
 
-def close_apps():
-    for name in ("Calculator", "TextEdit", "Terminal"):
+def close_apps(terminal_was_open):
+    names = ("Calculator", "TextEdit") if terminal_was_open else ("Calculator", "TextEdit", "Terminal")
+    for name in names:
         b.sh("/usr/bin/pkill", "-x", name)
-    b.wait_for(lambda: not any(running(name) for name in ("Calculator", "TextEdit", "Terminal")), 10)
+    b.wait_for(lambda: not any(running(name) for name in names), 10)
 
 
 def lifecycle(app):
@@ -321,7 +322,7 @@ def main(mode, files):
             try:
                 forwarders()
             finally:
-                close_apps()
+                close_apps(facts["terminalWasOpen"])
             lifecycle(app)
             b.settle_dialogs("7")
             time.sleep(3)

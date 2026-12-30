@@ -7,7 +7,7 @@ from a terminal, and whether macOS records anything new.
 ## Running it
 
 Over ssh as the console user of bgsrv-mac, from a checkout of the commit the archive was built from, with
-Calculator, TextEdit and Terminal closed:
+Calculator and TextEdit closed. Terminal may be open; the bench adds one window to it:
 
 ```sh
 mkdir -p ~/AxonBench/u318-files
