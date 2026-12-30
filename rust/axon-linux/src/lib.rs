@@ -2953,16 +2953,18 @@ mod tests {
         crate::every_tool_answers::check(
             axon_core::ToolBackend::Linux,
             |tool| {
-                Some(match tool {
-                    "look" => json!({}),
-                    "wait_for_value" => json!({"target":field,"contains":"Field"}),
-                    "wait_for_stability" => json!({"app":"App"}),
-                    "click" => json!({"target":field}),
-                    "type" => json!({"target":field,"value":"after"}),
-                    "keyboard" => json!({"key":"Return"}),
-                    "invoke" => json!({"target":field,"name":"Invoke"}),
-                    _ => return None,
-                })
+                match tool {
+                    "look" => vec![json!({})],
+                    "wait_for_value" => ["contains", "equals", "matches"]
+                        .map(|predicate| json!({"target":field,predicate:"Field"}))
+                        .to_vec(),
+                    "wait_for_stability" => vec![json!({"app":"App"})],
+                    "click" => vec![json!({"target":field})],
+                    "type" => vec![json!({"target":field,"value":"after"})],
+                    "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                    "invoke" => vec![json!({"target":field,"name":"Invoke"})],
+                    _ => vec![],
+                }
             },
             |request| {
                 let mut router = observed().0;

@@ -43,7 +43,7 @@ Treat these as the canonical implementation points:
 
 Start a tool-surface change in `rust/axon-tool-surface/src/tools.rs`, then regenerate and update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
 
-Each daemon crate's `every_listed_tool_answers_a_minimal_call` sends every tool that daemon lists through its router and fails on a JSON-RPC error. A new tool needs a sample call there. The rules and the few exceptions are in `rust/test-support/every_tool_answers.rs`; fix the declaration or the handler before adding an exception.
+Each daemon crate's `every_listed_tool_answers_a_minimal_call` sends every tool that daemon lists through its router and fails on a JSON-RPC error. A new tool needs a sample call there, one for each alternative it declares. The rules and the few exceptions are in `rust/test-support/every_tool_answers.rs`; fix the declaration or the handler before adding an exception.
 
 The JSON-RPC result envelope is also a public contract: the MCP facade forwards the socket result into MCP `structuredContent`, so a renamed result key is visible to MCP clients. Preserve the envelope unless the work explicitly includes a protocol migration.
 

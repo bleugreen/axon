@@ -146,6 +146,8 @@ pub struct Tool {
     pub cli_usage: Option<&'static str>,
     /// Parameters of which a call must give exactly one.
     pub exactly_one_of: &'static [&'static str],
+    /// Parameters of which a call must give one or more.
+    pub at_least_one_of: &'static [&'static str],
     pub availability: Availability,
 }
 

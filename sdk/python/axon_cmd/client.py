@@ -197,7 +197,7 @@ class RawAxonClient(RawClient):
     def keyboard(self, params: KeyboardParams) -> dict[str, Any]:
         return self.request("keyboard", params)
 
-    def scroll(self, params: ScrollParams | None = None) -> dict[str, Any]:
+    def scroll(self, params: ScrollParams) -> dict[str, Any]:
         return self.request("scroll", params)
 
     def drag(self, params: DragParams) -> dict[str, Any]:

@@ -120,7 +120,7 @@ export class RawAxonClient implements RawClient {
   click(params: ClickParams) { return this.request("click", params); }
   type(params: TypeParams) { return this.request("type", params); }
   keyboard(params: KeyboardParams) { return this.request("keyboard", params); }
-  scroll(params: ScrollParams = {}) { return this.request("scroll", params); }
+  scroll(params: ScrollParams) { return this.request("scroll", params); }
   drag(params: DragParams) { return this.request("drag", params); }
   invoke(params: InvokeParams) { return this.request("invoke", params); }
 }

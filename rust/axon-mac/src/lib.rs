@@ -4635,18 +4635,23 @@ mod tests {
             crate::every_tool_answers::check(
                 axon_core::ToolBackend::Mac,
                 |tool| {
-                    Some(match tool {
-                        "look" => json!({}),
-                        "navigate" => json!({"app":"Safari","url":"https://example.com/"}),
-                        "windows" | "tabs" => json!({"app":"Safari"}),
-                        "wait_for_value" => json!({"target":save,"contains":"Save"}),
-                        "wait_for_stability" => json!({"app":"TextEdit"}),
-                        "click" | "scroll" => json!({"target":save}),
-                        "type" => json!({"target":save,"value":"after"}),
-                        "keyboard" => json!({"key":"Return"}),
-                        "invoke" => json!({"target":save,"name":"AXPress"}),
-                        _ => return None,
-                    })
+                    match tool {
+                        "look" => vec![json!({})],
+                        "navigate" => {
+                            vec![json!({"app":"Safari","url":"https://example.com/"})]
+                        }
+                        "windows" | "tabs" => vec![json!({"app":"Safari"})],
+                        "wait_for_value" => ["contains", "equals", "matches"]
+                            .map(|predicate| json!({"target":save,predicate:"Save"}))
+                            .to_vec(),
+                        "wait_for_stability" => vec![json!({"app":"TextEdit"})],
+                        "click" => vec![json!({"target":save})],
+                        "scroll" => vec![json!({"target":save}), json!({"app":"TextEdit"})],
+                        "type" => vec![json!({"target":save,"value":"after"})],
+                        "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                        "invoke" => vec![json!({"target":save,"name":"AXPress"})],
+                        _ => vec![],
+                    }
                 },
                 |request| observed().0.request(request),
             );

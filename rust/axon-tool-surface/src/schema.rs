@@ -102,12 +102,16 @@ fn input_schema(tool: &Tool) -> Value {
     if !required.is_empty() {
         schema["required"] = json!(required);
     }
-    if !tool.exactly_one_of.is_empty() {
-        schema["oneOf"] = tool
-            .exactly_one_of
-            .iter()
-            .map(|name| json!({"required": [name]}))
-            .collect();
+    for (keyword, group) in [
+        ("oneOf", tool.exactly_one_of),
+        ("anyOf", tool.at_least_one_of),
+    ] {
+        if !group.is_empty() {
+            schema[keyword] = group
+                .iter()
+                .map(|name| json!({"required": [name]}))
+                .collect();
+        }
     }
     schema
 }

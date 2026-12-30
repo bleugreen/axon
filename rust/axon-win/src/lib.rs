@@ -3014,16 +3014,19 @@ mod tests {
         crate::every_tool_answers::check(
             axon_core::ToolBackend::Windows,
             |tool| {
-                Some(match tool {
-                    "look" => json!({}),
-                    "wait_for_value" => json!({"target":save,"contains":"Save"}),
-                    "wait_for_stability" => json!({"app":"App"}),
-                    "click" | "scroll" => json!({"target":save}),
-                    "type" => json!({"target":save,"value":"after"}),
-                    "keyboard" => json!({"key":"Return"}),
-                    "invoke" => json!({"target":save,"name":"Invoke"}),
-                    _ => return None,
-                })
+                match tool {
+                    "look" => vec![json!({})],
+                    "wait_for_value" => ["contains", "equals", "matches"]
+                        .map(|predicate| json!({"target":save,predicate:"Save"}))
+                        .to_vec(),
+                    "wait_for_stability" => vec![json!({"app":"App"})],
+                    "click" => vec![json!({"target":save})],
+                    "scroll" => vec![json!({"target":save}), json!({"app":"App"})],
+                    "type" => vec![json!({"target":save,"value":"after"})],
+                    "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                    "invoke" => vec![json!({"target":save,"name":"Invoke"})],
+                    _ => vec![],
+                }
             },
             |request| {
                 let mut router = observed().0;

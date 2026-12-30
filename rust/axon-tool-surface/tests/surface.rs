@@ -93,6 +93,11 @@ fn parameters_carry_their_constraints() {
     );
     assert_eq!(keyboard["additionalProperties"], false);
 
+    assert_eq!(
+        input_schema("scroll")["anyOf"],
+        json!([{"required": ["target"]}, {"required": ["app"]}])
+    );
+
     let wait = input_schema("wait_for_value");
     assert_eq!(wait["required"], json!(["target"]));
     assert_eq!(

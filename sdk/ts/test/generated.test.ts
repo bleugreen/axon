@@ -7,6 +7,7 @@ import {
   availability,
   schemaProductVersion,
   type KeyboardParams,
+  type ScrollParams,
   type WaitForValueParams,
 } from "../src/generated.js";
 
@@ -63,5 +64,10 @@ describe("generated types", () => {
     // @ts-expect-error the app handle demands one too
     const noPredicate: Parameters<App["waitForValue"]>[1] = { timeoutMs: 100 };
     expect([wait, unconditional, options, noPredicate]).toHaveLength(4);
+
+    const scroll: ScrollParams = { app: "Safari", target };
+    // @ts-expect-error scroll demands a target or an app
+    const nowhere: ScrollParams = { deltaY: -40 };
+    expect([scroll, nowhere]).toHaveLength(2);
   });
 });
