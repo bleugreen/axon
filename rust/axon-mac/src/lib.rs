@@ -4298,6 +4298,21 @@ mod tests {
         }
 
         #[test]
+        fn a_child_page_withholds_for_what_its_window_is_called() {
+            let mut router = code_router("Panel");
+            let window = &mut router.backend.snapshot.app.windows[0];
+            window.title = Some("Reset password".into());
+            window.root.title = None;
+            window.root.children[0].children[0].title = None;
+            window.root.children[0].children[0].identifier = Some("codes".into());
+            let full = look(&mut router);
+            let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+            assert_eq!(list["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+        }
+
+        #[test]
         fn a_child_page_of_a_recaptured_application_withholds_by_the_new_capture() {
             let mut router = code_router("Panel");
             let full = look(&mut router);

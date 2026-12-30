@@ -7,16 +7,15 @@ Run it from a checkout of the commit the candidate was built from, over ssh as t
 executor cannot load launchd jobs.
 
 The published install is never stopped or replaced. The signed candidate runs beside it as the temporary job
-dev.axon.bench315.daemon on /tmp/axon-315.sock. Touches: that job, TextEdit (which must be closed first), and
-~/AxonBench/u315. TextEdit opens one throwaway file called "Recovery code.rtf", so its window title is a reason to
-withhold every value beneath it that has no title of its own. The job, TextEdit, the file and the unpacked
-candidate are gone at the end, whatever happened; TextEdit's Open Recent menu keeps the file's name.
+dev.axon.bench315.daemon on /tmp/axon-315.sock. Touches: that job, a TextEdit process of its own (TextEdit must be
+closed first), and ~/AxonBench/u315, where each run unpacks into a directory of its own and a lock admits one run at a
+time. TextEdit opens one throwaway file called "Recovery code.rtf", so its window title is a reason to withhold every
+value beneath it that has no title of its own. The job, that TextEdit process and the run's directory are gone at the
+end, unless the bench itself is killed; TextEdit's Open Recent menu keeps the file's name.
 """
-import hashlib, json, os, pathlib, plistlib, re, shutil, socket, subprocess, sys, time
+import fcntl, hashlib, json, os, pathlib, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, time
 
 BENCH = pathlib.Path.home() / "AxonBench/u315"
-CANDIDATE = BENCH / "candidate"
-DOCUMENT = BENCH / "Recovery code.rtf"
 BODY = "alpha bravo charlie"
 DOMAIN = f"gui/{os.getuid()}"
 PUBLISHED, JOB = "dev.axon.daemon", "dev.axon.bench315.daemon"
@@ -25,6 +24,7 @@ WITHHELD = "<redacted: auth-credential>"
 # Focus and enabled state move on their own between two reads.
 FIELDS = ("role", "subrole", "title", "label", "value", "description", "identifier", "checked")
 results = []
+opened = set()  # the TextEdit processes this run started
 
 
 def verdict(step, ok, **fields):
@@ -81,19 +81,23 @@ def job(label):
 
 
 def textedit():
-    return sh("/usr/bin/pgrep", "-x", "TextEdit")[1]
+    return set(map(int, sh("/usr/bin/pgrep", "-x", "TextEdit")[1].split()))
+
+
+def selector():
+    """This run's TextEdit by pid, so no look can answer for another one."""
+    return str(next(iter(opened)))
 
 
 def requirement(app):
     return sh("/usr/bin/codesign", "-d", "-r-", app)[1].split("designated => ")[-1].splitlines()[0]
 
 
-def preconditions(archive, expected):
-    shutil.rmtree(CANDIDATE, ignore_errors=True)
+def preconditions(archive, expected, staging):
     sha = hashlib.sha256(archive.read_bytes()).hexdigest()
     if sha == expected:
-        sh("/usr/bin/ditto", "-x", "-k", archive, CANDIDATE)
-    app, published = CANDIDATE / "Axon.app", job(PUBLISHED)
+        sh("/usr/bin/ditto", "-x", "-k", archive, staging / "candidate")
+    app, published = staging / "candidate/Axon.app", job(PUBLISHED)
     program = pathlib.Path(published.get("program", "/nowhere"))
     installed = program.parents[2] if len(program.parents) > 2 else program
     checks = {
@@ -109,8 +113,8 @@ def preconditions(archive, expected):
     return (app, published) if ok else None
 
 
-def start(app):
-    plist = BENCH / f"{JOB}.plist"
+def start(app, staging):
+    plist = staging / f"{JOB}.plist"
     plist.write_bytes(plistlib.dumps({
         "Label": JOB, "ProgramArguments": [str(app / "Contents/MacOS/Axon")], "RunAtLoad": True,
         "LimitLoadToSessionType": "Aqua", "ProcessType": "Interactive",
@@ -124,11 +128,11 @@ def start(app):
 
 
 def full_look():
-    return look(app="TextEdit", screenshot=False, depth=24)["app"]
+    return look(app=selector(), screenshot=False, depth=24)["app"]
 
 
 def page_of(element):
-    return look(target={"app": "TextEdit", "name": element["name"]}, all=True)["children"]
+    return look(target={"app": selector(), "name": element["name"]}, all=True)["children"]
 
 
 def kids(node):
@@ -217,44 +221,65 @@ def measure_window():
             containers=[[c["role"], c["name"], len(kids(c))] for c in containers])
 
 
-def measure():
-    DOCUMENT.write_text(r"{\rtf1\ansi " + BODY + "}")
-    # -F starts without restoring windows from an earlier session.
-    opened = sh("/usr/bin/open", "-g", "-F", "-a", "TextEdit", DOCUMENT)
-    ready = wait_for(lambda: textedit() and full_look()["windows"], 20)
+def measure(staging):
+    document = staging / "Recovery code.rtf"
+    document.write_text(r"{\rtf1\ansi " + BODY + "}")
+    # Started directly, not through `open`, because that names no pid and could hand the file to another TextEdit.
+    # The second argument keeps it from restoring windows of an earlier session.
+    process = subprocess.Popen(
+        ["/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", "-ApplePersistenceIgnoreState", "YES"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opened.add(process.pid)
+    wait_for(lambda: process.pid in textedit(), 10)
     time.sleep(2)
-    if verdict("2-textedit", ready and len(ready) == 1, opened=opened, windows=len(ready or [])):
+    alone = textedit() == opened
+    handed = sh("/usr/bin/open", "-g", "-a", "TextEdit", document) if alone else None
+    time.sleep(3)
+    windows = full_look()["windows"] if alone else []
+    titled = [w.get("title") for w in windows if "Recovery code" in (w.get("title") or "")]
+    if verdict("2-textedit", alone and len(windows) == len(titled) == 1, pid=process.pid, onlyTextEdit=alone,
+               opened=handed, windows=len(windows)):
         measure_menus()
         measure_window()
 
 
 def clean_up(published):
+    """Only what this run started: the lock and the preconditions say the job is its own."""
     if job(JOB):
         sh("/bin/launchctl", "bootout", f"{DOMAIN}/{JOB}")
-    sh("/usr/bin/pkill", "-x", "TextEdit")
-    gone = wait_for(lambda: not job(JOB) and not textedit(), 15)
+    for pid in opened & textedit():
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    gone = wait_for(lambda: not job(JOB) and not opened & textedit(), 15)
     pathlib.Path(SOCK).unlink(missing_ok=True)
-    DOCUMENT.unlink(missing_ok=True)
-    shutil.rmtree(CANDIDATE, ignore_errors=True)
     verdict("8-cleaned-up", gone and job(PUBLISHED) == published and health(PUBLISHED_SOCK).get("ready"),
             publishedBefore=published, publishedAfter=job(PUBLISHED))
 
 
 def main(mode, archive, expected):
     BENCH.mkdir(parents=True, exist_ok=True)
-    ready = preconditions(pathlib.Path(archive).resolve(), expected)
-    if not ready or mode != "go":
-        shutil.rmtree(CANDIDATE, ignore_errors=True)
-        return 0 if ready else 1
-    app, published = ready
+    # Held until this process ends. Nothing shared is touched without it.
+    lock = (BENCH / "lock").open("w")
     try:
-        if start(app):
-            measure()
-    except Exception as e:
-        verdict("run-error", False, error=repr(e))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another axn/315 bench is running; nothing was touched")
+    staging = pathlib.Path(tempfile.mkdtemp(prefix="run-", dir=BENCH))
+    try:
+        ready = preconditions(pathlib.Path(archive).resolve(), expected, staging)
+        if not ready or mode != "go":
+            return 0 if ready else 1
+        app, published = ready
+        try:
+            if start(app, staging):
+                measure(staging)
+        except Exception as e:
+            verdict("run-error", False, error=repr(e))
+        finally:
+            clean_up(published)
+        return 0 if all(results) else 1
     finally:
-        clean_up(published)
-    return 0 if all(results) else 1
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 if __name__ == "__main__":
