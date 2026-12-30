@@ -114,12 +114,14 @@ pub fn run(
     }))
 }
 
-/// The usage line of each forwarded verb whose tool is served where `served` says.
-pub fn usage(served: impl Fn(Availability) -> bool) -> Vec<&'static str> {
+/// The usage line of each forwarded verb whose tool is served where `served` says, for the program
+/// the user runs as `program`.
+pub fn usage(program: &str, served: impl Fn(Availability) -> bool) -> Vec<String> {
     tools()
         .iter()
         .filter(|tool| served(tool.availability))
-        .filter_map(|tool| tool.cli_usage)
+        .filter_map(|tool| tool.cli_usage?.strip_prefix("axon "))
+        .map(|usage| format!("{program} {usage}"))
         .collect()
 }
 
@@ -205,19 +207,45 @@ mod tests {
 
     #[test]
     fn every_tool_with_a_usage_line_is_a_verb() {
-        for usage in usage(|_| true) {
-            let verb = usage.split(' ').nth(1).unwrap();
-            assert!(parse(verb, &[]).is_some(), "{usage}");
+        let lines = usage("axon", |_| true);
+        let declared: Vec<_> = tools().iter().filter_map(|tool| tool.cli_usage).collect();
+        assert_eq!(lines, declared);
+        for line in lines {
+            let verb = line.split(' ').nth(1).unwrap();
+            assert!(parse(verb, &[]).is_some(), "{line}");
         }
         assert!(parse("serve", &[]).is_none());
     }
 
     #[test]
-    fn usage_lists_only_what_a_platform_serves() {
-        let linux = usage(|availability| availability.linux);
-        assert!(linux.iter().any(|line| line.starts_with("axon look")));
-        assert!(!linux.iter().any(|line| line.starts_with("axon permit")));
-        assert!(!linux.iter().any(|line| line.starts_with("axon scroll")));
+    fn usage_names_the_program_and_only_what_its_platform_serves() {
+        let verbs = |program: &str, served: fn(Availability) -> bool| -> Vec<String> {
+            usage(program, served)
+                .iter()
+                .map(|line| {
+                    let (name, rest) = line.split_once(' ').unwrap();
+                    assert_eq!(name, program, "{line}");
+                    rest.split(' ').next().unwrap().to_owned()
+                })
+                .collect()
+        };
+        let shared = [
+            "look",
+            "find",
+            "wait_for_value",
+            "wait_for_stability",
+            "click",
+            "type",
+            "keyboard",
+        ];
+        assert_eq!(
+            verbs("axon-linux", |served| served.linux),
+            [&shared[..], &["invoke"]].concat()
+        );
+        assert_eq!(
+            verbs("axon-win", |served| served.windows),
+            [&shared[..], &["scroll", "invoke"]].concat()
+        );
     }
 
     #[test]

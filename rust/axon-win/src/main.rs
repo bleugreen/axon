@@ -278,7 +278,7 @@ fn windows_main() -> Result<i32, Box<dyn std::error::Error>> {
 
 #[cfg(windows)]
 fn usage() -> String {
-    let tools = axon_cli::forward::usage(|served| served.windows).join("\n  ");
+    let tools = axon_cli::forward::usage("axon-win", |served| served.windows).join("\n  ");
     format!("{USAGE}\ndesktop commands, answered by the daemon:\n  {tools}")
 }
 

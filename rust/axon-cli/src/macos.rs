@@ -14,7 +14,7 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt, net::UnixStream, process::CommandExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -96,7 +96,7 @@ commands:
   permit   ask macOS to approve the running daemon identity
   {}",
         // Every verb this CLI accepts, `drag` included, though the macOS daemon refuses it.
-        forward::usage(|_| true).join("\n  ")
+        forward::usage("axon", |_| true).join("\n  ")
     )
 }
 
@@ -499,10 +499,33 @@ fn orphans(root: &Path, registered: Option<&str>) -> Vec<PathBuf> {
         .filter(|path| {
             path.join(".axon-install-complete").exists() && path.join("Axon.app").exists()
         })
-        .filter(|path| !registered.is_some_and(|program| Path::new(program).starts_with(path)))
+        .filter(|path| !registered.is_some_and(|program| is_inside(Path::new(program), path)))
         .collect();
     found.sort_by(|left, right| newest_first(left, right));
     found
+}
+
+/// Whether `path` is in `directory`, by its spelling with `..` resolved or by where links lead. Either
+/// is enough, because the answer keeps an install from being called safe to remove.
+fn is_inside(path: &Path, directory: &Path) -> bool {
+    let spelled = |path: &Path| {
+        let mut resolved = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::CurDir => {}
+                _ => resolved.push(component),
+            }
+        }
+        resolved
+    };
+    spelled(path).starts_with(spelled(directory))
+        || matches!(
+            (fs::canonicalize(path), fs::canonicalize(directory)),
+            (Ok(path), Ok(directory)) if path.starts_with(&directory)
+        )
 }
 
 fn is_version(name: &str) -> bool {
@@ -783,11 +806,18 @@ mod tests {
                 fs::write(root.join(name).join(".axon-install-complete"), name).unwrap();
             }
         }
-        let registered = root.join("0.4.0/Axon.app/Contents/MacOS/Axon");
-        assert_eq!(
-            orphans(root, registered.to_str()),
-            [root.join("0.3.10"), root.join("0.3.4")]
-        );
+        std::os::unix::fs::symlink(root.join("0.4.0"), root.join("current")).unwrap();
+        fs::create_dir_all(root.join("0.4.0/Axon.app/Contents/MacOS")).unwrap();
+        fs::write(root.join("0.4.0/Axon.app/Contents/MacOS/Axon"), "").unwrap();
+        // launchd runs the same program however its plist spells the path.
+        for spelling in ["0.4.0", "0.3.4/../0.4.0", "missing/../0.4.0", "current"] {
+            let registered = root.join(spelling).join("Axon.app/Contents/MacOS/Axon");
+            assert_eq!(
+                orphans(root, registered.to_str()),
+                [root.join("0.3.10"), root.join("0.3.4")],
+                "{spelling}"
+            );
+        }
         assert!(orphans(&root.join("missing"), None).is_empty());
     }
 }
