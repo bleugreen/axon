@@ -134,7 +134,7 @@ should be discoverable here first.
   behalf, and it says so rather than guessing.
 - `drag` on every platform: not implemented. A drag holds a button across
   the whole gesture and needs its own account of a press held across a failed
-  restoration. On macOS the drag the Swift daemon implemented left with it at
+  restoration. On macOS the drag the 0.3.x daemon implemented left with it at
   0.4.0; the CLI and SDKs keep the verb, and `axon-mac` refuses it with
   `-32004` and capability `PointerDrag`. No Rust facade lists it, so an MCP
   `drag` call is refused at the facade with `-32602`.
@@ -1273,7 +1273,7 @@ gh api repos/bleugreen/axon/actions/runners/registration-token -X POST --jq .tok
 `axon_core::PlatformBackend`. It captures each selected application's complete
 Accessibility window tree, including native `AXRole`/`AXSubrole` vocabulary,
 labels, values, identifiers, actions, editability, and screen extents. Its role
-semantics carry over the tables the Swift daemon used before 0.4.0: press is
+semantics carry over the tables the daemon used before 0.4.0: press is
 inferred for buttons, links, check boxes, radio buttons, and menu items, while
 combo boxes, text areas, and text fields are editable.
 
@@ -1343,8 +1343,8 @@ Windows and Linux facades do. The `axon mcp` that clients are registered with is
 the CLI at `Contents/Resources/bin/axon`, and its only job there is to exec the
 enclosing bundle's main executable with `mcp` (`rust/axon-cli/src/macos.rs`),
 inheriting stdio and the environment.
-It neither answers MCP nor proxies bytes. The Swift router that used to stand
-there re-derived the tool list, injected `look` defaults, and rewrote results,
+It neither answers MCP nor proxies bytes. The router that stood
+there through 0.3.6 re-derived the tool list, injected `look` defaults, and rewrote results,
 so macOS clients saw a surface no other platform had and that no fixture
 described. `scripts/check-app-layout` requires a packaged `bin/axon mcp` to
 answer `initialize` as `axon-mac`.
@@ -1484,7 +1484,7 @@ the other.
 
 The `screenshot` capability is unusable without Accessibility even when Screen
 Recording is granted, because this backend refuses to resolve an application
-without the Accessibility grant, and the same is true of listing applications. The Swift daemon before 0.4.0 resolved applications through
+without the Accessibility grant, and the same is true of listing applications. The daemon before 0.4.0 resolved applications through
 NSWorkspace and kept both usable without Accessibility; that behaviour left with
 it. `schema/fixtures/health/macos-healthy.json` and
 `macos-accessibility-denied.json` are generated from `axon-mac`'s own health
@@ -1508,7 +1508,7 @@ prompting determination presented the consent dialog through UserNotificationCen
 daemon bundle and its `NSAppleEventsUsageDescription`. Allow and Don't Allow each landed on the
 daemon's identity, and the shell held no row afterwards.
 
-The Swift daemon before 0.4.0 sent Safari and Google Chrome events through
+The daemon before 0.4.0 sent Safari and Google Chrome events through
 `NSAppleScript.executeAndReturnError`, never launching `osascript`. The Rust daemon sends the same
 questions as raw Apple events through `AESendMessage` (`rust/axon-mac/src/apple_events.rs`), one
 event per question, each shaped as AppleScript's own events were measured to be: `core/getd` of a
@@ -1523,7 +1523,7 @@ worker is serialized, each verb spends its events from one budget, every event w
 seconds: `navigate` spends at most 15 seconds before its `set`, the settle's 4-second wall-clock
 bound (which counts the reads' own latency), and one trailing read, so even a browser that is slow
 without being hung ends inside the socket client's 30-second request timeout. The wire contract is
-pinned by `schema/fixtures/browser`, which is the Swift router's own output, frozen since that
+pinned by `schema/fixtures/browser`, which is the 0.3.x router's own output, frozen since that
 router was deleted in 0.4.0, and the Rust router reproduces each file end to end. Authorization is
 split by who is asking. Agent-facing verbs call `AEDeterminePermissionToAutomateTarget` with
 `askUserIfNeeded: false` and refuse on anything but `noErr`: the prompting call blocks its thread

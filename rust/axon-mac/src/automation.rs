@@ -11,9 +11,7 @@
 //! can decide whether its item has anything left to offer without putting the question to macOS on
 //! every open, and so a denial can say when it may be stale. The browser verbs consult the same
 //! ledger silently before they send, and record the one answer only a sent event can produce: a
-//! refusal of the event itself. This ports `AppleEventAnswerLedger`,
-//! `AppleEventAuthorizationService`, and `BrowserAutomationConsentRequester` in
-//! `Sources/AxonCore/BrowserAutomation.swift`.
+//! refusal of the event itself.
 
 use crate::browser::Dictionary;
 use axon_core::{

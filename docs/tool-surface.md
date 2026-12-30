@@ -490,7 +490,7 @@ element that advertises no `AXPress`, which covers much rendered web content —
 has no background rung and refuses under `backgroundOnly` with
 `foregroundNotPermitted`, whose `alsoRefused` names `CGEventPostToPid`. Retrying
 that one action with `foregroundPermitted` activates the app, proves it
-frontmost, and dispatches once. The Swift daemon of Axon 0.3.6 and earlier did
+frontmost, and dispatches once. The macOS daemon of Axon 0.3.6 and earlier did
 post these clicks and answered `dispatchSuccess: true` with an unverified
 outcome for events that never landed; that result is not part of this
 contract.

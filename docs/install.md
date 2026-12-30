@@ -258,7 +258,7 @@ security delete-generic-password -s com.bleugreen.axon.active-credential-index -
 
 ### Going back to 0.3.6
 
-0.3.6 is the last release whose daemon is the Swift app. It knows nothing about the menu login
+0.3.6 is the last release before the menu had a login item of its own. It knows nothing about the menu login
 item, so remove that first, then register the 0.3.6 bundle with its own CLI:
 
 ```sh

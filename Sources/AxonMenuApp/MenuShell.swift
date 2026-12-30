@@ -358,10 +358,13 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let enclosingBundle, let command = updateCommand
         else { return }
         isConfirmingUpdate = true
-        let confirmed = confirmUpdate(update, replacing: enclosingBundle)
-        isConfirmingUpdate = false
-        guard confirmed else { return }
-        install(update, with: command)
+        // The dialog runs after the menu item's action returns, so whoever pressed it, an agent
+        // included, is not held until the dialog is answered.
+        Task { @MainActor in
+            let confirmed = confirmUpdate(update, replacing: enclosingBundle)
+            isConfirmingUpdate = false
+            if confirmed { install(update, with: command) }
+        }
     }
 
     private func confirmUpdate(_ update: UpdateCheck, replacing enclosingBundle: URL) -> Bool {
