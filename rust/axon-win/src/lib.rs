@@ -316,6 +316,18 @@ impl<
             })
     }
 
+    fn register_page(
+        &mut self,
+        page: &axon_core::ChildPage,
+    ) -> Vec<axon_core::SemanticElementName> {
+        let live_processes = self.backend.live_process_ids().ok();
+        self.semantic_names.register_page_with_liveness(page, |pid| {
+            live_processes
+                .as_ref()
+                .is_none_or(|processes| processes.contains(&pid))
+        })
+    }
+
     fn click_text_location(
         &mut self,
         value: &Value,
@@ -968,11 +980,22 @@ impl<
                 } else {
                     None
                 };
-                let page = if let Some(page) = retained_page {
-                    page
+                let (above, capture) = if let Some(capture) = retained_page {
+                    let above = context
+                        .recorded_above()
+                        .expect("a recorded handle has its context")
+                        .clone();
+                    (above, capture)
                 } else {
                     let (handle, _) = self.resolve(params)?;
-                    self.backend
+                    let live = self
+                        .snapshot
+                        .as_ref()
+                        .expect("resolution stores its snapshot");
+                    let above = axon_core::RedactionContext::above(live, &handle)
+                        .expect("resolution answers with an element of its snapshot");
+                    let capture = self
+                        .backend
                         .capture_child_page(&handle, paging)
                         .map_err(|error| {
                             if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
@@ -987,35 +1010,15 @@ impl<
                             } else {
                                 backend_error(error)
                             }
-                        })?
+                        })?;
+                    (above, capture)
                 };
-                let mut parent = page.parent.clone();
-                parent.children = page.children.clone();
-                let snapshot = Snapshot {
-                    id: page.snapshot.clone(),
-                    app: axon_core::Application {
-                        name: context.app_name().to_owned(),
-                        process_id: context.process_id(),
-                        identifier: context.app_identifier().map(str::to_owned),
-                        menu_bars: Vec::new(),
-                        windows: vec![axon_core::Window {
-                            title: None,
-                            root: parent,
-                        }],
-                    },
-                };
-                let names =
-                    self.register_snapshot(&snapshot, SemanticRegistrationCoverage::Partial);
-                let rendered = axon_core::render_semantic_names(&snapshot, &names);
-                self.snapshot = Some(snapshot);
-                Ok(json!({
-                    "children": axon_core::format_child_page(
-                        &page,
-                        &target,
-                        &rendered,
-                        &request.display,
-                    )
-                }))
+                let page = axon_core::ChildPage::new(context.application(), above, capture);
+                let names = self.register_page(&page);
+                let children =
+                    axon_core::format_child_page(&page, &target, &names, &request.display);
+                self.snapshot = Some(page.into_snapshot());
+                Ok(json!({ "children": children }))
             }
             axon_core::LookMode::ChangeCheck { .. } => Err(rpc_error(
                 -32602,
@@ -1913,6 +1916,7 @@ mod tests {
             Ok(axon_core::ChildPageCapture {
                 snapshot,
                 parent,
+                skipped_container: None,
                 offset: request.offset,
                 limit: request.limit.unwrap_or(100),
                 total: Some(total),

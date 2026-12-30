@@ -582,6 +582,18 @@ impl<
             })
     }
 
+    fn register_page(
+        &mut self,
+        page: &axon_core::ChildPage,
+    ) -> Vec<axon_core::SemanticElementName> {
+        let live_processes = self.backend.live_process_ids().ok();
+        self.semantic_names.register_page_with_liveness(page, |pid| {
+            live_processes
+                .as_ref()
+                .is_none_or(|processes| processes.contains(&pid))
+        })
+    }
+
     /// Resolves a text location to the point a pointer action aims at, and what stands behind it.
     fn resolve_text_location(
         &mut self,
@@ -1635,24 +1647,31 @@ impl<
             } else {
                 None
             };
-            let mut app_identity = (
-                context.app_name().to_owned(),
-                context.process_id(),
-                context.app_identifier().map(str::to_owned),
-            );
-            let page = if let Some(page) = retained_page {
-                page
+            let page = if let Some(capture) = retained_page {
+                let above = context
+                    .recorded_above()
+                    .expect("a recorded handle has its context")
+                    .clone();
+                axon_core::ChildPage::new(context.application(), above, capture)
             } else {
                 // Another capture may invalidate the handle even after the ownership query.
                 // Retry once against fresh process-pinned evidence; never retry operational errors.
                 let (handle, _) = self.resolve(params)?;
-                let app = &self
+                let live = self
                     .snapshot
                     .as_ref()
-                    .expect("resolution stores its snapshot")
-                    .app;
-                app_identity = (app.name.clone(), app.process_id, app.identifier.clone());
-                self.backend
+                    .expect("resolution stores its snapshot");
+                let above = axon_core::RedactionContext::above(live, &handle)
+                    .expect("resolution answers with an element of its snapshot");
+                let app = axon_core::Application {
+                    name: live.app.name.clone(),
+                    process_id: live.app.process_id,
+                    identifier: live.app.identifier.clone(),
+                    menu_bars: Vec::new(),
+                    windows: Vec::new(),
+                };
+                let capture = self
+                    .backend
                     .capture_child_page(&handle, page_request())
                     .map_err(|error| {
                         if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
@@ -1667,34 +1686,13 @@ impl<
                         } else {
                             backend_error(error)
                         }
-                    })?
+                    })?;
+                axon_core::ChildPage::new(app, above, capture)
             };
-            let mut parent = page.parent.clone();
-            parent.children = page.children.clone();
-            let snapshot = Snapshot {
-                id: page.snapshot.clone(),
-                app: axon_core::Application {
-                    name: app_identity.0,
-                    process_id: app_identity.1,
-                    identifier: app_identity.2,
-                    menu_bars: Vec::new(),
-                    windows: vec![axon_core::Window {
-                        title: None,
-                        root: parent,
-                    }],
-                },
-            };
-            let names = self.register_snapshot(&snapshot, SemanticRegistrationCoverage::Partial);
-            let rendered = axon_core::render_semantic_names(&snapshot, &names);
-            self.snapshot = Some(snapshot);
-            return Ok(json!({
-                "children": axon_core::format_child_page(
-                    &page,
-                    target,
-                    &rendered,
-                    &request.display,
-                )
-            }));
+            let names = self.register_page(&page);
+            let children = axon_core::format_child_page(&page, target, &names, &request.display);
+            self.snapshot = Some(page.into_snapshot());
+            return Ok(json!({ "children": children }));
         }
         if let axon_core::LookMode::AppList { all } = &request.mode {
             if *all {
@@ -3572,11 +3570,13 @@ mod tests {
                     .iter()
                     .map(|child| Some(child.role.as_str()))
                     .collect();
-                let all_children = if pages_through_menu(&parent.role, &child_roles) {
-                    parent.children[0].children.clone()
-                } else {
-                    parent.children.clone()
-                };
+                let (all_children, skipped_container) =
+                    if pages_through_menu(&parent.role, &child_roles) {
+                        let mut menu = parent.children[0].clone();
+                        (std::mem::take(&mut menu.children), Some(menu))
+                    } else {
+                        (parent.children.clone(), None)
+                    };
                 let total = all_children.len();
                 let mut children: Vec<_> = all_children
                     .into_iter()
@@ -3600,6 +3600,7 @@ mod tests {
                 let page = axon_core::ChildPageCapture {
                     snapshot: axon_core::SnapshotId(format!("mac-page-{}", self.capture_sequence)),
                     parent,
+                    skipped_container,
                     offset: request.offset,
                     limit: request.limit.unwrap_or(total),
                     total: Some(total),

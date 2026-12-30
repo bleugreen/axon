@@ -34,6 +34,10 @@ pub struct ChildPageRequest {
 pub struct ChildPageCapture {
     pub snapshot: SnapshotId,
     pub parent: Node,
+    /// An element between the parent and the children that the page leaves out, without its own
+    /// children: the menu of a macOS menu item. A full look shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_container: Option<Node>,
     pub offset: usize,
     pub limit: usize,
     /// `None` means the provider could not authoritatively enumerate the direct-child range.

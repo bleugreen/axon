@@ -354,6 +354,18 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
             })
     }
 
+    fn register_page(
+        &mut self,
+        page: &axon_core::ChildPage,
+    ) -> Vec<axon_core::SemanticElementName> {
+        let live_processes = self.backend.live_process_ids().ok();
+        self.semantic_names.register_page_with_liveness(page, |pid| {
+            live_processes
+                .as_ref()
+                .is_none_or(|processes| processes.contains(&pid))
+        })
+    }
+
     /// The backend this router drives, for the facts a daemon answers outside the tool surface.
     /// `health` is the whole of that today: the session's accessibility switch is a live reading,
     /// not a static capability, so it is asked for at the moment a health request arrives.
@@ -1105,11 +1117,24 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
                 } else {
                     None
                 };
-                let page = match cached_page {
-                    Some(page) => page,
+                let (above, capture) = match cached_page {
+                    Some(capture) => {
+                        let above = context
+                            .recorded_above()
+                            .expect("a recorded handle has its context")
+                            .clone();
+                        (above, capture)
+                    }
                     None => {
                         let (handle, _) = self.resolve(params)?;
-                        self.backend
+                        let live = self
+                            .snapshot
+                            .as_ref()
+                            .expect("resolution stores its snapshot");
+                        let above = axon_core::RedactionContext::above(live, &handle)
+                            .expect("resolution answers with an element of its snapshot");
+                        let capture = self
+                            .backend
                             .capture_child_page(&handle, page_request)
                             .map_err(|error| match error {
                                 axon_core::BackendError::StaleHandle { .. } => JsonRpcError {
@@ -1121,36 +1146,16 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
                                     data: Some(json!({"status":"missing","query":target})),
                                 },
                                 error => backend_error(error),
-                            })?
+                            })?;
+                        (above, capture)
                     }
                 };
-                let mut parent = page.parent.clone();
-                parent.children = page.children.clone();
-                let snapshot = Snapshot {
-                    id: page.snapshot.clone(),
-                    app: axon_core::Application {
-                        name: context.app_name().to_owned(),
-                        process_id: context.process_id(),
-                        identifier: context.app_identifier().map(str::to_owned),
-                        menu_bars: Vec::new(),
-                        windows: vec![axon_core::Window {
-                            title: None,
-                            root: parent,
-                        }],
-                    },
-                };
-                let names =
-                    self.register_snapshot(&snapshot, SemanticRegistrationCoverage::Partial);
-                let rendered = axon_core::render_semantic_names(&snapshot, &names);
-                self.snapshot = Some(snapshot);
-                Ok(json!({
-                    "children": axon_core::format_child_page(
-                        &page,
-                        &target,
-                        &rendered,
-                        &request.display,
-                    )
-                }))
+                let page = axon_core::ChildPage::new(context.application(), above, capture);
+                let names = self.register_page(&page);
+                let children =
+                    axon_core::format_child_page(&page, &target, &names, &request.display);
+                self.snapshot = Some(page.into_snapshot());
+                Ok(json!({ "children": children }))
             }
             axon_core::LookMode::ChangeCheck { .. } => Err(rpc_error(
                 -32602,
@@ -2516,6 +2521,7 @@ mod tests {
             let page = axon_core::ChildPageCapture {
                 snapshot: axon_core::SnapshotId::fresh(),
                 parent,
+                skipped_container: None,
                 offset: request.offset,
                 limit,
                 total: Some(total),

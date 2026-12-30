@@ -1096,13 +1096,15 @@ impl PlatformBackend for MacBackend {
     ) -> Result<ChildPageCapture, BackendError> {
         let element = Owned(unsafe { CFRetain(self.element(target)?) });
         // A menu-bearing item pages its menu's items; the item stays the page's parent.
-        let source = paged_menu(element.0).unwrap_or_else(|| element.clone());
+        let menu = paged_menu(element.0);
+        let source = menu.clone().unwrap_or_else(|| element.clone());
         let total = child_count(source.0)
             .ok_or_else(|| op("captureChildPage", "AXChildren count is unavailable"))?;
         let (offset, limit) = requested_range(total, request.offset, request.limit);
         let mut parent = capture_node(element.clone(), 0, 0, &mut 0).node;
         // Paging describes the intentionally omitted direct children; it is not native truncation.
         parent.truncation_reason = None;
+        let skipped_container = menu.map(|menu| capture_node(menu, 0, 0, &mut 0).node);
 
         let mut children = Vec::new();
         let mut all_elements = vec![element];
@@ -1137,6 +1139,7 @@ impl PlatformBackend for MacBackend {
         Ok(ChildPageCapture {
             snapshot,
             parent,
+            skipped_container,
             offset,
             limit,
             total: Some(total),

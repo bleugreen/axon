@@ -1512,6 +1512,7 @@ impl Actor {
         Ok(ChildPageCapture {
             snapshot: snapshot_id,
             parent,
+            skipped_container: None,
             offset,
             limit,
             total,
