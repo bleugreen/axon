@@ -551,7 +551,8 @@ jobs:
           echo 'look(since:) reported unchanged before the press and a change after it'
 
           # The command-line verbs, run through a link because that is how an installed `axon` is
-          # reached. `as_mcp` gives an answer the shape the probe filters read.
+          # reached. `as_mcp` gives an answer the shape the probe filters read. A verb that fails
+          # still prints its answer, so `|| true` leaves the verdict to the check that explains it.
           cli_link="$RUNNER_TEMP/axon-cli-link"
           ln -sfn "$cli" "$cli_link"
           as_mcp() {
@@ -563,13 +564,17 @@ jobs:
             exit 1
           fi
           one_target="$(jq -cn --arg app "$retained_app" --arg name "$one_name" '{app: $app, name: $name}')"
-          cli_invoked="$("$cli_link" invoke "$one_target" AXPress | as_mcp)"
+          cli_invoked="$("$cli_link" invoke "$one_target" AXPress | as_mcp || true)"
           if ! printf '%s' "$cli_invoked" | probe invoked -e >/dev/null; then
             echo '::error::axon invoke did not press the Calculator digit 1 button'
             printf '%s\n' "$cli_invoked" | probe diagnostic
             exit 1
           fi
-          "$cli_link" wait_for_stability "$retained_app" >/dev/null
+          if ! cli_settled="$("$cli_link" wait_for_stability "$retained_app")"; then
+            echo '::error::axon wait_for_stability did not see Calculator settle'
+            printf '%s\n' "$cli_settled" | jq -c '.error // .result.wait'
+            exit 1
+          fi
           cli_after="$("$cli_link" look "$retained_app" --json --no-screenshot | as_mcp)"
           if ! printf '%s' "$cli_after" | probe display_one -e >/dev/null; then
             echo '::error::axon look did not show the digit axon invoke pressed'
@@ -577,7 +582,7 @@ jobs:
             exit 1
           fi
           display_target="$(printf '%s' "$cli_after" | probe '{app: $app, name: [nodes | select(.role == "AXStaticText" and ((.value // "" | gsub("\u200e"; "")) == "1"))][0].name}' -c --arg app "$retained_app")"
-          cli_waited="$("$cli_link" wait_for_value "$display_target" --contains 1 --timeout-ms 2000 | as_mcp)"
+          cli_waited="$("$cli_link" wait_for_value "$display_target" --contains 1 --timeout-ms 2000 | as_mcp || true)"
           if ! printf '%s' "$cli_waited" | probe 'ok and observation.wait.success == true' -e >/dev/null; then
             echo '::error::axon wait_for_value did not find the digit on the Calculator display'
             printf '%s\n' "$cli_waited" | jq -c '.result.structuredContent'

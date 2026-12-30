@@ -386,6 +386,7 @@ automate yet. Install reports the registration, names the reason, and exits 0.
 | 0 | A lifecycle operation succeeded, or status successfully described any state — including a daemon that is not running |
 | 1 | The command was used correctly and could not be completed |
 | 2 | The command was used wrongly |
+| 3 | Not from a lifecycle command: the daemon answered that an action was not delivered or a wait did not succeed. See [the command line](../docs/tool-surface.md#cli) |
 
 Diagnostics go to stderr, so `status --json` stdout stays a single parseable line.
 

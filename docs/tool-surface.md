@@ -860,6 +860,29 @@ The same commands work on every platform whose daemon serves the tool. `look`
 prints the app list as text, and an observation or a page of children as indented
 JSON without the bytes of any image. With `--json` it prints one line: the whole
 JSON-RPC answer, or for a page just the page. The other commands always print the
-answer on one line. If the daemon answers with an error, `look` prints the message
-to stderr and exits 1; the others print the error answer to stdout and exit 0, so
-a script must check it for `error`.
+answer on one line, whatever it says. If the daemon answers with an error, `look`
+prints only the message, to stderr, and exits 1.
+
+For the commands that print the answer, the exit code says what became of the
+request:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The action was delivered, the wait succeeded, or the answer reports neither, as for `permit` |
+| 1 | The daemon answered with an error, which is printed to stdout, or gave no usable answer, which is explained on stderr |
+| 2 | The command was used wrongly |
+| 3 | The daemon answered that the action was not delivered (`dispatchSuccess: false`) or that the wait did not succeed (`wait.success: false`) |
+
+**0 does not mean verified.** The exit code reports delivery. An action answered
+`dispatchSuccess: true, success: false` exits 0, because `success` is advisory: a
+click has no declared postcondition, and what `type` reads back can legitimately
+differ from what it typed, as in a field that formats its text or a secure field
+whose value is withheld. Read `success`, or look again, to learn what the action
+did.
+
+**3 does not always mean that nothing happened.** A refusal, whose `delivery` is
+null, dispatched nothing. With any other `delivery` the action may have had some
+effect, so read `delivery` and `refusal` before trying again.
+
+`permit` exits 0 even when it answers `accessibility: denied`; `axon doctor` exits 1
+when a permission is missing.

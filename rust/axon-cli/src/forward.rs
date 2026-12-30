@@ -1,7 +1,7 @@
 //! The verbs that send one request to the daemon and print its answer.
 
-use crate::{Failure, args};
-use axon_core::{JsonRpcId, JsonRpcRequest};
+use crate::{Answer, Failure, args};
+use axon_core::{JsonRpcId, JsonRpcRequest, exit_code};
 use axon_tool_surface::{Availability, tools};
 use serde_json::Value;
 use std::time::Duration;
@@ -40,8 +40,8 @@ impl Call {
         serde_json::to_string(&request).expect("a request serializes")
     }
 
-    /// What to print for the daemon's answer.
-    pub fn render(&self, answer: &str) -> Result<String, Failure> {
+    /// What to print for the daemon's answer, and the exit code it earns.
+    pub fn render(&self, answer: &str) -> Result<Answer, Failure> {
         let answer: Value = serde_json::from_str(answer).map_err(|error| {
             Failure::failed(format!("the daemon's answer is not JSON: {error}"))
         })?;
@@ -51,9 +51,25 @@ impl Call {
             )));
         }
         match self.output {
-            Output::Envelope => Ok(answer.to_string()),
-            Output::Look { json } => render_look(answer, json),
+            Output::Envelope => Ok(Answer {
+                code: envelope_code(&answer),
+                text: answer.to_string(),
+            }),
+            Output::Look { json } => render_look(answer, json).map(Answer::from),
         }
+    }
+}
+
+/// The exit code for an answer that is printed whole. It reports delivery, not verification: an
+/// action that was delivered with `success: false` is a success here.
+fn envelope_code(answer: &Value) -> i32 {
+    let result = &answer["result"];
+    if answer.get("error").is_some() {
+        exit_code::FAILURE
+    } else if result["dispatchSuccess"] == false || result["wait"]["success"] == false {
+        exit_code::UNSUCCESSFUL
+    } else {
+        exit_code::SUCCESS
     }
 }
 
@@ -106,7 +122,7 @@ pub fn run(
     verb: &str,
     arguments: &[String],
     send: impl FnOnce(&str, Duration) -> Result<String, String>,
-) -> Option<Result<String, Failure>> {
+) -> Option<Result<Answer, Failure>> {
     Some(parse(verb, arguments)?.and_then(|call| {
         let answer = send(&call.line(), call.timeout).map_err(Failure::failed)?;
         call.render(&answer)
@@ -192,7 +208,6 @@ fn app_list(apps: &[Value]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axon_core::exit_code;
     use serde_json::json;
 
     fn call(verb: &str, arguments: &[&str]) -> Call {
@@ -201,7 +216,9 @@ mod tests {
     }
 
     fn rendered(verb: &str, arguments: &[&str], answer: Value) -> Result<String, Failure> {
-        call(verb, arguments).render(&answer.to_string())
+        call(verb, arguments)
+            .render(&answer.to_string())
+            .map(|answer| answer.text)
     }
 
     #[test]
@@ -266,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn look_fails_on_a_daemon_error_and_the_other_verbs_print_it() {
+    fn look_reports_a_daemon_error_without_printing_the_answer() {
         let answer = json!({"jsonrpc": "2.0", "id": "x", "error": {"code": -32000, "message": "no such app"}});
         for arguments in [&["Notes"][..], &["Notes", "--json"]] {
             assert_eq!(
@@ -277,10 +294,64 @@ mod tests {
                 })
             );
         }
-        assert_eq!(
-            rendered("click", &["x"], answer.clone()),
-            Ok(answer.to_string())
-        );
+    }
+
+    #[test]
+    fn the_other_verbs_print_every_answer_and_exit_by_what_it_says() {
+        let error = json!({"code": -32000, "message": "no such app"});
+        for (verb, arguments, key, value, code) in [
+            ("click", &["x"][..], "error", error, exit_code::FAILURE),
+            (
+                "click",
+                &["x"],
+                "result",
+                json!({"success": false, "dispatchSuccess": false, "delivery": null,
+                    "refusal": {"reason": "foregroundNotPermitted"}}),
+                exit_code::UNSUCCESSFUL,
+            ),
+            (
+                "invoke",
+                &["x", "AXPress"],
+                "result",
+                json!({"success": false, "dispatchSuccess": false, "delivery": "semantic", "refusal": null}),
+                exit_code::UNSUCCESSFUL,
+            ),
+            (
+                "type",
+                &["x", "text"],
+                "result",
+                json!({"success": false, "dispatchSuccess": true, "delivery": "semantic"}),
+                exit_code::SUCCESS,
+            ),
+            (
+                "wait_for_value",
+                &[r#"{"app":"Notes","name":"x"}"#, "--equals", "y"],
+                "result",
+                json!({"wait": {"success": false, "status": "predicate_timeout"}}),
+                exit_code::UNSUCCESSFUL,
+            ),
+            (
+                "wait_for_stability",
+                &["Notes"],
+                "result",
+                json!({"wait": {"success": true}}),
+                exit_code::SUCCESS,
+            ),
+            (
+                "permit",
+                &[],
+                "result",
+                json!({"accessibility": "denied", "prompted": true}),
+                exit_code::SUCCESS,
+            ),
+        ] {
+            let answer = json!({"jsonrpc": "2.0", "id": verb, key: value}).to_string();
+            assert_eq!(
+                call(verb, arguments).render(&answer),
+                Ok(Answer { text: answer, code }),
+                "{verb}"
+            );
+        }
     }
 
     #[test]
@@ -347,6 +418,8 @@ mod tests {
     #[test]
     fn a_transport_error_is_a_failure_with_its_own_words() {
         let outcome = run("look", &[], |_, _| Err("no daemon".into())).unwrap();
+        assert_eq!(outcome, Err(Failure::failed("no daemon")));
+        let outcome = run("click", &["x".into()], |_, _| Err("no daemon".into())).unwrap();
         assert_eq!(outcome, Err(Failure::failed("no daemon")));
     }
 }

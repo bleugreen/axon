@@ -36,10 +36,30 @@ impl Failure {
     }
 }
 
+/// What a command prints to stdout, and the exit code that goes with it. The daemon's answer is
+/// printed even when it reports a failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    pub code: i32,
+}
+
+impl From<String> for Answer {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            code: exit_code::SUCCESS,
+        }
+    }
+}
+
 /// Prints a command's outcome and returns the process's exit code.
-pub fn report(program: &str, outcome: Result<String, Failure>) -> i32 {
-    match outcome {
-        Ok(output) => print(&output),
+pub fn report(program: &str, outcome: Result<impl Into<Answer>, Failure>) -> i32 {
+    match outcome.map(Into::into) {
+        Ok(answer) => match print(&answer.text) {
+            exit_code::SUCCESS => answer.code,
+            unprinted => unprinted,
+        },
         Err(failure) => {
             eprintln!("{program}: {}", failure.message);
             failure.code

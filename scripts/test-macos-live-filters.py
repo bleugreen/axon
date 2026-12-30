@@ -163,7 +163,8 @@ class Filters(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def run_probe(self, captures):
+    def run_probe(self, captures, failing=None):
+        """`failing` maps a command-line verb to the exit code and answer it gives instead."""
         # Extract the workflow rather than keeping a second copy of its shell logic.
         helper = runpy.run_path(str(REPO / "scripts/test-macos-live-recovery"))
         body = helper["run_block"](helper["job_lines"](
@@ -182,6 +183,10 @@ fixture = lambda name: json.loads((pathlib.Path(os.environ["FIXTURES"]) / (name 
 if sys.argv[1] != "mcp":
     with pathlib.Path(os.environ["VERBS"]).open("a") as stream:
         stream.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+    failing = json.loads(os.environ["FAILING"]).get(sys.argv[1])
+    if failing:
+        print(json.dumps(failing[1]))
+        sys.exit(failing[0])
     if sys.argv[1:] == ["look"]:
         sys.exit(print("apps: 1\\n- Calculator"))
     print(json.dumps({"jsonrpc": "2.0", "id": "x", "result": {
@@ -207,7 +212,7 @@ print(json.dumps(fixture(name)))
             result = subprocess.run([helper["BASH"], "-c", script], cwd=REPO, text=True,
                 capture_output=True, timeout=120,
                 env={**os.environ, "cli": str(cli), "REQUESTS": str(log),
-                     "VERBS": str(verbs), "RUNNER_TEMP": directory,
+                     "VERBS": str(verbs), "FAILING": json.dumps(failing or {}), "RUNNER_TEMP": directory,
                      "FIXTURES": str(LIVE / "responses"), "CAPTURES": json.dumps(captures)})
             requests = [json.loads(line) for line in log.read_text().splitlines()]
             self.verbs = [json.loads(line) for line in verbs.read_text().splitlines()] if verbs.exists() else []
@@ -262,6 +267,28 @@ print(json.dumps(fixture(name)))
         self.assertEqual(json.loads(self.verbs[1][2]), {"app": "Calculator", "name": prefix + "1"})
         self.assertEqual(json.loads(self.verbs[4][2]),
                          {"app": "Calculator", "name": "calculatorkeypadview/edit-field/1"})
+
+    def test_a_failing_verb_reaches_its_diagnostic(self):
+        captures = [
+            "look-full", "look-shallow", "child-page-after-full",
+            "invoke-clear-directly-after-full", "invoke-clear-directly-after-full",
+            "look-after-one", "look-after-one", "since-settle-0",
+            "invoke-clear-directly-after-full", "since-changed-0", "look-screentext",
+        ]
+        error = (1, {"error": {"code": -32000, "message": "refused by the fake"}})
+        timeout = (3, {"result": {"wait": {"success": False, "status": "fake timeout"}}})
+        for verb, failure, headline, detail in [
+            ("invoke", error, "axon invoke did not press", "refused by the fake"),
+            ("wait_for_stability", error, "axon wait_for_stability did not see", "refused by the fake"),
+            ("wait_for_stability", timeout, "axon wait_for_stability did not see", "fake timeout"),
+            ("wait_for_value", timeout, "axon wait_for_value did not find", "fake timeout"),
+        ]:
+            with self.subTest(verb=verb, code=failure[0]):
+                result, _ = self.run_probe(captures, {verb: failure})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("::error::" + headline, result.stdout)
+                self.assertIn(detail, result.stdout)
+                self.assertEqual(self.verbs[-1][1], verb)
 
 
 if __name__ == "__main__":
