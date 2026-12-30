@@ -150,7 +150,7 @@ daemon build, then verifies the
 result twice with `scripts/check-app-layout --team JBS95V8M7P`: once on the stapled bundle and once
 on the bundle extracted from the archive users download. The test workflow's package smoke step runs
 the same script without `--team`, and `scripts/check-tool-surface` runs in CI so the generated
-`schema/tool-surface-v1.json` cannot drift from `ToolSurfaceSpec.swift`.
+`schema/tool-surface-v1.json` cannot drift from `rust/axon-tool-surface`.
 
 ### The Windows and Linux daemons
 

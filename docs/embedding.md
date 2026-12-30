@@ -64,7 +64,7 @@ confirm that the binary it installed is the one that is running.
 
 ## The one client surface
 
-There is one tool surface, defined once in `Sources/AxonCore/ToolSurfaceSpec.swift` and exported as
+There is one tool surface, defined once in `rust/axon-tool-surface` and exported as
 `schema/tool-surface-v1.json`. It is reached two ways, and both are covered by compatibility
 expectations: an agent host speaks MCP over stdio, and a program speaks JSON-RPC to the daemon
 socket. Neither is a second implementation — they are two doors into the same daemon.

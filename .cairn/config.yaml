@@ -31,6 +31,7 @@ checks:
       - Sources/AxonClient/AxonVersion.swift
       - rust/Cargo.toml
       - rust/axon-core/Cargo.toml
+      - rust/axon-tool-surface/Cargo.toml
       - rust/axon-mac/Cargo.toml
       - rust/axon-win/Cargo.toml
       - rust/axon-linux/Cargo.toml
@@ -152,7 +153,8 @@ checks:
       cd rust
       rustup toolchain install --no-self-update  # rust-toolchain.toml
       rustc --version
-      cargo test -p axon-core
+      cargo test -p axon-core -p axon-tool-surface
+      ../scripts/check-tool-surface
       cargo fmt --all -- --check
       cargo clippy --workspace --all-targets -- -D warnings
     when: review
@@ -160,6 +162,10 @@ checks:
     impact:
       - rust/**
       - rust-toolchain.toml
+      - schema/**
+      - scripts/check-tool-surface
+      - Sources/AxonCLI/ToolUsage.generated.swift
+      - docs/tool-surface.md
     executor:
       name: bgsrv-ub
     verdictPlatforms: [linux]
