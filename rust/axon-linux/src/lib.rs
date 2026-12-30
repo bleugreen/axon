@@ -2938,6 +2938,25 @@ mod tests {
         assert_eq!(unknown["error"]["data"]["path"], "params.arguments.source");
     }
 
+    /// The shared schema demands a `target` or an `app` for `scroll`. Linux never offered a scroll
+    /// that gives neither, over MCP or the socket.
+    #[test]
+    fn a_scroll_giving_neither_target_nor_app_is_refused() {
+        let mut router = Router::new(backend(vec![node("Field")], None));
+        let scrolls = router.backend.scrolls.clone();
+        for arguments in [json!({}), json!({"deltaY":-120})] {
+            let facade = call_through_mcp(&mut router, "scroll", arguments.clone());
+            assert_eq!(facade["error"]["data"]["path"], "params.name", "{facade}");
+
+            let socket = router.request(request("scroll", arguments)).unwrap();
+            let JsonRpcResponse::Failure(failure) = socket else {
+                panic!("Linux must refuse scroll: {socket:?}")
+            };
+            assert_eq!(failure.error.code, -32004);
+        }
+        assert_eq!(*scrolls.borrow(), 0);
+    }
+
     #[test]
     fn every_listed_tool_answers_a_minimal_call() {
         let observed = || {
