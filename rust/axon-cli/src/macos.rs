@@ -50,9 +50,12 @@ pub fn main() -> i32 {
             || current(&socket, &Jobs::installed()),
             |report| {
                 let registered = report.registration.path.as_ref().map(PathBuf::from);
+                // A daemon launched by hand runs without a registration.
+                let serving = report.daemon.provenance.as_ref();
                 let link = home().join(".local/bin/axon");
                 let in_use: Vec<PathBuf> = registered
                     .into_iter()
+                    .chain(serving.map(|daemon| PathBuf::from(&daemon.executable_path)))
                     .chain(env::current_exe().ok())
                     .chain([link])
                     .collect();
