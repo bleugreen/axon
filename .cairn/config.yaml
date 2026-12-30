@@ -10,9 +10,8 @@
 #   - bgsrv-mac is never used for Rust: macOS Local Network privacy blocks cargo
 #     from reaching the crate mirror in its ~/.cargo/config.toml, so the macOS
 #     checks name a machine rather than `os: macos`.
-#   - There is no swift check yet: no fleet Mac but the operator's desktop has a
-#     full Swift toolchain, so test.yml's `swift` job stays on GitHub Actions.
-#     docs/ci.md holds the definition to restore once bginf-studio has one.
+#   - There is no swift check yet, so test.yml's `swift` job stays on GitHub
+#     Actions. docs/ci.md holds the definition to restore on bginf-studio.
 #   - rust-linux needs Xvfb, xdpyinfo and Tesseract; only
 #     bginf-halo (Fedora, formerly enrolled as "fedora") has them, executors
 #     cannot apt-get install, and no toolchain selector can name them.
