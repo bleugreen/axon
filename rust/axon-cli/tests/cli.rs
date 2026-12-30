@@ -17,10 +17,7 @@ const AXON: &str = env!("CARGO_BIN_EXE_axon");
 const TARGET: &str = r#"{"app":"Notes","name":"main/submit"}"#;
 
 fn temporary() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("axon")
-        .tempdir_in("/tmp")
-        .unwrap()
+    tempfile::tempdir().unwrap()
 }
 
 fn axon(program: impl AsRef<Path>, root: &Path, arguments: &[&str]) -> Command {

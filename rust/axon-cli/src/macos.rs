@@ -4,7 +4,7 @@
 use axon_cli::{Failure, forward, print, report, status};
 use axon_core::{
     DaemonReport, HealthPlatform, HealthReport, JobState, NotRunningHealth, PermissionState,
-    RegistrationHealth, RegistrationMechanism, SessionHealth, exit_code, health::reason,
+    RegistrationHealth, RegistrationMechanism, SessionHealth, health::reason,
 };
 use serde_json::{Value, json};
 use std::{
@@ -511,6 +511,7 @@ fn newest_first(left: &Path, right: &Path) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axon_core::exit_code;
     use std::{cell::RefCell, os::unix::net::UnixListener, rc::Rc};
 
     struct Fixture {
@@ -520,13 +521,8 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            // Short, because a socket path has about a hundred bytes.
-            let root = tempfile::Builder::new()
-                .prefix("axon")
-                .tempdir_in("/tmp")
-                .unwrap();
             Self {
-                root,
+                root: tempfile::tempdir().unwrap(),
                 calls: Rc::default(),
             }
         }
