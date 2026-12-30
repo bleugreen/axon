@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Installs, updates, restarts and removes a packaged Axon.app under the real launchd.
+
+    scripts/test-macos-launchd <Axon.app>
+
+Only for a disposable GitHub-hosted runner, and it refuses to run anywhere else: it registers
+dev.axon.daemon and dev.axon.menu for the logged-in user, which on any other Mac would replace the
+Axon that person uses. The Rust tests cover the same transactions against a launchd that is not real;
+this is the one place a pull request meets launchctl itself.
+
+The app may be signed ad hoc, so this says nothing about permissions. The signed qualification does.
+"""
+import json, os, pathlib, shutil, subprocess, sys, time
+
+HOME = pathlib.Path.home()
+REPO = pathlib.Path(__file__).resolve().parents[1]
+AGENTS = HOME / "Library/LaunchAgents"
+INSTALLS = HOME / ".local/lib/axon"
+DOMAIN = f"gui/{os.getuid()}"
+DAEMON, MENU, UPDATER = "dev.axon.daemon", "dev.axon.menu", "dev.axon.updater"
+
+
+def run(*argv, expect=0):
+    done = subprocess.run([str(a) for a in argv], capture_output=True, text=True, timeout=120)
+    print(f"$ {' '.join(str(a) for a in argv)}\n{done.stdout}{done.stderr}", flush=True)
+    check(f"exit code {expect}", done.returncode == expect, f"(exited {done.returncode})")
+    return done.stdout
+
+
+def job(label):
+    """What launchd says about a loaded job, or None."""
+    done = subprocess.run(["/bin/launchctl", "print", f"{DOMAIN}/{label}"], capture_output=True, text=True)
+    if done.returncode:
+        return None
+    facts = {}
+    for line in done.stdout.splitlines():
+        key, separator, value = line.strip().partition(" = ")
+        if separator:
+            facts.setdefault(key, value)
+    return facts
+
+
+def pids():
+    return [(job(label) or {}).get("pid") for label in (DAEMON, MENU)]
+
+
+def check(what, ok, detail=""):
+    print(f"{'ok' if ok else 'FAILED'}: {what} {detail}", flush=True)
+    if not ok:
+        for log in sorted((HOME / "Library/Logs/Axon").glob("*.log")):
+            print(f"--- {log}\n{log.read_text(errors='replace')[-4000:]}")
+        sys.exit(1)
+
+
+def place(app, version):
+    """A finished install, as install.sh and the updater leave one."""
+    directory = INSTALLS / version
+    directory.mkdir(parents=True)
+    run("/usr/bin/ditto", app, directory / "Axon.app")
+    (directory / ".axon-install-complete").write_text(version + "\n")
+    return directory / "Axon.app"
+
+
+def serving(app, step):
+    """Both jobs run from `app`, and the daemon launchd started is the one that answers."""
+    deadline = time.time() + 20
+    while None in pids() and time.time() < deadline:
+        time.sleep(0.25)
+    status = json.loads(run(app / "Contents/Resources/bin/axon", "status", "--json"))
+    daemon, menu = job(DAEMON) or {}, job(MENU) or {}
+    check(step, None not in pids()
+          and daemon["program"] == str(app / "Contents/MacOS/Axon") == status["registration"]["path"]
+          and menu["program"].startswith(f"{app}/Contents/Library/Applications/")
+          and status["daemon"]["running"] and str(status["daemon"]["processId"]) == daemon["pid"], pids())
+
+
+def main(packaged):
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        sys.exit("this replaces the Axon installed for this user; it runs only on a GitHub-hosted runner")
+    if any(AGENTS.glob("dev.axon.*")) or INSTALLS.exists():
+        sys.exit("this machine already has an Axon")
+
+    old, older = place(packaged, "0.0.2"), place(packaged, "0.0.1")
+    run(old / "Contents/Resources/bin/axon", "daemon", "install")
+    serving(old, "install registers and starts both jobs")
+    before = {label: (AGENTS / f"{label}.plist").read_text() for label in (DAEMON, MENU)}
+
+    # An update as the menu hands it over: the new bundle in place, and the job 0.4.1 writes to finish it.
+    app = place(packaged, "0.0.3")
+    cli = app / "Contents/Resources/bin/axon"
+    plist = AGENTS / f"{UPDATER}.plist"
+    fixture = (REPO / "schema/fixtures/launchd/updater.plist").read_text()
+    plist.write_text(fixture.replace("/Users/axon/.local/lib/axon/0.4.1/Axon.app", str(app)).replace("/Users/axon/", f"{HOME}/"))
+    run("/bin/launchctl", "bootstrap", DOMAIN, plist)
+    deadline = time.time() + 60
+    while ((job(UPDATER) or {}).get("pid") or plist.exists()) and time.time() < deadline:
+        time.sleep(0.25)
+    # A finished job stays loaded until the next menu to start clears it, and that menu can be the
+    # one this install started, so by now it may be gone. Its log says how it went either way.
+    log = (HOME / "Library/Logs/Axon/updater.out.log").read_text()
+    finished = job(UPDATER)
+    check("the updater job succeeded and removed its own plist",
+          "daemon ready (pid " in log and not plist.exists()
+          and (finished is None or finished.get("last exit code") == "0"), finished)
+    serving(app, "the update moved both jobs to the new bundle")
+    for label, text in before.items():
+        now = (AGENTS / f"{label}.plist").read_text()
+        check(f"only the path changed in {label}", now == text.replace(str(old), str(app)))
+    check("the version before the last one was pruned", old.exists() and not older.parent.exists())
+
+    was = pids()
+    run(cli, "daemon", "restart")
+    serving(app, "restart brings both back")
+    check("restart replaced both processes", not set(was) & set(pids()))
+    run(cli, "shutdown")
+    check("shutdown unloads both and keeps the plists",
+          not job(DAEMON) and not job(MENU) and all((AGENTS / f"{label}.plist").exists() for label in (DAEMON, MENU)))
+    run(cli, "start")
+    serving(app, "start loads them again")
+    was = pids()
+    run(cli, "start")
+    check("start leaves running jobs alone", was == pids())
+    for _ in range(2):
+        run(cli, "daemon", "uninstall")
+        check("uninstall leaves nothing", not job(DAEMON) and not job(MENU) and not list(AGENTS.glob("dev.axon.*")))
+    run(cli, "daemon", "restart", expect=1)
+    run(cli, "daemon", "install")
+    serving(app, "install after uninstall")
+    run(cli, "daemon", "uninstall")
+    shutil.rmtree(INSTALLS)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main(pathlib.Path(sys.argv[1]).resolve())

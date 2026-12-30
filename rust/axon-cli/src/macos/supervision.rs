@@ -315,7 +315,7 @@ impl Lifecycle<'_> {
             Snapshot::take(self.jobs, menu.label)?,
         ];
         let mut step = "write the daemon registration";
-        let mut attempt = || {
+        let attempt = || {
             self.jobs.register(daemon)?;
             step = "write the menu registration";
             self.jobs.register(menu)?;
@@ -636,8 +636,6 @@ mod tests {
         calls: Vec<String>,
         /// Labels that will not load.
         refuses: Vec<&'static str>,
-        /// Whether a loaded daemon answers.
-        silent: bool,
         loads: u32,
     }
 
@@ -775,7 +773,7 @@ mod tests {
                 launchd.loads += 1;
                 let pid = 500 + launchd.loads;
                 launchd.loaded.insert(label.into(), pid);
-                if label == DAEMON_LABEL && !launchd.silent {
+                if label == DAEMON_LABEL {
                     let plist = plist::Value::from_file(last).unwrap();
                     let program = &plist.as_dictionary().unwrap()["ProgramArguments"];
                     let program = program.as_array().unwrap()[0].as_string().unwrap();
@@ -1135,6 +1133,27 @@ mod tests {
             .register(&Job::menu("/Applications/Other.app", "/tmp/x"))
             .unwrap();
         assert_eq!(fixture.plan("0.4.1"), Plan::Install, "another copy's menu");
+    }
+
+    /// Foundation spelled accented paths decomposed, so 0.4.1's plists do; this CLI keeps the
+    /// spelling on disk. They name one file, and the registration must not read as another copy's.
+    #[test]
+    fn a_registration_spelled_as_foundation_spelled_it_is_still_this_copys() {
+        let fixture = Fixture::new();
+        let (typed, foundation) = ("café", "cafe\u{301}");
+        assert_ne!(typed, foundation);
+        fixture.make_install(typed);
+        let lifecycle = fixture.lifecycle(typed);
+        let bundle = lifecycle.bundle().unwrap();
+        let app = bundle.app.replace(typed, foundation);
+        let main = bundle.main.replace(typed, foundation);
+        for job in [
+            Job::daemon(&main, "/tmp/x", |_| None),
+            Job::menu(&app, "/tmp/x"),
+        ] {
+            fixture.jobs.register(&job).unwrap();
+        }
+        assert_eq!(lifecycle.plan(Some(&bundle)), Plan::Resume);
     }
 
     #[test]

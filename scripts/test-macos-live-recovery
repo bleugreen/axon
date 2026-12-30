@@ -608,7 +608,7 @@ def main() -> int:
           expect=["still running as pid(s) 901"], forbid=["axon shutdown"],
           leftovers="901", STUB_PKILL_STICKY="true", loaded=both)
     check("park", park, "fails when the daemon label has drifted from the CLI's", 1,
-          expect=["has drifted from LaunchAgentConfiguration"],
+          expect=["has drifted from the CLI"],
           forbid=["axon shutdown", f"launchctl bootout {menu}"],
           plists=[], STUB_STATUS=status_doc(registered=True))
     check("park", park, "fails when the CLI supervises a job label this workflow does not name", 1,

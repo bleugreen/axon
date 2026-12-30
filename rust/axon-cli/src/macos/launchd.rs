@@ -79,7 +79,8 @@ impl Job {
 
     /// The plist, byte for byte as Foundation wrote it for earlier releases, so that registering the
     /// same install again changes nothing. The `plist` crate escapes quotes and leaves off the last
-    /// newline, which Foundation does not.
+    /// newline, which Foundation does not. One thing is not copied: Foundation decomposed accented
+    /// characters in paths, and a path here stays as the file system spells it.
     fn plist(&self, logs: &str) -> String {
         let environment: String = self
             .environment
@@ -348,7 +349,8 @@ mod tests {
             ("menu", Job::menu(APP, "/tmp/axon.sock")),
             ("menu-odd-path", Job::menu(ODD, "/tmp/axon.sock")),
         ] {
-            assert_eq!(job.plist(LOGS), fixture(name), "{name}");
+            let written = fixture(name).replace("e\u{301}", "é");
+            assert_eq!(job.plist(LOGS), written, "{name}");
         }
     }
 
