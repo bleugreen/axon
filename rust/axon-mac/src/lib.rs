@@ -3636,10 +3636,12 @@ mod tests {
             }
             fn set_value(
                 &mut self,
-                _: &SnapshotHandle,
-                _: &str,
+                target: &SnapshotHandle,
+                value: &str,
             ) -> Result<(), axon_core::BackendError> {
-                unreachable!()
+                self.invoked_handles.push(target.clone());
+                self.dispatches.push(format!("set {value}"));
+                Ok(())
             }
             fn focus(&mut self, _: &SnapshotHandle) -> Result<(), axon_core::BackendError> {
                 unreachable!()
@@ -4981,7 +4983,7 @@ mod tests {
         #[test]
         fn change_checks_withhold_what_a_plain_look_withholds() {
             let mut fake = NativeFake::new();
-            // Phone numbers survive slugging, so these labels also reach the elements' names.
+            // Phone numbers survive slugging, so a name derived from one would print it whole.
             let (removed, renamed, added) = ("212-555-0187", "646-555-0134", "415-555-2671");
             let button = |title| node("AXButton", Some(title), &[], rect(0.0, 0.0, 10.0, 10.0));
             let children = &mut fake.snapshot.app.windows[0].root.children;
@@ -5011,11 +5013,14 @@ mod tests {
             assert_eq!(change["from"], Value::Null);
             assert_eq!(change["to"], "<redacted: auth-credential>");
             let phone = "<redacted: pii-identifier>";
-            assert_eq!(answer["diff"]["changed"][1]["name"], phone);
+            assert_eq!(answer["diff"]["changed"][1]["field"], "value");
             assert_eq!(answer["diff"]["changed"][1]["to"], phone);
-            assert_eq!(answer["diff"]["added"][0]["name"], phone);
-            assert_eq!(answer["diff"]["added"][0]["label"], phone);
-            assert_eq!(answer["diff"]["removed"], json!([phone]));
+            // With both labels withheld, the replaced button is the same button with a new label.
+            assert_eq!(answer["diff"]["changed"][2]["field"], "label");
+            assert_eq!(answer["diff"]["changed"][2]["from"], phone);
+            assert_eq!(answer["diff"]["changed"][2]["to"], phone);
+            assert_eq!(answer["diff"]["added"], json!([]));
+            assert_eq!(answer["diff"]["removed"], json!([]));
             assert_withheld(&answer);
 
             router.observations.clear();
@@ -5033,6 +5038,63 @@ mod tests {
                 "<redacted: auth-credential>"
             );
             assert_eq!(fallback["observation"].pointer(value), plain.pointer(value));
+        }
+
+        #[test]
+        fn an_element_with_a_withheld_value_is_acted_on_by_its_issued_name() {
+            let mut fake = NativeFake::new();
+            let field = |description: Option<&str>, value: &str, y: f64| {
+                let mut field = node("AXTextField", None, &["AXPress"], rect(0.0, y, 10.0, 10.0));
+                field.description = description.map(str::to_owned);
+                field.value = Some(value.into());
+                field.editable = true;
+                field
+            };
+            let children = &mut fake.snapshot.app.windows[0].root.children;
+            let first = children.len();
+            children.push(field(Some("API key"), "hunter2", 0.0));
+            children.push(field(None, "ada@example.com", 20.0));
+            children.push(field(None, "bob@example.com", 40.0));
+            let mut router = router(fake);
+            let observed = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false}),
+            );
+            let text = observed.to_string();
+            for secret in ["hunter2", "ada", "bob", "example"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+
+            for (offset, value) in ["hunter2", "ada@example.com", "bob@example.com"]
+                .into_iter()
+                .enumerate()
+            {
+                let name = observed
+                    .pointer(&format!(
+                        "/app/windows/0/root/children/{}/name",
+                        first + offset
+                    ))
+                    .and_then(Value::as_str)
+                    .expect("a withheld element is still named");
+                let target = json!({"app":"TextEdit","name":name});
+                for (method, params) in [
+                    ("invoke", json!({"target":target,"name":"AXPress"})),
+                    ("click", json!({"target":target})),
+                    ("type", json!({"target":target,"value":"replacement"})),
+                ] {
+                    let result = ok(&mut router, method, params);
+                    assert_eq!(result["resolution"]["status"], "unique", "{method} {name}");
+                    let capture = router.backend.last_capture.as_ref().unwrap();
+                    let handle = router.backend.invoked_handles.last().unwrap();
+                    let acted_on = capture
+                        .node(capture.index_for_handle(handle).unwrap())
+                        .unwrap();
+                    assert_eq!(acted_on.value.as_deref(), Some(value), "{method} {name}");
+                }
+            }
+            assert_eq!(router.backend.invoked_handles.len(), 9);
+            assert_eq!(router.backend.dispatches, ["set replacement"; 3]);
         }
 
         #[test]

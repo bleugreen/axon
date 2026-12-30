@@ -580,8 +580,8 @@ gated on permissions, so no grant or session state changes the answer.
 ## Redaction
 
 The text in `look`, `look(since:)`, and `wait_for_stability` answers is redacted where it matches
-Axon's built-in rules for credentials, financial data, and personal data. Other answers, semantic
-names, and screenshots can still carry such text; see
+Axon's built-in rules for credentials, financial data, and personal data. Other answers and
+screenshots can still carry such text; see
 [What is not withheld](tool-surface.md#what-is-not-withheld). Before 0.4.0 Axon could also redact values found in a
 1Password-backed index that `axon refresh-secrets` built; that capability is retired.
 `refresh-secrets` exits non-zero saying so, and `daemon install` deletes the index file an earlier

@@ -135,9 +135,10 @@ fn describing_an_observation_costs_a_bounded_number_of_copies_of_it() {
 
     // Describing an element legitimately costs a few times what storing it does: a draft name with
     // its lineage, and a locator carrying the element's own text and that of its nearest ancestors.
+    // Naming also redacts the whole tree once, through JSON, to learn which text it may not use.
     // The ceiling is set well clear of that, because what it exists to catch is off by two orders of
     // magnitude -- one copy of the whole tree per element, which is hundreds of copies here.
-    let ceiling = 24;
+    let ceiling = 40;
     assert!(
         large_spent <= ceiling,
         "registering a {large}-element observation allocated {large_spent} copies of it \
