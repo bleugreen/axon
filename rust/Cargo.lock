@@ -285,6 +285,7 @@ version = "0.4.1"
 dependencies = [
  "ashpd",
  "atspi",
+ "axon-cli",
  "axon-core",
  "base64 0.22.1",
  "enumflags2",
@@ -341,6 +342,7 @@ dependencies = [
 name = "axon-win"
 version = "0.4.1"
 dependencies = [
+ "axon-cli",
  "axon-core",
  "base64 0.22.1",
  "regex",

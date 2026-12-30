@@ -36,7 +36,10 @@ fn linux_main() -> Result<i32, Box<dyn std::error::Error>> {
         verb => {
             let forwarded = axon_cli::forward::run(verb, &args[1..], |line, timeout| {
                 socket::request(line, timeout).map_err(|error| {
-                    format!("no answer from the daemon at {}: {error}", socket::endpoint())
+                    format!(
+                        "no answer from the daemon at {}: {error}",
+                        socket::endpoint()
+                    )
                 })
             });
             if let Some(outcome) = forwarded {
