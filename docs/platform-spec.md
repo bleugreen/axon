@@ -12,7 +12,7 @@ The public tools and their parameter schemas have one machine-readable source of
 truth: [`rust/axon-tool-surface/src/tools.rs`](../rust/axon-tool-surface/src/tools.rs).
 The generated signatures in [`tool-surface.md`](tool-surface.md) are checked
 against it. Implementations must expose the tools declared there: `look`, `permit`,
- `click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`,
+`click`, `type`, `keyboard`, `scroll`, `drag`, `invoke`,
 `wait_for_value`, and `wait_for_stability`.
 
 This document deliberately does not copy their signatures. A surface change

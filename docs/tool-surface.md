@@ -376,8 +376,8 @@ source.
 
 `wait_for_value(target, contains|equals|matches)` repeatedly resolves an app-scoped
 semantic name and reads the unique target's readable state until the predicate holds
-or the bounded timeout elapses. A call gives exactly one of the three predicates. It checks readable text fields including
-`AXValue`, `AXTitle`, `AXDescription`, identifier, and help, so browser controls
+or the bounded timeout elapses. A call gives exactly one of the three predicates.
+It checks readable text fields including `AXValue`, `AXTitle`, `AXDescription`, identifier, and help, so browser controls
 whose user-facing label is exposed as `AXDescription` can be waited on honestly.
 Timeouts return `success: false` with elapsed milliseconds and either the last
 observed readable state (`predicate_timeout`) or the last missing/ambiguous
