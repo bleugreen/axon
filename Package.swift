@@ -11,8 +11,7 @@ let package = Package(
         .executable(name: "axon", targets: ["AxonCLI"]),
         .executable(name: "AxonMenuApp", targets: ["AxonMenuApp"]),
         .library(name: "AxonClient", targets: ["AxonClient"]),
-        .library(name: "AxonCore", targets: ["AxonCore"]),
-        .executable(name: "tool-surface-exporter", targets: ["ToolSurfaceExporter"])
+        .library(name: "AxonCore", targets: ["AxonCore"])
     ],
     targets: [
         // The unprivileged half of Axon: the socket client, health and contract models, bundle and
@@ -24,10 +23,6 @@ let package = Package(
         .target(
             name: "AxonCore",
             dependencies: ["AxonClient"]
-        ),
-        .executableTarget(
-            name: "ToolSurfaceExporter",
-            dependencies: ["AxonClient", "AxonCore"]
         ),
         .executableTarget(
             name: "AxonCLI",

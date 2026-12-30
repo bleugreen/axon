@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Byte-checks the checked-in tool-surface artifact against the Swift-owned contract.
+# Byte-checks the files generated from the tool surface declared in rust/axon-tool-surface.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-ARTIFACT="schema/tool-surface-v1.json"
+GENERATED=(schema/tool-surface-v1.json Sources/AxonCLI/ToolUsage.generated.swift)
 # BSD mktemp substitutes only trailing X's, so a suffix after them would make one fixed name.
-TMP="$(mktemp "${TMPDIR:-/tmp}/tool-surface-v1.XXXXXX")"
-trap 'rm -f "$TMP"' EXIT
-GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-  swift run --disable-sandbox --quiet tool-surface-exporter "$TMP"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/tool-surface.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+cargo run --quiet --locked --manifest-path rust/Cargo.toml -p axon-tool-surface -- "$TMP"
 if [[ "${1:-}" == "--write" ]]; then
-  cp "$TMP" "$ARTIFACT"
-  printf 'wrote %s\n' "$ARTIFACT"
-  # The generated clients are derived from this artifact, so rewriting it without them leaves the
+  for file in "${GENERATED[@]}"; do
+    cp "$TMP/$file" "$file"
+    printf 'wrote %s\n' "$file"
+  done
+  # The generated clients are derived from the artifact, so rewriting it without them leaves the
   # tree internally inconsistent.
   scripts/check-sdk-ts --write
-  # Not exec: that would replace this shell before its EXIT trap removes the temporary artifact.
+  # Not exec: that would replace this shell before its EXIT trap removes the temporary directory.
   scripts/check-sdk-python --write
   exit 0
 fi
@@ -23,9 +24,15 @@ if [[ $# -gt 0 ]]; then
   printf 'unknown argument: %s\n' "$1" >&2
   exit 2
 fi
-if ! cmp -s "$TMP" "$ARTIFACT"; then
-  printf 'tool surface drift: %s does not match ToolSurfaceSpec.swift\n' "$ARTIFACT" >&2
+drift=0
+for file in "${GENERATED[@]}"; do
+  if ! cmp -s "$TMP/$file" "$file"; then
+    printf 'tool surface drift: %s does not match rust/axon-tool-surface\n' "$file" >&2
+    drift=1
+  fi
+done
+if [[ "$drift" == 1 ]]; then
   printf 'run scripts/check-tool-surface --write to regenerate it\n' >&2
   exit 1
 fi
-printf '%s\n' "$ARTIFACT"
+printf '%s\n' "${GENERATED[@]}"

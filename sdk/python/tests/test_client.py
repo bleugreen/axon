@@ -119,13 +119,13 @@ class TestConnect:
 
 
 class TestAvailability:
-    def test_admits_either_macos_facade(self) -> None:
+    def test_admits_exactly_what_the_macos_daemon_serves(self) -> None:
         daemon, axon = connect_to(socket_health())
         try:
-            # drag is swift-only and click is on every facade; macOS advertises both.
-            assert axon.supports("drag")
             assert axon.supports("click")
+            assert axon.supports("navigate")
             assert not axon.supports("capture_screen")
+            assert not axon.supports("drag")  # no daemon serves it
         finally:
             daemon.stop()
 

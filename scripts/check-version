@@ -34,9 +34,9 @@ SWIFT_VERSION_FILE="Sources/AxonClient/AxonVersion.swift"
 CARGO_WORKSPACE_FILE="rust/Cargo.toml"
 TYPESCRIPT_PACKAGE_FILE="sdk/ts/package.json"
 PYTHON_PACKAGE_FILE="sdk/python/pyproject.toml"
-# Generated from ToolSurfaceSpec.swift (which reads AxonVersion.current) by
+# Generated from rust/axon-tool-surface (which reads the workspace version) by
 # scripts/check-tool-surface, and published to clients; checked here as a literal too, because the
-# version job runs where Swift does not.
+# version job has no compiler.
 TOOL_SURFACE_FILE="schema/tool-surface-v1.json"
 
 read_swift_version() {
@@ -96,7 +96,7 @@ check "$TOOL_SURFACE_FILE productVersion" "$(read_tool_surface_version)"
 
 # Every product crate must inherit the workspace version rather than pinning its own. axon-mac is
 # the macOS daemon inside Axon.app, so its `version` is the bundle's.
-for crate in axon-core axon-mac axon-win axon-linux; do
+for crate in axon-core axon-tool-surface axon-mac axon-win axon-linux; do
   if ! grep -q '^version\.workspace = true$' "rust/$crate/Cargo.toml"; then
     printf 'version drift: rust/%s/Cargo.toml does not inherit version.workspace\n' "$crate" >&2
     failures=$((failures + 1))

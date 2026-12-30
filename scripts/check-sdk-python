@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Byte-checks the checked-in Python client against the tool-surface artifact it is generated from.
-# The artifact itself is checked against ToolSurfaceSpec.swift by scripts/check-tool-surface.
+# The artifact itself is checked against rust/axon-tool-surface by scripts/check-tool-surface.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"

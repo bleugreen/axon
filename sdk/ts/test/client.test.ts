@@ -244,6 +244,7 @@ describe("platform availability", () => {
     try {
       expect(axon.supports("navigate")).toBe(true);
       expect(axon.supports("capture_screen")).toBe(false);
+      expect(axon.supports("drag")).toBe(false); // no daemon serves it
       await expect(axon.raw.capture_screen()).rejects.toThrow(/not available on macos/);
       expect(daemon.received.map((r) => r.method)).toEqual(["health"]);
     } finally {

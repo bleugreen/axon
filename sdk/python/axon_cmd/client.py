@@ -47,7 +47,7 @@ __all__ = [
 ]
 
 Platform = Literal["macos", "linux", "windows"]
-Facade = Literal["swift", "mac", "windows", "linux"]
+Facade = Literal["mac", "windows", "linux"]
 
 
 class HealthSession(TypedDict, total=False):
@@ -95,15 +95,9 @@ class Health(TypedDict, total=False):
     capabilities: Required[Sequence[HealthCapability]]
 
 
-def _facades_for(platform: Platform | str) -> tuple[Facade, ...]:
-    """
-    A platform can be served by more than one daemon build, and the report names the operating
-    system rather than the build. macOS therefore admits any tool either macOS facade advertises;
-    the daemon stays the authority and refuses what it does not implement.
-    """
-    if platform == "macos":
-        return ("swift", "mac")
-    return ("linux",) if platform == "linux" else ("windows",)
+def _facade_for(platform: Platform) -> Facade:
+    """The daemon facade serving a platform; the report says ``macos`` where availability says ``mac``."""
+    return "mac" if platform == "macos" else platform
 
 
 def _ungranted(health: Health) -> list[HealthPermission]:
@@ -144,7 +138,7 @@ class RawAxonClient(RawClient):
         support = AVAILABILITY.get(method)
         if support is None or self.platform is None:
             return True
-        return any(support.get(facade, False) for facade in _facades_for(self.platform))
+        return support.get(_facade_for(self.platform), False)
 
     def request(self, method: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if not self.supports(method):

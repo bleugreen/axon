@@ -169,7 +169,7 @@ do {
           start    register this Axon.app if needed, then start the daemon and its menu
           setup    start Axon and request permissions when needed
           permit   ask macOS to approve the running daemon identity
-          \(ToolSurfaceSpec.cliUsageBlock.replacingOccurrences(of: "\n", with: "\n          "))
+          \(ToolUsage.lines.joined(separator: "\n          "))
         """)
 
     default:
