@@ -28,7 +28,7 @@ fn linux_main() -> Result<i32, Box<dyn std::error::Error>> {
         "shutdown" => lifecycle::shutdown()?,
         "daemon" => return lifecycle::daemon(args.get(1).map(String::as_str)),
         "status" => {
-            let status = axon_cli::status::run(&args[1..], status::current, |_| Vec::new());
+            let status = axon_cli::status::run(&args[1..], status::current, |_| Default::default());
             return Ok(axon_cli::report("axon-linux", status));
         }
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),

@@ -4,14 +4,30 @@ use crate::Failure;
 use axon_core::{HealthReport, JobState, exit_code, health::reason};
 use std::path::PathBuf;
 
+/// What is on disk beside the running daemon, for platforms that keep several installs.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Installs {
+    /// A newer install that the running daemon was not started from.
+    pub waiting: Option<Waiting>,
+    /// Installs nothing points at.
+    pub orphans: Vec<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub version: String,
+    pub path: PathBuf,
+    /// The command that starts it.
+    pub start: String,
+}
+
 /// `status [--json]`. Describing a degraded machine is a success.
 ///
-/// `orphans` names installs nothing points at, for platforms that keep several side by side. Only
-/// the text form shows them.
+/// Only the text form shows `installs`.
 pub fn run(
     arguments: &[String],
     current: impl FnOnce() -> HealthReport,
-    orphans: impl FnOnce(&HealthReport) -> Vec<PathBuf>,
+    installs: impl FnOnce(&HealthReport) -> Installs,
 ) -> Result<String, Failure> {
     if let Some(unexpected) = arguments.iter().find(|argument| *argument != "--json") {
         return Err(Failure::usage(format!(
@@ -20,7 +36,7 @@ pub fn run(
     }
     let report = current();
     if arguments.is_empty() {
-        Ok(text(&report, &orphans(&report)))
+        Ok(text(&report, &installs(&report)))
     } else {
         // Through a `Value`, whose keys are sorted, so the document reads the same from any build.
         Ok(serde_json::to_value(&report)
@@ -58,11 +74,18 @@ pub fn doctor(report: &HealthReport, required: &str) -> (String, i32) {
     (lines.join("\n"), code)
 }
 
-fn text(report: &HealthReport, orphans: &[PathBuf]) -> String {
+fn text(report: &HealthReport, Installs { waiting, orphans }: &Installs) -> String {
     let mut lines = Vec::new();
     let mut line = |label: &str, value: String| lines.push(format!("{label:<18}{value}"));
 
     line("Version:", report.version.clone());
+    if let Some(waiting) = waiting {
+        line(
+            "Not yet running:",
+            format!("{} at {}", waiting.version, waiting.path.display()),
+        );
+        line("", format!("to switch to it, run: {}", waiting.start));
+    }
     line(
         "Daemon:",
         match (report.daemon.running, report.daemon.ready) {
@@ -167,7 +190,7 @@ mod tests {
     }
 
     fn shown(report: &HealthReport) -> String {
-        run(&[], || report.clone(), |_| vec![]).unwrap()
+        run(&[], || report.clone(), |_| Installs::default()).unwrap()
     }
 
     #[test]
@@ -189,7 +212,7 @@ mod tests {
             run(
                 &["--json".into(), "--yaml".into()],
                 || unreachable!(),
-                |_| vec![]
+                |_| Installs::default()
             ),
             Err(Failure::usage("unexpected status argument: --yaml"))
         );
@@ -249,9 +272,30 @@ mod tests {
     }
 
     #[test]
+    fn text_names_an_install_that_is_not_running_yet() {
+        let installs = |_: &HealthReport| Installs {
+            waiting: Some(Waiting {
+                version: "9.9.9".into(),
+                path: "/A.app".into(),
+                start: "/A.app/axon daemon install".into(),
+            }),
+            orphans: vec![],
+        };
+        let text = run(&[], || fixture("macos-healthy.json"), installs).unwrap();
+        assert!(
+            text.contains("\nNot yet running:  9.9.9 at /A.app\n                  to switch to it, run: /A.app/axon daemon install\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn text_lists_installs_nothing_points_at() {
         let report = fixture("macos-healthy.json");
-        let text = run(&[], || report, |_| vec!["/lib/axon/0.3.4".into()]).unwrap();
+        let installs = |_: &HealthReport| Installs {
+            waiting: None,
+            orphans: vec!["/lib/axon/0.3.4".into()],
+        };
+        let text = run(&[], || report, installs).unwrap();
         assert!(
             text.ends_with("Orphaned:         1 install nothing points at\n                  /lib/axon/0.3.4 (safe to remove)"),
             "{text}"

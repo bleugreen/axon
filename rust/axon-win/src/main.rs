@@ -250,7 +250,7 @@ fn windows_main() -> Result<i32, Box<dyn std::error::Error>> {
         "shutdown" => status::shutdown()?,
         "daemon" => return lifecycle::run(args.into_iter()),
         "status" => {
-            let status = axon_cli::status::run(&args, status::current, |_| Vec::new());
+            let status = axon_cli::status::run(&args, status::current, |_| Default::default());
             return Ok(axon_cli::report("axon-win", status));
         }
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),

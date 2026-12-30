@@ -158,6 +158,12 @@ fn usage_and_transport_failures_have_their_own_exit_codes() {
             "axon: unexpected status argument: --yaml",
         ),
         (&["look"], 1, "axon: could not connect to "),
+        (&["update"], 2, "axon: update requires check or install"),
+        (
+            &["update", "install"],
+            1,
+            "axon: axon update replaces the Axon.app around it",
+        ),
     ] {
         let output = axon(AXON, root.path(), arguments).output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{arguments:?}");
@@ -324,6 +330,134 @@ fn unregistered_status_never_calls_the_install_in_use_safe_to_remove() {
     let daemon = daemon(root.path(), &format!("{health}\n"));
     assert_eq!(removable(&link), [running.0]);
     daemon.join().unwrap();
+}
+
+/// What `axon update install` leaves behind: the new bundle in place, and the daemon it replaced still
+/// running.
+#[test]
+fn status_names_an_update_the_daemon_is_not_running_yet() {
+    let root = temporary();
+    let installs = root.path().join(".local/lib/axon");
+    let [old, new] = ["0.4.2", "0.4.3"].map(|version| {
+        let install = installs.join(version);
+        let cli = fake_app(&install, "com.bleugreen.axon");
+        fs::write(install.join(".axon-install-complete"), version).unwrap();
+        let info = install.join("Axon.app/Contents/Info.plist");
+        let text = fs::read_to_string(&info).unwrap();
+        let version = format!("<key>CFBundleShortVersionString</key><string>{version}</string></dict>");
+        fs::write(&info, text.replace("</dict>", &version)).unwrap();
+        cli
+    });
+    let status = |running: &str, answers: bool| {
+        let health = json!({"jsonrpc": "2.0", "id": "health", "result": {
+            "version": running, "platform": "macos", "ready": true, "processId": 77,
+            "endpoint": "/tmp/x", "session": {"interactive": true, "graphical": true},
+            "permissions": [], "capabilities": [],
+        }});
+        let _ = fs::remove_file(root.path().join("d.sock"));
+        let daemon = answers.then(|| daemon(root.path(), &format!("{health}\n")));
+        // The old command line, because nothing on this Mac points at the new one yet.
+        let output = axon(&old, root.path(), &["status"]).output().unwrap();
+        daemon.map(|daemon| daemon.join().unwrap());
+        text(&output.stdout)
+    };
+    let waiting = status("0.4.2", true);
+    assert!(waiting.contains("Not yet running:  0.4.3 at "), "{waiting}");
+    let command = format!(
+        "{} daemon install",
+        new.canonicalize().unwrap().display()
+    );
+    assert!(
+        waiting.contains(&command) || waiting.contains(&format!("{} daemon install", new.display())),
+        "{waiting}"
+    );
+    assert!(!waiting.contains("safe to remove"), "{waiting}");
+    assert!(!status("0.4.3", true).contains("Not yet running"));
+    assert!(!status("0.4.3", false).contains("Not yet running"));
+}
+
+/// The real program against a feed named by `AXON_UPDATE_RELEASE_URL`.
+#[test]
+fn update_reads_the_named_feed_and_installs_nothing_it_should_not() {
+    let root = temporary();
+    let cli = fake_app(root.path(), "com.bleugreen.axon");
+    let feed = |version: &str| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/latest", listener.local_addr().unwrap());
+        let body = json!({"tag_name": format!("v{version}"), "assets": []}).to_string();
+        thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                for line in reader.lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let length = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        url
+    };
+    let run = |url: &str, arguments: &[&str]| {
+        let output = axon(&cli, root.path(), arguments)
+            .env("AXON_UPDATE_RELEASE_URL", url)
+            .output()
+            .unwrap();
+        let events: Vec<Value> = text(&output.stdout)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (output.status.code(), events)
+    };
+    let newer = feed("99.0.0");
+    let (code, events) = run(&newer, &["update", "check", "--current", "0.5.0", "--json"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(events[0]["event"], "checked");
+    assert_eq!(events[0]["latestVersion"], "99.0.0");
+    assert_eq!(events[0]["updateAvailable"], true);
+
+    let install = ["update", "install", "--current", "0.5.0", "--json"];
+    for (url, message) in [
+        (&newer, "does not publish a macOS archive"),
+        (&feed("0.5.0"), "is not newer than 0.5.0"),
+        (&feed("0.4.9"), "is not newer than 0.5.0"),
+    ] {
+        let (code, events) = run(url, &install);
+        assert_eq!(code, Some(1));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"], "failed");
+        let said = events[0]["message"].as_str().unwrap();
+        assert!(said.contains(message), "{said}");
+    }
+
+    // While another one holds the lock, whoever started it.
+    let held = fs::File::create(
+        root.path()
+            .join("Library/Application Support/Axon/update.lock"),
+    )
+    .unwrap();
+    held.lock().unwrap();
+    let (code, events) = run(&newer, &install);
+    assert_eq!(code, Some(1));
+    assert!(
+        events[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already running")
+    );
+    drop(held);
+    let (_, events) = run(&newer, &install);
+    assert!(
+        events[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("macOS archive")
+    );
 }
 
 /// Asserts that running `arguments` became `program`: same pid, arguments, environment, stdin and

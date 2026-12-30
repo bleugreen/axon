@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CLI: &str = "Contents/Resources/bin/axon";
+pub(super) const CLI: &str = "Contents/Resources/bin/axon";
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 /// How many finished installs survive: this one, and the one before it to go back to by hand.

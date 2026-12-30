@@ -1,9 +1,14 @@
 //! What only the macOS CLI knows: the daemon's socket, its launchd jobs, and the daemon's MCP facade.
 
 mod launchd;
+mod signature;
 mod supervision;
+mod update;
 
-use axon_cli::{Failure, forward, print, report, status};
+use axon_cli::{
+    Failure, forward, print, report,
+    status::{self, Installs, Waiting},
+};
 use axon_core::{
     DaemonReport, HealthPlatform, HealthReport, NotRunningHealth, PermissionState, SessionHealth,
     exit_code, health::reason,
@@ -64,9 +69,10 @@ pub fn main() -> i32 {
                     .chain(env::current_exe().ok())
                     .chain([link])
                     .collect();
-                orphans(&install_root(), &in_use)
+                installs(&install_root(), in_use, report)
             },
         ),
+        Some("update") => return update::run(rest),
         Some("doctor") => {
             let (output, code) =
                 status::doctor(&current(&socket, &Jobs::installed()), ACCESSIBILITY);
@@ -105,6 +111,13 @@ embedding lifecycle:
 daemon (`dev.axon.daemon`), so permissions ride the app bundle and survive upgrades, and its
 nested Axon Menu.app as the menu (`dev.axon.menu`). Run it from a permanent location. A CLI
 outside Axon.app cannot install: the macOS daemon ships only inside the bundle.
+
+updating:
+  update check      say whether a newer release is out
+  update install    download and verify the latest release and put it where this Axon.app is
+
+`update install` starts nothing. It ends by printing the `daemon install` command that switches to
+the release it placed. The menu's Check for Updates does both.
 
 commands:
   axon     start Axon and request permissions when needed
@@ -161,9 +174,34 @@ fn enclosing_app(executable: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+fn info(app: &Path) -> Option<plist::Dictionary> {
+    plist::Value::from_file(app.join("Contents/Info.plist"))
+        .ok()?
+        .into_dictionary()
+}
+
+fn version_of(app: &Path) -> Option<String> {
+    let version = info(app)?
+        .get("CFBundleShortVersionString")?
+        .as_string()?
+        .to_owned();
+    Some(version)
+}
+
+/// `text` as one word of a command to paste into a shell.
+fn shell_quoted(text: &str) -> String {
+    if text
+        .chars()
+        .all(|value| value.is_alphanumeric() || "/._+-".contains(value))
+    {
+        text.into()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
 fn axon_main_executable(app: &Path) -> Option<PathBuf> {
-    let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok()?;
-    let info = info.as_dictionary()?;
+    let info = info(app)?;
     if info.get("CFBundleIdentifier")?.as_string()? != BUNDLE_IDENTIFIER {
         return None;
     }
@@ -408,6 +446,42 @@ fn install_root() -> PathBuf {
     home().join(".local/lib/axon")
 }
 
+/// The installs beside the running daemon: a newer one it was not started from, which is what
+/// `axon update install` leaves until `daemon install` runs, and the ones nothing uses.
+fn installs(root: &Path, mut in_use: Vec<PathBuf>, report: &HealthReport) -> Installs {
+    let apps = in_use
+        .iter()
+        .filter_map(|program| enclosing_app(&fs::canonicalize(program).ok()?))
+        .chain(
+            finished_installs(root)
+                .into_iter()
+                .map(|install| install.join("Axon.app")),
+        );
+    let mut waiting: Option<Waiting> = None;
+    for app in apps.filter(|_| report.daemon.running) {
+        let newest = waiting
+            .as_ref()
+            .map_or(&report.version, |waiting| &waiting.version);
+        if let Some(version) = version_of(&app).filter(|version| update::is_newer(version, newest))
+        {
+            let cli = app.join(supervision::CLI);
+            waiting = Some(Waiting {
+                version,
+                start: format!(
+                    "{} daemon install",
+                    shell_quoted(&cli.display().to_string())
+                ),
+                path: app,
+            });
+        }
+    }
+    in_use.extend(waiting.as_ref().map(|waiting| waiting.path.clone()));
+    Installs {
+        orphans: orphans(root, &in_use),
+        waiting,
+    }
+}
+
 /// The finished installs under `root` that hold none of the `in_use` programs, newest first.
 fn orphans(root: &Path, in_use: &[PathBuf]) -> Vec<PathBuf> {
     let mut found = finished_installs(root);
@@ -433,7 +507,7 @@ fn finished_installs(root: &Path) -> Vec<PathBuf> {
 fn is_finished_install(directory: &Path) -> bool {
     let name = directory.file_name().unwrap_or_default().to_string_lossy();
     is_version(&name)
-        && directory.join(".axon-install-complete").exists()
+        && directory.join(update::MARKER).exists()
         && directory.join("Axon.app").exists()
 }
 
