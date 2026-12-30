@@ -1553,10 +1553,7 @@ pub(crate) mod since_tests {
         ];
         observed.app.menu_bars = vec![Node {
             role: "AXMenuBar".into(),
-            children: vec![
-                item(secret(), "hunter menu"),
-                item(None, "shown in a menu"),
-            ],
+            children: vec![item(secret(), "hunter menu"), item(None, "shown in a menu")],
             ..plain
         }];
         observed

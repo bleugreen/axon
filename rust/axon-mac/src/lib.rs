@@ -4290,7 +4290,11 @@ mod tests {
             assert_eq!(page[0]["children"][0]["value"], WITHHELD);
             let page = child_page(&mut router, &page[0]["name"]);
             assert_eq!(page[0]["value"], WITHHELD);
-            assert_eq!(router.backend.capture_queries.len(), 2, "both came from pages");
+            assert_eq!(
+                router.backend.capture_queries.len(),
+                2,
+                "both came from pages"
+            );
         }
 
         #[test]
