@@ -1,6 +1,6 @@
 use crate::{
-    AncestorLocator, Locator, LocatorResolver, Resolution, ResolutionStatus, Snapshot,
-    SnapshotHandle, TextMatcher, WireElementTarget,
+    AncestorLocator, ChildPage, Locator, LocatorResolver, RedactionContext, Resolution,
+    ResolutionStatus, Snapshot, SnapshotHandle, TextMatcher, WireElementTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -569,6 +569,7 @@ struct Record {
     label: String,
     locator: Locator,
     handle: SnapshotHandle,
+    above: Arc<RedactionContext>,
 }
 
 #[derive(Clone, Debug)]
@@ -578,6 +579,7 @@ pub struct SemanticResolutionContext {
     process_id: Option<crate::ProcessId>,
     recorded_snapshot_id: Option<Arc<crate::SnapshotId>>,
     recorded_handle: Option<SnapshotHandle>,
+    recorded_above: Option<Arc<RedactionContext>>,
     app: Option<RecordedApp>,
 }
 
@@ -608,6 +610,22 @@ impl SemanticResolutionContext {
         self.recorded_handle.as_ref()
     }
 
+    /// What stood above the element in the capture that issued [`Self::recorded_handle`].
+    pub fn recorded_above(&self) -> Option<&Arc<RedactionContext>> {
+        self.recorded_above.as_ref()
+    }
+
+    /// The application the name was issued for, without its windows or menu bars.
+    pub fn application(&self) -> crate::Application {
+        crate::Application {
+            name: self.app_name().to_owned(),
+            process_id: self.process_id,
+            identifier: self.app_identifier().map(str::to_owned),
+            windows: Vec::new(),
+            menu_bars: Vec::new(),
+        }
+    }
+
     /// Bind the same locator to a replacement already verified by the native capture path.
     /// The previous capture's handles and snapshot evidence are not transferable.
     pub fn for_replacement_capture(&self, live: &Snapshot) -> Option<Self> {
@@ -618,6 +636,7 @@ impl SemanticResolutionContext {
             process_id: Some(process_id),
             recorded_snapshot_id: None,
             recorded_handle: None,
+            recorded_above: None,
             app: Some(RecordedApp::from(&live.app)),
         })
     }
@@ -845,6 +864,39 @@ impl SemanticNameRegistry {
         coverage: SemanticRegistrationCoverage,
         is_process_live: impl Fn(crate::ProcessId) -> bool,
     ) -> Vec<SemanticElementName> {
+        self.register_redacted(
+            snapshot,
+            &crate::redact_snapshot(snapshot),
+            &RedactionContext::above_each(snapshot),
+            coverage,
+            is_process_live,
+        )
+    }
+
+    /// Registers a child page, whose names follow what a full look would withhold.
+    pub fn register_page_with_liveness(
+        &mut self,
+        page: &ChildPage,
+        is_process_live: impl Fn(crate::ProcessId) -> bool,
+    ) -> Vec<SemanticElementName> {
+        self.register_redacted(
+            page.snapshot(),
+            &page.redacted_snapshot(),
+            &page.above_each(),
+            SemanticRegistrationCoverage::Partial,
+            is_process_live,
+        )
+    }
+
+    /// `above` holds the context above each element, in the order handles are numbered in.
+    fn register_redacted(
+        &mut self,
+        snapshot: &Snapshot,
+        redacted: &Snapshot,
+        above: &[Arc<RedactionContext>],
+        coverage: SemanticRegistrationCoverage,
+        is_process_live: impl Fn(crate::ProcessId) -> bool,
+    ) -> Vec<SemanticElementName> {
         let app = RecordedApp::from(&snapshot.app);
         if let Some(replacement_pid) = app.process_id {
             let identity = app_identity(&app);
@@ -858,9 +910,8 @@ impl SemanticNameRegistry {
             self.order.retain(|key| self.processes.contains_key(key));
         }
 
-        let redacted = crate::redact_snapshot(snapshot);
-        let names = SemanticNameDeriver::derive_redacted(&redacted);
-        let shown = crate::diff::preorder(&redacted);
+        let names = SemanticNameDeriver::derive_redacted(redacted);
+        let shown = crate::diff::preorder(redacted);
         let mut contexts = Vec::new();
         for (root, title) in snapshot.app.roots() {
             walk_context(root, &[], title, &mut contexts)
@@ -890,6 +941,7 @@ impl SemanticNameRegistry {
                             label: name.label.clone(),
                             locator,
                             handle: snapshot.handle(name.source_index),
+                            above: above[name.source_index].clone(),
                         }
                     })
             })
@@ -1022,6 +1074,7 @@ impl SemanticNameRegistry {
                 process_id: record.app.process_id,
                 recorded_snapshot_id: Some(group.snapshot_id.clone()),
                 recorded_handle: Some(record.handle.clone()),
+                recorded_above: Some(record.above.clone()),
                 app: Some(record.app.clone()),
             },
         )))

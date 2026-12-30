@@ -288,7 +288,11 @@ of 1: the paged node is element 0 of the page and its children are numbered afte
 preorder. A node without a semantic name also carries its page `handle`, because a
 display `depth` drops captured descendants that a reader counting from `baseIndex` never
 sees, and would shift every later count onto another element; the CLI's compact text
-prefers that `handle` to its own count. Before axn/281 the Rust daemons sent the children as a JSON-encoded `tree`
+prefers that `handle` to its own count. A child page withholds the text a full look withholds,
+including text withheld for what an element, window or menu above the paged node is called, or
+because the paged node is inside a password field. What stands above the node is read when the node's name is issued, not when it is paged: if an element
+above it is renamed to something like "Recovery code" afterwards, the page can still show text that a new full look
+would withhold. Before axn/281 the Rust daemons sent the children as a JSON-encoded `tree`
 string, which the CLI rendered as an empty line.
 `childDepth: 0` on an app observation retains top-level windows without walking
 descendants so callers can page children by semantic name. Narrower captures and

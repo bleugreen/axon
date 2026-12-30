@@ -1,11 +1,12 @@
 use crate::{
-    AppQuery, BackendError, DiffClassification, Node, RecognizedText, Rect, SemanticDiff, Snapshot,
-    SnapshotId, WireElementTarget,
+    AppQuery, Application, BackendError, ChildPageCapture, DiffClassification, Node,
+    RecognizedText, Rect, SemanticDiff, SemanticElementName, Snapshot, SnapshotHandle, SnapshotId,
+    Window, WireElementTarget,
 };
 use regex::{Regex, RegexSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// The canonical image budget for every public `look` surface.
 pub const OBSERVATION_SCREENSHOT_MAX_DIMENSION: u32 = 1280;
@@ -25,7 +26,7 @@ pub const OBSERVATION_NOTE_NO_WINDOWS: &str = "no-windows";
 /// Replaces every string that matches a credential, financial or personal-data pattern with a marker
 /// naming what was withheld.
 pub fn redact_observation(value: &mut Value) {
-    redact_recursive(value, None, &DeterministicRedactionContext::default());
+    redact_recursive(value, None, &RedactionContext::default());
 }
 
 /// The snapshot with every string replaced that [`redact_observation`] withholds from a full look.
@@ -33,6 +34,10 @@ pub fn redact_observation(value: &mut Value) {
 /// The whole tree is redacted at once because an element's text can be withheld for what its
 /// ancestors, window or application are called.
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
+    redact_snapshot_with(snapshot, redact_observation)
+}
+
+fn redact_snapshot_with(snapshot: &Snapshot, redact: impl FnOnce(&mut Value)) -> Snapshot {
     fn take_frames(node: &mut Node, frames: &mut Vec<Option<Rect>>) {
         frames.push(node.frame.take());
         for child in &mut node.children {
@@ -53,7 +58,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         take_frames(root, &mut frames);
     }
     let mut value = serde_json::to_value(&unframed).expect("snapshot serialization cannot fail");
-    redact_observation(&mut value);
+    redact(&mut value);
     let mut redacted: Snapshot =
         serde_json::from_value(value).expect("redaction only replaces strings with strings");
     redacted.app.process_id = snapshot.app.process_id;
@@ -64,11 +69,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     redacted
 }
 
-fn redact_recursive(
-    value: &mut Value,
-    field: Option<&str>,
-    inherited: &DeterministicRedactionContext,
-) {
+fn redact_recursive(value: &mut Value, field: Option<&str>, inherited: &RedactionContext) {
     match value {
         Value::String(text) => {
             if !text.is_empty()
@@ -83,7 +84,7 @@ fn redact_recursive(
             }
         }
         Value::Object(object) => {
-            let context = DeterministicRedactionContext::from_object(object, inherited);
+            let context = inherited.within(|key| object.get(key).and_then(Value::as_str));
             for (key, value) in object {
                 redact_recursive(value, Some(key), &context);
             }
@@ -107,8 +108,10 @@ fn marks_secure_field(role: &str) -> bool {
         || role.to_ascii_lowercase().contains("secure")
 }
 
-#[derive(Clone, Debug, Default)]
-struct DeterministicRedactionContext {
+/// What an element and everything above it are called and marked as, as far as that decides which
+/// of its text is withheld. The nearest text of each kind wins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactionContext {
     /// Whether this element, or one it sits inside, is a password field.
     secure_field: bool,
     role: Option<String>,
@@ -119,34 +122,159 @@ struct DeterministicRedactionContext {
     identifier: Option<String>,
 }
 
-impl DeterministicRedactionContext {
-    fn from_object(object: &Map<String, Value>, inherited: &Self) -> Self {
-        fn string(object: &Map<String, Value>, key: &str) -> Option<String> {
-            object.get(key).and_then(Value::as_str).map(str::to_owned)
-        }
+impl RedactionContext {
+    /// The context inside something whose serialized fields `text` answers for.
+    fn within<'a>(&self, text: impl Fn(&str) -> Option<&'a str>) -> Self {
+        let nearest = |key, inherited: &Option<String>| {
+            text(key).map(str::to_owned).or_else(|| inherited.clone())
+        };
         Self {
-            secure_field: inherited.secure_field
-                || ["role", "subrole"].into_iter().any(|key| {
-                    object
-                        .get(key)
-                        .and_then(Value::as_str)
-                        .is_some_and(marks_secure_field)
-                }),
-            role: string(object, "role").or_else(|| inherited.role.clone()),
-            title: string(object, "title").or_else(|| inherited.title.clone()),
-            label: string(object, "label").or_else(|| inherited.label.clone()),
-            description: string(object, "description").or_else(|| inherited.description.clone()),
-            help: string(object, "help").or_else(|| inherited.help.clone()),
-            identifier: string(object, "identifier").or_else(|| inherited.identifier.clone()),
+            secure_field: self.secure_field
+                || ["role", "subrole"]
+                    .into_iter()
+                    .any(|key| text(key).is_some_and(marks_secure_field)),
+            role: nearest("role", &self.role),
+            title: nearest("title", &self.title),
+            label: nearest("label", &self.label),
+            description: nearest("description", &self.description),
+            help: nearest("help", &self.help),
+            identifier: nearest("identifier", &self.identifier),
+        }
+    }
+
+    fn within_node(&self, node: &Node) -> Self {
+        self.within(|key| match key {
+            "role" => Some(&node.role),
+            "subrole" => node.subrole.as_deref(),
+            "title" => node.title.as_deref(),
+            "label" => node.label.as_deref(),
+            "description" => node.description.as_deref(),
+            "identifier" => node.identifier.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// The context above every element of a full capture, in the order handles are numbered in.
+    /// Siblings share theirs.
+    pub(crate) fn above_each(snapshot: &Snapshot) -> Vec<Arc<Self>> {
+        let app = Arc::new(Self::default().within(|key| match key {
+            "identifier" => snapshot.app.identifier.as_deref(),
+            _ => None,
+        }));
+        let mut contexts = Vec::new();
+        for window in &snapshot.app.windows {
+            let above = app.within(|key| match key {
+                "title" => window.title.as_deref(),
+                _ => None,
+            });
+            Self::collect_above(&window.root, &Arc::new(above), &mut contexts);
+        }
+        for bar in &snapshot.app.menu_bars {
+            Self::collect_above(bar, &app, &mut contexts);
+        }
+        contexts
+    }
+
+    fn collect_above(node: &Node, above: &Arc<Self>, contexts: &mut Vec<Arc<Self>>) {
+        contexts.push(above.clone());
+        if !node.children.is_empty() {
+            let below = Arc::new(above.within_node(node));
+            for child in &node.children {
+                Self::collect_above(child, &below, contexts);
+            }
+        }
+    }
+
+    /// The context above the element a full capture issued `handle` for.
+    pub fn above(snapshot: &Snapshot, handle: &SnapshotHandle) -> Option<Arc<Self>> {
+        let index = snapshot.index_for_handle(handle).ok()?;
+        Self::above_each(snapshot).into_iter().nth(index)
+    }
+}
+
+/// A child page as a snapshot of its own, rooted at the paged element.
+///
+/// It keeps what a full look inherits from above that element, because redacting the page's tree
+/// alone would show text a full look withholds.
+#[derive(Clone, Debug)]
+pub struct ChildPage {
+    capture: ChildPageCapture,
+    snapshot: Snapshot,
+    above_parent: Arc<RedactionContext>,
+    above_children: Arc<RedactionContext>,
+}
+
+impl ChildPage {
+    /// `app` identifies the application; the page takes the place of its windows and menu bars.
+    /// `above` is the context above the paged element.
+    pub fn new(app: Application, above: Arc<RedactionContext>, capture: ChildPageCapture) -> Self {
+        let mut above_children = above.within_node(&capture.parent);
+        if let Some(container) = &capture.skipped_container {
+            above_children = above_children.within_node(container);
+        }
+        let mut root = capture.parent.clone();
+        root.children = capture.children.clone();
+        Self {
+            snapshot: Snapshot {
+                id: capture.snapshot.clone(),
+                app: Application {
+                    menu_bars: Vec::new(),
+                    windows: vec![Window { title: None, root }],
+                    ..app
+                },
+            },
+            capture,
+            above_parent: above,
+            above_children: Arc::new(above_children),
+        }
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn into_snapshot(self) -> Snapshot {
+        self.snapshot
+    }
+
+    /// The context above every element of the page, in the order handles are numbered in.
+    pub(crate) fn above_each(&self) -> Vec<Arc<RedactionContext>> {
+        let mut contexts = vec![self.above_parent.clone()];
+        for child in &self.capture.children {
+            RedactionContext::collect_above(child, &self.above_children, &mut contexts);
+        }
+        contexts
+    }
+
+    pub(crate) fn redacted_snapshot(&self) -> Snapshot {
+        redact_snapshot_with(&self.snapshot, |value| self.redact(value))
+    }
+
+    /// Redacts the serialized page snapshot.
+    ///
+    /// The contexts apply from the window down. The application's own identifier sits above them
+    /// in a full look, so letting it apply after them would hide an ancestor's.
+    fn redact(&self, value: &mut Value) {
+        const WINDOW: &str = "/app/windows/0";
+        const CHILDREN: &str = "/app/windows/0/root/children";
+        let mut children = value.pointer_mut(CHILDREN).map(Value::take);
+        let mut window = value.pointer_mut(WINDOW).map(Value::take);
+        redact_observation(value);
+        if let Some(window) = &mut window {
+            redact_recursive(window, None, &self.above_parent);
+        }
+        if let Some(children) = &mut children {
+            redact_recursive(children, None, &self.above_children);
+        }
+        for (path, part) in [(WINDOW, window), (CHILDREN, children)] {
+            if let (Some(place), Some(part)) = (value.pointer_mut(path), part) {
+                *place = part;
+            }
         }
     }
 }
 
-fn deterministic_tag(
-    field: &str,
-    value: &str,
-    context: &DeterministicRedactionContext,
-) -> Option<&'static str> {
+fn deterministic_tag(field: &str, value: &str, context: &RedactionContext) -> Option<&'static str> {
     let secret_role = field == "value" && context.secure_field;
     let secret_label = field == "value"
         && [
@@ -226,11 +354,7 @@ fn pii_pattern_matches(value: &str) -> bool {
     PII_PATTERNS.is_match(value)
 }
 
-fn is_numeric_control_value(
-    field: &str,
-    value: &str,
-    context: &DeterministicRedactionContext,
-) -> bool {
+fn is_numeric_control_value(field: &str, value: &str, context: &RedactionContext) -> bool {
     field == "value"
         && matches!(
             context.role.as_deref(),
@@ -354,7 +478,8 @@ pub fn format_snapshot(snapshot: &Snapshot, options: &LookDisplayOptions) -> Val
     if let Some(process_id) = snapshot.app.process_id {
         value["app"]["processIdentifier"] = process_id.into();
     }
-    format_snapshot_value(value, !snapshot.app.windows.is_empty(), options)
+    let has_windows = !snapshot.app.windows.is_empty();
+    format_snapshot_value(value, has_windows, options, redact_observation)
 }
 
 /// Display options, the no-windows note, redaction and the debug envelope, applied to a
@@ -363,6 +488,7 @@ fn format_snapshot_value(
     mut value: Value,
     has_windows: bool,
     options: &LookDisplayOptions,
+    redact: impl FnOnce(&mut Value),
 ) -> Value {
     fn format_node(node: &mut Map<String, Value>, depth: usize, options: &LookDisplayOptions) {
         if !options.frames {
@@ -406,7 +532,7 @@ fn format_snapshot_value(
             Value::String(OBSERVATION_NOTE_NO_WINDOWS.into()),
         );
     }
-    redact_observation(&mut value);
+    redact(&mut value);
     if options.format == LookFormat::Debug {
         let mut envelope = Map::new();
         envelope.insert("format".into(), Value::String("debug".into()));
@@ -430,9 +556,9 @@ pub const CHILD_PAGE_BASE_INDEX: usize = 1;
 /// from `baseIndex` can only count the nodes it receives, and a display `depth` drops captured
 /// descendants it never sees, which would shift every later count onto another element.
 pub fn format_child_page(
-    capture: &crate::ChildPageCapture,
+    page: &ChildPage,
     parent: &WireElementTarget,
-    rendered: &Snapshot,
+    names: &[SemanticElementName],
     options: &LookDisplayOptions,
 ) -> Value {
     fn stamp(node: &mut Value, snapshot: &str, index: &mut usize) {
@@ -450,7 +576,9 @@ pub fn format_child_page(
             }
         }
     }
-    let mut value = serde_json::to_value(rendered).expect("snapshot serialization cannot fail");
+    let capture = &page.capture;
+    let rendered = crate::render_semantic_names(&page.snapshot, names);
+    let mut value = serde_json::to_value(&rendered).expect("snapshot serialization cannot fail");
     if let Some(children) = value
         .pointer_mut("/app/windows/0/root/children")
         .and_then(Value::as_array_mut)
@@ -460,7 +588,7 @@ pub fn format_child_page(
             stamp(child, &rendered.id.0, &mut index);
         }
     }
-    let mut formatted = format_snapshot_value(value, !rendered.app.windows.is_empty(), options);
+    let mut formatted = format_snapshot_value(value, true, options, |value| page.redact(value));
     if options.format == LookFormat::Debug {
         formatted = formatted
             .get_mut("observation")
@@ -1260,17 +1388,19 @@ pub(crate) mod since_tests {
             }],
             ..template.clone()
         };
-        let mut rendered = snapshot();
-        rendered.id = SnapshotId("page-1".into());
-        rendered.app.windows[0].root.children = vec![group.clone()];
-        let capture = crate::ChildPageCapture {
-            snapshot: rendered.id.clone(),
-            parent: template.clone(),
-            offset: 0,
-            limit: 1,
-            total: Some(1),
-            children: vec![group],
+        let page_of = |children| {
+            let capture = ChildPageCapture {
+                snapshot: SnapshotId("page-1".into()),
+                parent: template.clone(),
+                skipped_container: None,
+                offset: 0,
+                limit: 1,
+                total: Some(1),
+                children,
+            };
+            ChildPage::new(snapshot().app, Arc::default(), capture)
         };
+        let captured = page_of(vec![group]);
         let target = WireElementTarget {
             app: "Fixture".into(),
             name: "main".into(),
@@ -1281,7 +1411,7 @@ pub(crate) mod since_tests {
             frames: false,
             format: LookFormat::Observation,
         };
-        let page = format_child_page(&capture, &target, &rendered, &options);
+        let page = format_child_page(&captured, &target, &[], &options);
         assert!(page.get("tree").is_none());
         assert_eq!(page["baseIndex"], CHILD_PAGE_BASE_INDEX);
         assert_eq!(page["total"], 1);
@@ -1299,18 +1429,17 @@ pub(crate) mod since_tests {
             children,
             ..template.clone()
         };
-        let mut trimmed = rendered.clone();
-        trimmed.app.windows[0].root.children = vec![
+        let trimmed = page_of(vec![
             Node {
                 name: Some("main/a".into()),
                 ..nameless("AXGroup", vec![nameless("AXGroup", vec![])])
             },
             nameless("AXGroup", vec![]),
-        ];
+        ]);
         let shallow = format_child_page(
-            &capture,
-            &target,
             &trimmed,
+            &target,
+            &[],
             &LookDisplayOptions {
                 depth: Some(1),
                 ..options.clone()
@@ -1323,18 +1452,181 @@ pub(crate) mod since_tests {
 
         // The debug form pages the same nodes, and an empty page is an empty array.
         let debug = format_child_page(
-            &capture,
+            &captured,
             &target,
-            &rendered,
+            &[],
             &LookDisplayOptions {
                 format: LookFormat::Debug,
                 ..options.clone()
             },
         );
         assert_eq!(debug["children"], page["children"]);
-        rendered.app.windows[0].root.children.clear();
-        let empty = format_child_page(&capture, &target, &rendered, &options);
+        let empty = format_child_page(&page_of(vec![]), &target, &[], &options);
         assert_eq!(empty["children"], serde_json::json!([]));
+    }
+
+    /// One element inside each kind of thing that withholds its value, and one that nothing does.
+    fn withheld_from_above() -> Snapshot {
+        let mut observed = snapshot();
+        let plain = Node {
+            title: None,
+            children: vec![],
+            ..observed.app.windows[0].root.clone()
+        };
+        let text = |value: &str| Node {
+            role: "AXStaticText".into(),
+            value: Some(value.into()),
+            ..plain.clone()
+        };
+        let inside = |outer: Node, value: &str| Node {
+            role: "AXGroup".into(),
+            children: vec![Node {
+                role: "AXList".into(),
+                children: vec![text(value)],
+                ..plain.clone()
+            }],
+            ..outer
+        };
+        let secret = || Some("Recovery_code".to_owned());
+        let titled = Node {
+            title: secret(),
+            ..plain.clone()
+        };
+        // A nearer title hides the secret one above it.
+        let mut hidden = inside(titled.clone(), "shown beneath a nearer title");
+        hidden.children[0].title = Some("Cities".into());
+        let root = Node {
+            children: vec![
+                inside(titled, "hunter title"),
+                inside(
+                    Node {
+                        label: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter label",
+                ),
+                inside(
+                    Node {
+                        description: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter description",
+                ),
+                inside(
+                    Node {
+                        identifier: secret(),
+                        ..plain.clone()
+                    },
+                    "hunter identifier",
+                ),
+                inside(
+                    Node {
+                        subrole: Some("AXSecureTextField".into()),
+                        ..plain.clone()
+                    },
+                    "hunter mark",
+                ),
+                hidden,
+            ],
+            ..plain.clone()
+        };
+        let item = |menu_title: Option<String>, value: &str| Node {
+            role: "AXMenuItem".into(),
+            children: vec![Node {
+                role: "AXMenu".into(),
+                title: menu_title,
+                children: vec![text(value)],
+                ..plain.clone()
+            }],
+            ..plain.clone()
+        };
+        observed.app.identifier = Some("com.example.Fixture".into());
+        observed.app.windows = vec![
+            Window {
+                title: Some("Cities".into()),
+                root,
+            },
+            Window {
+                title: Some("Reset password".into()),
+                root: inside(plain.clone(), "hunter window"),
+            },
+        ];
+        observed.app.menu_bars = vec![Node {
+            role: "AXMenuBar".into(),
+            children: vec![item(secret(), "hunter menu"), item(None, "shown in a menu")],
+            ..plain
+        }];
+        observed
+    }
+
+    #[test]
+    fn a_child_page_withholds_exactly_what_a_full_look_withholds() {
+        let observed = withheld_from_above();
+        let full = redact_snapshot(&observed);
+        let printed = serde_json::to_string(&full).unwrap();
+        assert!(!printed.contains("hunter"), "{printed}");
+        assert!(printed.contains("shown beneath a nearer title"));
+        assert!(printed.contains("shown in a menu"));
+
+        let above = RedactionContext::above_each(&observed);
+        // The index of each child follows its elder siblings' whole subtrees.
+        fn size(node: &Node) -> usize {
+            1 + node.children.iter().map(size).sum::<usize>()
+        }
+        for (index, context) in above.iter().enumerate() {
+            let parent = observed.node(index).unwrap();
+            let shown = full.node(index).unwrap();
+            let mut pages = vec![(None, parent.children.clone(), shown, index + 1)];
+            if parent.role == "AXMenuItem" {
+                let mut menu = parent.children[0].clone();
+                let items = std::mem::take(&mut menu.children);
+                pages.push((Some(menu), items, &shown.children[0], index + 2));
+            }
+            for (skipped_container, children, shown, first_child) in pages {
+                let page = ChildPage::new(
+                    observed.app.clone(),
+                    context.clone(),
+                    ChildPageCapture {
+                        snapshot: SnapshotId("page".into()),
+                        parent: Node {
+                            children: vec![],
+                            ..parent.clone()
+                        },
+                        skipped_container,
+                        offset: 0,
+                        limit: children.len(),
+                        total: Some(children.len()),
+                        children: children.clone(),
+                    },
+                );
+                assert_eq!(
+                    page.redacted_snapshot().app.windows[0].root.children,
+                    shown.children
+                );
+                let mut registry = crate::SemanticNameRegistry::default();
+                let names = registry.register_page_with_liveness(&page, |_| true);
+                let options = LookDisplayOptions {
+                    depth: None,
+                    tree: true,
+                    frames: true,
+                    format: LookFormat::Observation,
+                };
+                let target = WireElementTarget {
+                    app: "Fixture".into(),
+                    name: "paged".into(),
+                };
+                let answer = format_child_page(&page, &target, &names, &options).to_string();
+                assert!(!answer.contains("hunter"), "{answer}");
+
+                // What the page hands on to a page of its own elements is what the full look knew.
+                let count: usize = children.iter().map(size).sum();
+                assert_eq!(page.above_each()[0], *context);
+                assert_eq!(
+                    page.above_each()[1..],
+                    above[first_child..first_child + count]
+                );
+            }
+        }
     }
 
     #[test]
@@ -1487,19 +1779,24 @@ pub(crate) mod since_tests {
 
             let look = format_snapshot(&observed, &options);
             let page = format_child_page(
-                &crate::ChildPageCapture {
-                    snapshot: observed.id.clone(),
-                    parent: template.clone(),
-                    offset: 0,
-                    limit: 2,
-                    total: Some(2),
-                    children: fields,
-                },
+                &ChildPage::new(
+                    observed.app.clone(),
+                    Arc::default(),
+                    ChildPageCapture {
+                        snapshot: observed.id.clone(),
+                        parent: template.clone(),
+                        skipped_container: None,
+                        offset: 0,
+                        limit: 2,
+                        total: Some(2),
+                        children: fields,
+                    },
+                ),
                 &WireElementTarget {
                     app: "Fixture".into(),
                     name: "main".into(),
                 },
-                &observed,
+                &[],
                 &options,
             );
             let since = serde_json::to_value(look_since_response(

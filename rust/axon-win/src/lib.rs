@@ -316,6 +316,19 @@ impl<
             })
     }
 
+    fn register_page(
+        &mut self,
+        page: &axon_core::ChildPage,
+    ) -> Vec<axon_core::SemanticElementName> {
+        let live_processes = self.backend.live_process_ids().ok();
+        self.semantic_names
+            .register_page_with_liveness(page, |pid| {
+                live_processes
+                    .as_ref()
+                    .is_none_or(|processes| processes.contains(&pid))
+            })
+    }
+
     fn click_text_location(
         &mut self,
         value: &Value,
@@ -968,54 +981,45 @@ impl<
                 } else {
                     None
                 };
-                let page = if let Some(page) = retained_page {
-                    page
+                let (above, capture) = if let Some(capture) = retained_page {
+                    let above = context
+                        .recorded_above()
+                        .expect("a recorded handle has its context")
+                        .clone();
+                    (above, capture)
                 } else {
                     let (handle, _) = self.resolve(params)?;
-                    self.backend
-                        .capture_child_page(&handle, paging)
-                        .map_err(|error| {
-                            if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
-                                JsonRpcError {
-                                    code: -32002,
-                                    message: format!(
-                                        "semantic name not found: {} / {}",
-                                        target.app, target.name
-                                    ),
-                                    data: Some(json!({"status":"missing","query":target})),
+                    let live = self
+                        .snapshot
+                        .as_ref()
+                        .expect("resolution stores its snapshot");
+                    let above = axon_core::RedactionContext::above(live, &handle)
+                        .expect("resolution answers with an element of its snapshot");
+                    let capture =
+                        self.backend
+                            .capture_child_page(&handle, paging)
+                            .map_err(|error| {
+                                if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
+                                    JsonRpcError {
+                                        code: -32002,
+                                        message: format!(
+                                            "semantic name not found: {} / {}",
+                                            target.app, target.name
+                                        ),
+                                        data: Some(json!({"status":"missing","query":target})),
+                                    }
+                                } else {
+                                    backend_error(error)
                                 }
-                            } else {
-                                backend_error(error)
-                            }
-                        })?
+                            })?;
+                    (above, capture)
                 };
-                let mut parent = page.parent.clone();
-                parent.children = page.children.clone();
-                let snapshot = Snapshot {
-                    id: page.snapshot.clone(),
-                    app: axon_core::Application {
-                        name: context.app_name().to_owned(),
-                        process_id: context.process_id(),
-                        identifier: context.app_identifier().map(str::to_owned),
-                        menu_bars: Vec::new(),
-                        windows: vec![axon_core::Window {
-                            title: None,
-                            root: parent,
-                        }],
-                    },
-                };
-                let names =
-                    self.register_snapshot(&snapshot, SemanticRegistrationCoverage::Partial);
-                let rendered = axon_core::render_semantic_names(&snapshot, &names);
-                self.snapshot = Some(snapshot);
-                Ok(json!({
-                    "children": axon_core::format_child_page(
-                        &page,
-                        &target,
-                        &rendered,
-                        &request.display,
-                    )
-                }))
+                let page = axon_core::ChildPage::new(context.application(), above, capture);
+                let names = self.register_page(&page);
+                let children =
+                    axon_core::format_child_page(&page, &target, &names, &request.display);
+                self.snapshot = Some(page.into_snapshot());
+                Ok(json!({ "children": children }))
             }
             axon_core::LookMode::ChangeCheck { .. } => Err(rpc_error(
                 -32602,
@@ -1913,6 +1917,7 @@ mod tests {
             Ok(axon_core::ChildPageCapture {
                 snapshot,
                 parent,
+                skipped_container: None,
                 offset: request.offset,
                 limit: request.limit.unwrap_or(100),
                 total: Some(total),
@@ -2207,6 +2212,69 @@ mod tests {
         assert_eq!(request.offset, 0);
         assert_eq!(request.limit, Some(1));
         assert!(!request.include_descendants);
+    }
+
+    const WITHHELD: &str = "<redacted: auth-credential>";
+
+    /// A window holding Panel > List > the text `alpha bravo`, none of them titled.
+    fn code_router(window_title: &str, panel_description: &str) -> Router<FakeBackend> {
+        let untitled = |identifier: &str, children: Vec<Node>| Node {
+            title: None,
+            label: None,
+            child_count: Some(children.len()),
+            children,
+            ..node(identifier)
+        };
+        let mut code = untitled("Code", vec![]);
+        code.value = Some("alpha bravo".into());
+        let mut panel = untitled("Panel", vec![untitled("List", vec![code])]);
+        panel.description = Some(panel_description.into());
+        let mut fake = backend(vec![], None);
+        fake.snapshot.app.process_id = Some(4242);
+        fake.fresh_capture_ids = true;
+        fake.snapshot.app.windows[0] = Window {
+            title: Some(window_title.into()),
+            root: untitled("Root", vec![panel]),
+        };
+        Router::new(fake)
+    }
+
+    fn withheld_page(router: &mut Router<FakeBackend>, name: &Value) -> Value {
+        let page = coverage_request(router, "look", json!({"target":{"app":"App","name":name}}));
+        assert!(!page.to_string().contains("alpha"), "{page}");
+        page["children"]["children"].clone()
+    }
+
+    #[test]
+    fn a_child_page_withholds_what_a_full_look_withholds() {
+        for (window_title, panel_description) in
+            [("Main", "Recovery code"), ("Reset password", "Panel")]
+        {
+            let mut router = code_router(window_title, panel_description);
+            let full =
+                coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+            let panel = &full["app"]["windows"][0]["root"]["children"][0];
+            assert_eq!(panel["children"][0]["children"][0]["value"], WITHHELD);
+            let page = withheld_page(&mut router, &panel["name"]);
+            assert_eq!(page[0]["children"][0]["value"], WITHHELD);
+            // A page of an element that a page named keeps what stood above the first page.
+            let page = withheld_page(&mut router, &page[0]["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+            assert_eq!(router.backend.capture_queries.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_child_page_of_a_recaptured_application_withholds_by_the_new_capture() {
+        let mut router = code_router("Main", "Panel");
+        let full = coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+        let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+        assert_eq!(list["children"][0]["value"], "alpha bravo");
+        router.backend.snapshot.app.windows[0].root.children[0].description =
+            Some("Recovery code".into());
+        router.backend.stale_pages_remaining = 1;
+        let page = withheld_page(&mut router, &list["name"]);
+        assert_eq!(page[0]["value"], WITHHELD);
     }
 
     #[test]

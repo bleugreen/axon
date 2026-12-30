@@ -1798,6 +1798,7 @@ impl UiaState {
         Ok(ChildPageCapture {
             snapshot,
             parent,
+            skipped_container: None,
             offset: start,
             limit: end - start,
             total: Some(total),

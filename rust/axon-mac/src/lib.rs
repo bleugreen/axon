@@ -582,6 +582,19 @@ impl<
             })
     }
 
+    fn register_page(
+        &mut self,
+        page: &axon_core::ChildPage,
+    ) -> Vec<axon_core::SemanticElementName> {
+        let live_processes = self.backend.live_process_ids().ok();
+        self.semantic_names
+            .register_page_with_liveness(page, |pid| {
+                live_processes
+                    .as_ref()
+                    .is_none_or(|processes| processes.contains(&pid))
+            })
+    }
+
     /// Resolves a text location to the point a pointer action aims at, and what stands behind it.
     fn resolve_text_location(
         &mut self,
@@ -1635,24 +1648,31 @@ impl<
             } else {
                 None
             };
-            let mut app_identity = (
-                context.app_name().to_owned(),
-                context.process_id(),
-                context.app_identifier().map(str::to_owned),
-            );
-            let page = if let Some(page) = retained_page {
-                page
+            let page = if let Some(capture) = retained_page {
+                let above = context
+                    .recorded_above()
+                    .expect("a recorded handle has its context")
+                    .clone();
+                axon_core::ChildPage::new(context.application(), above, capture)
             } else {
                 // Another capture may invalidate the handle even after the ownership query.
                 // Retry once against fresh process-pinned evidence; never retry operational errors.
                 let (handle, _) = self.resolve(params)?;
-                let app = &self
+                let live = self
                     .snapshot
                     .as_ref()
-                    .expect("resolution stores its snapshot")
-                    .app;
-                app_identity = (app.name.clone(), app.process_id, app.identifier.clone());
-                self.backend
+                    .expect("resolution stores its snapshot");
+                let above = axon_core::RedactionContext::above(live, &handle)
+                    .expect("resolution answers with an element of its snapshot");
+                let app = axon_core::Application {
+                    name: live.app.name.clone(),
+                    process_id: live.app.process_id,
+                    identifier: live.app.identifier.clone(),
+                    menu_bars: Vec::new(),
+                    windows: Vec::new(),
+                };
+                let capture = self
+                    .backend
                     .capture_child_page(&handle, page_request())
                     .map_err(|error| {
                         if matches!(error, axon_core::BackendError::StaleHandle { .. }) {
@@ -1667,34 +1687,13 @@ impl<
                         } else {
                             backend_error(error)
                         }
-                    })?
+                    })?;
+                axon_core::ChildPage::new(app, above, capture)
             };
-            let mut parent = page.parent.clone();
-            parent.children = page.children.clone();
-            let snapshot = Snapshot {
-                id: page.snapshot.clone(),
-                app: axon_core::Application {
-                    name: app_identity.0,
-                    process_id: app_identity.1,
-                    identifier: app_identity.2,
-                    menu_bars: Vec::new(),
-                    windows: vec![axon_core::Window {
-                        title: None,
-                        root: parent,
-                    }],
-                },
-            };
-            let names = self.register_snapshot(&snapshot, SemanticRegistrationCoverage::Partial);
-            let rendered = axon_core::render_semantic_names(&snapshot, &names);
-            self.snapshot = Some(snapshot);
-            return Ok(json!({
-                "children": axon_core::format_child_page(
-                    &page,
-                    target,
-                    &rendered,
-                    &request.display,
-                )
-            }));
+            let names = self.register_page(&page);
+            let children = axon_core::format_child_page(&page, target, &names, &request.display);
+            self.snapshot = Some(page.into_snapshot());
+            return Ok(json!({ "children": children }));
         }
         if let axon_core::LookMode::AppList { all } = &request.mode {
             if *all {
@@ -3572,11 +3571,13 @@ mod tests {
                     .iter()
                     .map(|child| Some(child.role.as_str()))
                     .collect();
-                let all_children = if pages_through_menu(&parent.role, &child_roles) {
-                    parent.children[0].children.clone()
-                } else {
-                    parent.children.clone()
-                };
+                let (all_children, skipped_container) =
+                    if pages_through_menu(&parent.role, &child_roles) {
+                        let mut menu = parent.children[0].clone();
+                        (std::mem::take(&mut menu.children), Some(menu))
+                    } else {
+                        (parent.children.clone(), None)
+                    };
                 let total = all_children.len();
                 let mut children: Vec<_> = all_children
                     .into_iter()
@@ -3600,6 +3601,7 @@ mod tests {
                 let page = axon_core::ChildPageCapture {
                     snapshot: axon_core::SnapshotId(format!("mac-page-{}", self.capture_sequence)),
                     parent,
+                    skipped_container,
                     offset: request.offset,
                     limit: request.limit.unwrap_or(total),
                     total: Some(total),
@@ -4243,6 +4245,103 @@ mod tests {
             // The name the full look issued still resolves after the page.
             let result = invoke_status(&mut router, "status/axon/toggle");
             assert_eq!(result["resolution"]["status"], "unique");
+        }
+
+        const WITHHELD: &str = "<redacted: auth-credential>";
+
+        /// A window holding group > list "Codes" > the text `alpha bravo`.
+        fn code_router(panel_description: &str) -> Router<NativeFake> {
+            let bounds = rect(0.0, 0.0, 10.0, 10.0);
+            let mut code = node("AXStaticText", None, &[], bounds);
+            code.value = Some("alpha bravo".into());
+            let mut list = node("AXList", Some("Codes"), &[], bounds);
+            list.children = vec![code];
+            let mut panel = node("AXGroup", None, &[], bounds);
+            panel.description = Some(panel_description.into());
+            panel.children = vec![list];
+            let mut fake = NativeFake::new();
+            fake.snapshot.app.windows[0].root.children = vec![panel];
+            router(fake)
+        }
+
+        fn child_page(router: &mut Router<NativeFake>, name: &Value) -> Value {
+            let page = ok(
+                router,
+                "look",
+                json!({"target":{"app":"TextEdit","name":name}}),
+            );
+            assert!(!page.to_string().contains("alpha"), "{page}");
+            page["children"]["children"].clone()
+        }
+
+        #[test]
+        fn a_child_page_withholds_what_a_full_look_withholds() {
+            let mut router = code_router("Recovery code");
+            let full = look(&mut router);
+            let panel = &full["app"]["windows"][0]["root"]["children"][0];
+            let list = &panel["children"][0];
+            assert_eq!(list["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+
+            // A page of an element that a page named keeps what stood above the first page.
+            look(&mut router);
+            let page = child_page(&mut router, &panel["name"]);
+            assert_eq!(page[0]["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &page[0]["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+            assert_eq!(
+                router.backend.capture_queries.len(),
+                2,
+                "both came from pages"
+            );
+        }
+
+        #[test]
+        fn a_child_page_withholds_for_what_its_window_is_called() {
+            let mut router = code_router("Panel");
+            let window = &mut router.backend.snapshot.app.windows[0];
+            window.title = Some("Reset password".into());
+            window.root.title = None;
+            window.root.children[0].children[0].title = None;
+            window.root.children[0].children[0].identifier = Some("codes".into());
+            let full = look(&mut router);
+            let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+            assert_eq!(list["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+        }
+
+        #[test]
+        fn a_child_page_of_a_recaptured_application_withholds_by_the_new_capture() {
+            let mut router = code_router("Panel");
+            let full = look(&mut router);
+            let list = &full["app"]["windows"][0]["root"]["children"][0]["children"][0];
+            assert_eq!(list["children"][0]["value"], "alpha bravo");
+            router.backend.snapshot.app.windows[0].root.children[0].description =
+                Some("Recovery code".into());
+            router.backend.stale_page_failures = 1;
+            let page = child_page(&mut router, &list["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
+        }
+
+        #[test]
+        fn a_menu_page_withholds_by_the_menu_it_skips() {
+            let mut router = status_router(true);
+            let status = &mut router.backend.snapshot.app.menu_bars[1].children[0];
+            status.children[0].description = Some("Recovery codes".into());
+            let item = &mut status.children[0].children[0];
+            item.title = None;
+            item.value = Some("alpha bravo".into());
+            let full = ok(
+                &mut router,
+                "look",
+                json!({"app":"TextEdit","screenshot":false,"depth":9}),
+            );
+            let status = &full["app"]["menuBars"][1]["children"][0];
+            assert_eq!(status["children"][0]["children"][0]["value"], WITHHELD);
+            let page = child_page(&mut router, &status["name"]);
+            assert_eq!(page[0]["value"], WITHHELD);
         }
 
         #[test]
