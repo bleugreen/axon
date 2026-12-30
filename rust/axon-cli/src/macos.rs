@@ -226,13 +226,11 @@ impl Socket {
                 })
             })?;
         if answer.pop() != Some(b'\n') {
-            return Err(failed(
-                if answer.len() as u64 + 1 >= MAX_ANSWER_BYTES {
-                    format!("the daemon's answer exceeded {MAX_ANSWER_BYTES} bytes")
-                } else {
-                    "the daemon closed the connection before a full answer".into()
-                },
-            ));
+            return Err(failed(if answer.len() as u64 + 1 >= MAX_ANSWER_BYTES {
+                format!("the daemon's answer exceeded {MAX_ANSWER_BYTES} bytes")
+            } else {
+                "the daemon closed the connection before a full answer".into()
+            }));
         }
         String::from_utf8(answer).map_err(|_| failed("the daemon's answer is not UTF-8".into()))
     }
@@ -608,7 +606,10 @@ mod tests {
             "endpoint": "/tmp/x", "session": {"interactive": true, "graphical": true},
             "permissions": [], "capabilities": []
         });
-        format!("{}\n", json!({"jsonrpc": "2.0", "id": "health", "result": report}))
+        format!(
+            "{}\n",
+            json!({"jsonrpc": "2.0", "id": "health", "result": report})
+        )
     }
 
     #[test]
@@ -731,7 +732,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(!error.absent);
-        assert!(error.message.contains("did not answer"), "{}", error.message);
+        assert!(
+            error.message.contains("did not answer"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]

@@ -64,10 +64,7 @@ fn every_forwarder_sends_its_method_and_prints_the_answer() {
             &["find", "Notes", r#"{"role":"AXButton"}"#][..],
             json!({"app": "Notes", "locator": {"role": "AXButton"}}),
         ),
-        (
-            &["wait_for_stability", "Notes"],
-            json!({"app": "Notes"}),
-        ),
+        (&["wait_for_stability", "Notes"], json!({"app": "Notes"})),
         (
             &["wait_for_value", TARGET, "--equals", "done"],
             json!({"target": {"app": "Notes", "name": "main/submit"}, "equals": "done"}),
@@ -102,7 +99,8 @@ fn every_forwarder_sends_its_method_and_prints_the_answer() {
 
 #[test]
 fn a_daemon_error_fails_look_and_is_printed_by_the_rest() {
-    let answer = "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"error\":{\"code\":-1,\"message\":\"no such app\"}}\n";
+    let answer =
+        "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"error\":{\"code\":-1,\"message\":\"no such app\"}}\n";
     let (_, look) = against(&["look", "Nope"], answer);
     assert_eq!(look.status.code(), Some(1));
     assert_eq!(text(&look.stderr), "axon: no such app\n");
@@ -194,7 +192,8 @@ fn fake_app(root: &Path, identifier: &str) -> PathBuf {
         ),
     )
     .unwrap();
-    let script = "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$$\" \"$*\" \"$AXON_SOCKET_PATH\"\ncat\nexit 7\n";
+    let script =
+        "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$$\" \"$*\" \"$AXON_SOCKET_PATH\"\ncat\nexit 7\n";
     for program in ["MacOS/Axon", "Resources/libexec/axon-lifecycle"] {
         let path = app.join("Contents").join(program);
         fs::write(&path, script).unwrap();

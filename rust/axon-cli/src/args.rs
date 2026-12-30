@@ -136,7 +136,10 @@ pub fn find(arguments: &[String]) -> Result<Params, Failure> {
     }
     Ok(params([
         ("app", json!(app)),
-        ("locator", required_json("find locator", &locator.join(" "))?),
+        (
+            "locator",
+            required_json("find locator", &locator.join(" "))?,
+        ),
     ]))
 }
 

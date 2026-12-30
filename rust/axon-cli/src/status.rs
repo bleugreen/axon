@@ -34,7 +34,10 @@ pub fn run(
 pub fn doctor(report: &HealthReport, required: &str) -> (String, i32) {
     if !report.daemon.running {
         return (
-            format!("Daemon: not running ({})", or_unknown(&report.daemon.reason)),
+            format!(
+                "Daemon: not running ({})",
+                or_unknown(&report.daemon.reason)
+            ),
             exit_code::FAILURE,
         );
     }
@@ -64,10 +67,7 @@ fn text(report: &HealthReport, orphans: &[PathBuf]) -> String {
         "Daemon:",
         match (report.daemon.running, report.daemon.ready) {
             (true, true) => "ready".into(),
-            (true, false) => format!(
-                "running, not ready ({})",
-                or_unknown(&report.daemon.reason)
-            ),
+            (true, false) => format!("running, not ready ({})", or_unknown(&report.daemon.reason)),
             _ => format!("not running ({})", or_unknown(&report.daemon.reason)),
         },
     );
@@ -268,10 +268,7 @@ mod tests {
                 exit_code::SUCCESS
             )
         );
-        let denied = doctor(
-            &fixture("macos-accessibility-denied.json"),
-            "accessibility",
-        );
+        let denied = doctor(&fixture("macos-accessibility-denied.json"), "accessibility");
         assert!(denied.0.starts_with("accessibility: not granted"));
         assert_eq!(denied.1, exit_code::FAILURE);
         assert_eq!(

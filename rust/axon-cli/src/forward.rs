@@ -42,8 +42,9 @@ impl Call {
 
     /// What to print for the daemon's answer.
     pub fn render(&self, answer: &str) -> Result<String, Failure> {
-        let answer: Value = serde_json::from_str(answer)
-            .map_err(|error| Failure::failed(format!("the daemon's answer is not JSON: {error}")))?;
+        let answer: Value = serde_json::from_str(answer).map_err(|error| {
+            Failure::failed(format!("the daemon's answer is not JSON: {error}"))
+        })?;
         if answer.get("result").is_none() && answer.get("error").is_none() {
             return Err(Failure::failed(format!(
                 "the daemon's answer has neither a result nor an error: {answer}"
@@ -235,10 +236,7 @@ mod tests {
     #[test]
     fn only_waits_outlast_the_ordinary_timeout() {
         assert_eq!(call("look", &[]).timeout, REQUEST_TIMEOUT);
-        assert_eq!(
-            call("wait_for_stability", &["Notes"]).timeout,
-            WAIT_TIMEOUT
-        );
+        assert_eq!(call("wait_for_stability", &["Notes"]).timeout, WAIT_TIMEOUT);
     }
 
     #[test]
