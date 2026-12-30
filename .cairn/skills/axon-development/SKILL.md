@@ -37,7 +37,8 @@ If a bounded `swift test` run is killed and later SwiftPM commands block silentl
 Treat these as the canonical implementation points:
 
 - `rust/axon-tool-surface` declares the public tools and parameters used to derive MCP schemas, both SDKs, CLI usage, and documentation signatures. `scripts/check-tool-surface --write` regenerates all but the documentation, and needs cargo and Bun, not Swift.
-- `Sources/AxonCore/ToolTarget.swift` owns target polymorphism.
+- `rust/axon-cli` owns every command-line verb on every platform: `src/args.rs` spells the parameters, `src/forward.rs` prints the answers, `src/status.rs` renders health. `axon-linux` and `axon-win` call the same library. It must not depend on `axon-mac`, whose frameworks raise privacy prompts.
+- `Sources/AxonLifecycle` is the Swift program the macOS `axon` execs for `start`, `setup` and `daemon`.
 - `docs/tool-surface.md` contains the signature block checked by `rust/axon-tool-surface/tests/surface.rs`.
 
 Start a tool-surface change in `rust/axon-tool-surface/src/tools.rs`, then regenerate and update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.
@@ -48,9 +49,7 @@ Historical records in `docs/issues/` and `docs/decision-log.md` need not be rewr
 
 ## Locator changes
 
-`LocatorResolver` is defined in `Sources/AxonCore/LocatorModel.swift`; there is no separate `LocatorResolver.swift`.
-
-Reason about both locator execution shapes:
+Locators are resolved in `rust/axon-core/src/locator.rs`. Reason about both locator execution shapes:
 
 1. Full snapshots contain siblings and broad context.
 2. `AXLiveLocatorResolver` fast-path captures are synthetic root-to-candidate trees.
@@ -67,7 +66,7 @@ Use `wait_for_value` for settled-state waits. Its default timeout is 5 seconds, 
 
 ## Daemon lifecycle
 
-AxonCore deliberately owns a Unix socket with `flock` on a `<socket>.lock` sidecar. `flock` is tied to the open file description, so two `SocketServer` instances in one test process contend as separate processes would. Do not replace it with per-process `fcntl` record locking; that would invalidate the in-process ownership tests.
+The macOS daemon deliberately owns its Unix socket with `flock` on a `<socket>.lock` sidecar (`rust/axon-mac/src/socket.rs`). `flock` is tied to the open file description, so two owners in one test process contend as separate processes would. Do not replace it with per-process `fcntl` record locking; that would invalidate the in-process ownership tests.
 
 Bound ownership-refusal tests with `waitUntilFinished()`. If a broken server wrongly acquires the path, it blocks in `accept()`; a direct thrown-error assertion turns that regression into a hung suite. Also assume SIGTERM skips Swift `defer` cleanup and leaves the socket path behind. Restart correctness must come from reclaiming the stale socket while holding the ownership lock, not from graceful cleanup.
 

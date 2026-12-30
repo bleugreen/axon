@@ -27,15 +27,35 @@ fn linux_main() -> Result<i32, Box<dyn std::error::Error>> {
         "mcp" => socket::mcp()?,
         "shutdown" => lifecycle::shutdown()?,
         "daemon" => return lifecycle::daemon(args.get(1).map(String::as_str)),
-        "status" => return status::run(&args[1..]),
+        "status" => {
+            let status = axon_cli::status::run(&args[1..], status::current, |_| Vec::new());
+            return Ok(axon_cli::report("axon-linux", status));
+        }
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
-        "help" | "--help" | "-h" => print!("{USAGE}"),
-        other => {
-            eprintln!("axon-linux: unknown subcommand {other:?}\n\n{USAGE}");
+        "help" | "--help" | "-h" => return Ok(axon_cli::print(&usage())),
+        verb => {
+            let forwarded = axon_cli::forward::run(verb, &args[1..], |line, timeout| {
+                socket::request(line, timeout).map_err(|error| {
+                    format!(
+                        "no answer from the daemon at {}: {error}",
+                        socket::endpoint()
+                    )
+                })
+            });
+            if let Some(outcome) = forwarded {
+                return Ok(axon_cli::report("axon-linux", outcome));
+            }
+            eprintln!("axon-linux: unknown subcommand {verb:?}\n\n{}", usage());
             return Ok(exit_code::USAGE);
         }
     }
     Ok(exit_code::SUCCESS)
+}
+
+#[cfg(target_os = "linux")]
+fn usage() -> String {
+    let tools = axon_cli::forward::usage("axon-linux", |served| served.linux).join("\n  ");
+    format!("{USAGE}\ndesktop commands, answered by the daemon:\n  {tools}")
 }
 
 #[cfg(target_os = "linux")]
@@ -256,33 +276,16 @@ mod lifecycle {
 #[cfg(target_os = "linux")]
 mod status {
     use super::lifecycle;
-    use axon_core::{HealthReport, exit_code};
+    use axon_core::HealthReport;
     use axon_linux::lifecycle::{SessionEnvironment, incompatible, not_running, registration};
     use axon_linux::socket;
     use std::io;
-
-    pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        let json = args.iter().any(|arg| arg == "--json");
-        if let Some(unexpected) = args.iter().find(|arg| *arg != "--json") {
-            eprintln!("axon-linux: unexpected status argument: {unexpected}");
-            return Ok(exit_code::USAGE);
-        }
-
-        let report = current();
-        if json {
-            println!("{}", serde_json::to_string(&report)?);
-        } else {
-            print_human(&report);
-        }
-        // Describing a machine honestly is a success even when what it describes is degraded.
-        Ok(exit_code::SUCCESS)
-    }
 
     /// Builds the published document.
     ///
     /// The daemon authors what only it knows. Registration is read from the unit file here because
     /// the daemon process does not own that fact.
-    fn current() -> HealthReport {
+    pub fn current() -> HealthReport {
         let registration = registration(lifecycle::installed_unit().as_deref());
         let env = SessionEnvironment::from_env();
         match socket::daemon_health() {
@@ -300,75 +303,5 @@ mod status {
                 Some(error.to_string()),
             ),
         }
-    }
-
-    fn print_human(report: &HealthReport) {
-        println!("{:<18}{}", "Version:", report.version);
-        println!(
-            "{:<18}{}",
-            "Daemon:",
-            match (report.daemon.running, report.daemon.ready) {
-                (true, true) => "ready".to_owned(),
-                (true, false) => "running, not ready".to_owned(),
-                _ => format!(
-                    "not running ({})",
-                    report.daemon.reason.as_deref().unwrap_or("unknown")
-                ),
-            }
-        );
-        println!("{:<18}{}", "Endpoint:", report.daemon.endpoint);
-        println!(
-            "{:<18}{}",
-            "Registration:",
-            report
-                .registration
-                .path
-                .as_deref()
-                .unwrap_or("not registered")
-        );
-        println!(
-            "{:<18}{}",
-            "Session:",
-            match (report.session.interactive, report.session.graphical) {
-                // A desktop can be up and still degraded — accessibility switched off is the one
-                // that reaches here — so the reason is printed rather than swallowed by the
-                // healthy-looking booleans in front of it.
-                (_, true) => match report.session.reason.as_deref() {
-                    Some(reason) => format!("graphical, degraded ({reason})"),
-                    None => "graphical".to_owned(),
-                },
-                (true, false) => format!(
-                    "interactive, no desktop ({})",
-                    report.session.reason.as_deref().unwrap_or("unknown")
-                ),
-                _ => "not interactive".to_owned(),
-            }
-        );
-        for permission in &report.permissions {
-            println!(
-                "{:<18}{}",
-                format!("{}:", permission.name),
-                if permission.granted {
-                    "granted"
-                } else {
-                    "not granted"
-                }
-            );
-        }
-        let unusable = report
-            .capabilities
-            .iter()
-            .filter(|state| !state.usable)
-            .map(|state| state.capability.as_str())
-            .collect::<Vec<_>>();
-        println!(
-            "{:<18}{}",
-            "Unusable:",
-            if unusable.is_empty() {
-                "none".to_owned()
-            } else {
-                unusable.join(", ")
-            }
-        );
     }
 }

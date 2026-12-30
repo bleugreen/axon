@@ -2,7 +2,6 @@
 import Foundation
 import Testing
 
-@testable import AxonCore
 
 @Suite("HomebrewInstaller")
 struct HomebrewInstallerTests {

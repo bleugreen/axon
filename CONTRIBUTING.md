@@ -28,7 +28,7 @@ talk to it with the CLI from a second terminal:
 
 ```sh
 make serve          # cd rust && AXON_SOCKET_PATH=/tmp/axon-dev.sock cargo run -p axon-mac -- serve
-AXON_SOCKET_PATH=/tmp/axon-dev.sock swift run axon look Finder
+cd rust && AXON_SOCKET_PATH=/tmp/axon-dev.sock cargo run -p axon-cli -- look Finder
 ```
 
 A daemon run this way holds only the grants macOS gives the binary at that path; the packaged
@@ -58,7 +58,7 @@ Do **not** run `make package-app` or `gh release create` as part of a release. `
 
 The daemon needs macOS Accessibility permission. The deployed `Axon.app` carries a stable bundle identity (`com.bleugreen.axon`) for TCC, so once approved it survives rebuilds.
 
-For source-checkout development against `.build/debug/axon`, TCC trust can be invalidated by rebuilds. If you hit `Accessibility: denied` after a rebuild, toggle the entry off and on in **System Settings → Privacy & Security → Accessibility**.
+For a daemon run from a source checkout, TCC trust can be invalidated by rebuilds. If you hit `Accessibility: denied` after a rebuild, toggle the entry off and on in **System Settings → Privacy & Security → Accessibility**.
 
 ## Stability Contracts
 

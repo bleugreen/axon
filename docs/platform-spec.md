@@ -497,8 +497,8 @@ and identify the missing capability; they must not silently substitute a weaker
 mechanism.
 
 The status vocabulary is now defined once, as the `health-v1` document described
-by `schema/health-v1.schema.json` and modelled by the macOS Swift CLI that writes
-it (`AxonClient`'s `HealthStatus`) and by `axon-core::health`. It carries the complete
+by `schema/health-v1.schema.json` and modelled by `axon-core::health`, which
+every platform's CLI writes it with. It carries the complete
 capability vocabulary — one entry per known capability, so "unusable here" stays
 distinguishable from "older than your vocabulary" — alongside daemon, session,
 and permission state, each degraded entry naming a stable kebab-case reason code
@@ -520,9 +520,8 @@ Every implementation that produces or consumes a shape must run its fixtures in
 addition to backend-specific integration tests.
 
 The status contract already works this way: `schema/fixtures/health/` holds the
-healthy and degraded examples, and the Swift CLI and the Rust daemons are tested
-against those same files — round-tripping each one exactly, so a field either implementation
-silently dropped is a test failure rather than a document a consumer never meant
+healthy and degraded examples, and `axon-core` is tested
+against them — round-tripping each one exactly, so a field it silently dropped is a test failure rather than a document a consumer never meant
 to publish. No implementation may treat its
 own incidental native behavior as a shared guarantee without first changing
 this specification.

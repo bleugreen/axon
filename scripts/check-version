@@ -36,7 +36,7 @@ CARGO_WORKSPACE_FILE="rust/Cargo.toml"
 CARGO_LOCK_FILE="rust/Cargo.lock"
 # The crates that inherit the workspace version. axon-mac is the macOS daemon inside Axon.app, so
 # its version is the bundle's.
-PRODUCT_CRATES=(axon-core axon-tool-surface axon-mac axon-win axon-linux)
+PRODUCT_CRATES=(axon-core axon-tool-surface axon-cli axon-mac axon-win axon-linux)
 TYPESCRIPT_PACKAGE_FILE="sdk/ts/package.json"
 PYTHON_PACKAGE_FILE="sdk/python/pyproject.toml"
 # Generated from rust/axon-tool-surface (which reads the workspace version) by

@@ -153,9 +153,10 @@ pub fn endpoint() -> String {
         .unwrap_or_else(|_| "$XDG_RUNTIME_DIR/axon-v1.sock".into())
 }
 
-pub fn request(line: &str) -> io::Result<String> {
+/// Sends one line and reads one back, giving up once the daemon has been silent for `timeout`.
+pub fn request(line: &str, timeout: Duration) -> io::Result<String> {
     let mut stream = UnixStream::connect(path()?)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    stream.set_read_timeout(Some(timeout))?;
     stream.write_all(line.as_bytes())?;
     stream.write_all(b"\n")?;
     let mut response = String::new();
@@ -164,11 +165,12 @@ pub fn request(line: &str) -> io::Result<String> {
 }
 
 fn rpc(method: &str) -> io::Result<Value> {
-    let body = request(&serde_json::to_string(&JsonRpcRequest::new(
+    let line = serde_json::to_string(&JsonRpcRequest::new(
         Some(JsonRpcId::Integer(1)),
         method,
         Some(json!({})),
-    ))?)?;
+    ))?;
+    let body = request(&line, REQUEST_TIMEOUT)?;
     serde_json::from_str(&body).map_err(io::Error::other)
 }
 
@@ -466,7 +468,7 @@ pub fn mcp() -> io::Result<()> {
 }
 
 fn mcp_response(value: &Value) -> io::Result<Option<Value>> {
-    mcp_response_with_request(value, request)
+    mcp_response_with_request(value, |line| request(line, REQUEST_TIMEOUT))
 }
 
 pub(crate) fn mcp_response_with_request(

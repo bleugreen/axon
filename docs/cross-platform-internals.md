@@ -283,9 +283,8 @@ contract; a bound socket or an existing pipe is never taken as evidence that a
 daemon is serving.
 
 Status is one versioned document, `health-v1`, described by
-`schema/health-v1.schema.json` and modelled by the Swift CLI that writes it on
-macOS (`Sources/AxonClient/HealthStatus.swift`) and by Rust
-(`axon-core::health`) against the same shared fixtures. Degradation is data:
+`schema/health-v1.schema.json`, modelled by `axon-core::health` against shared
+fixtures, and printed as text or JSON by `rust/axon-cli/src/status.rs`. Degradation is data:
 a daemon that is not running, a Windows service session, a Linux greeter with
 no AT-SPI bus, and a denied macOS grant are all schema-valid documents that exit
 0. The consumer contract is [Embedding Axon](embedding.md).
@@ -1341,14 +1340,32 @@ Since 0.4.0 this binary is the registered production daemon, shipped as
 It is also the macOS MCP facade. `axon-mac mcp` builds `initialize`,
 `tools/list`, and every tool result from the shared spec and envelope, as the
 Windows and Linux facades do. The `axon mcp` that clients are registered with is
-the Swift CLI at `Contents/Resources/bin/axon`, and its only job there is to
-`execv` the enclosing bundle's main executable with `mcp`
-(`Sources/AxonClient/MCPFacade.swift`), inheriting stdio and the environment.
+the CLI at `Contents/Resources/bin/axon`, and its only job there is to exec the
+enclosing bundle's main executable with `mcp` (`rust/axon-cli/src/macos.rs`),
+inheriting stdio and the environment.
 It neither answers MCP nor proxies bytes. The Swift router that used to stand
 there re-derived the tool list, injected `look` defaults, and rewrote results,
 so macOS clients saw a surface no other platform had and that no fixture
 described. `scripts/check-app-layout` requires a packaged `bin/axon mcp` to
 answer `initialize` as `axon-mac`.
+
+### The command line
+
+`rust/axon-cli` is every platform's command line. Its library parses the verbs,
+sends them and prints the answers; `axon-linux` and `axon-win` call it with their
+own transport, and its `axon` binary is the macOS CLI. That binary runs as a child
+of whatever terminal called it, where a privacy-gated call would be attributed to
+the terminal. So it only talks to the daemon's socket, reads the launchd plists and
+runs `launchctl`, and it never depends on `axon-mac`, whose frameworks raise those
+prompts. `scripts/check-app-layout` refuses a CLI that links one of them.
+
+Installing and supervising the launchd jobs is still Swift, in
+`Sources/AxonLifecycle`, shipped as `Contents/Resources/libexec/axon-lifecycle`. The
+CLI execs it for `start`, `setup`, `daemon` and no verb at all. It must exec and not
+spawn: the updater runs `axon daemon install` as a launchd job, and the helper retires
+that job only when launchd's pid for it is its own. The CLI resolves links before it
+looks for the bundle around it, because macOS reports the link a program was started
+through.
 
 The durable bglab-mac development identity is packaged by
 `scripts/package-macos-rust-bench` at `~/AxonBench/AxonMacDev.app`, with the
@@ -1641,9 +1658,9 @@ consent service), and decoded and re-encoded by the shell's models
 ### The shell's one process-spawning dependency
 
 To update, and for Use This Copy, the shell arms the one-shot `dev.axon.updater` job with exactly
-`<enclosing Axon.app>/Contents/Resources/bin/axon daemon install`. That is a path and two words, with
-no flag or behaviour only the Swift CLI has, so a Rust CLI can later stand at that path without the
-shell changing.
+`<enclosing Axon.app>/Contents/Resources/bin/axon daemon install`. That is a path and two words, which
+is how the Rust CLI could take that path in 0.5.0 without the shell changing. Menus already installed
+call it too, so the path and the words have to keep working.
 
 The updater stays in the shell because it needs no grant. It anchors a downloaded bundle to the
 running code's Team ID and to the outer bundle's fixed identifier, `com.bleugreen.axon`, never to

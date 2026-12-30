@@ -178,24 +178,39 @@ class Workflow(unittest.TestCase):
             # Each scenario assembles individual captures, not a real successful session.
             cli.write_text("""#!/usr/bin/env python3
 import json, os, pathlib, sys
+fixture = lambda name: json.loads((pathlib.Path(os.environ["FIXTURES"]) / (name + ".json")).read_text())["response"]
+if sys.argv[1] != "mcp":
+    with pathlib.Path(os.environ["VERBS"]).open("a") as stream:
+        stream.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+    if sys.argv[1:] == ["look"]:
+        sys.exit(print("apps: 1\\n- Calculator"))
+    print(json.dumps({"jsonrpc": "2.0", "id": "x", "result": {
+        "look": fixture("look-after-one")["result"]["structuredContent"],
+        "invoke": fixture("invoke-clear-directly-after-full")["result"]["structuredContent"],
+        "wait_for_stability": {"wait": {"success": True}},
+        "wait_for_value": {"wait": {"success": True}},
+    }[sys.argv[1]]}))
+    sys.exit()
 request = json.load(sys.stdin)
 log = pathlib.Path(os.environ["REQUESTS"])
 index = len(log.read_text().splitlines()) if log.exists() else 0
 with log.open("a") as stream:
     stream.write(json.dumps(request) + "\\n")
 name = json.loads(os.environ["CAPTURES"])[index]
-print(json.dumps(json.loads((pathlib.Path(os.environ["FIXTURES"]) / (name + ".json")).read_text())["response"]))
+print(json.dumps(fixture(name)))
 """)
             cli.chmod(0o755)
-            log = root / "requests"
+            log, verbs = root / "requests", root / "verbs"
             script = 'set -euo pipefail\nopen() { :; }\nsleep() { :; }\n' + body
             # This bounds the whole simulation, including repeated interpreter launches.
             # It is not the probe's resolve deadline; macOS process startup can dominate it.
             result = subprocess.run([helper["BASH"], "-c", script], cwd=REPO, text=True,
                 capture_output=True, timeout=120,
                 env={**os.environ, "cli": str(cli), "REQUESTS": str(log),
+                     "VERBS": str(verbs), "RUNNER_TEMP": directory,
                      "FIXTURES": str(LIVE / "responses"), "CAPTURES": json.dumps(captures)})
             requests = [json.loads(line) for line in log.read_text().splitlines()]
+            self.verbs = [json.loads(line) for line in verbs.read_text().splitlines()] if verbs.exists() else []
             return result, requests
 
     def test_recorded_retention_failure_reaches_precise_diagnostic(self):
@@ -241,6 +256,12 @@ print(json.dumps(json.loads((pathlib.Path(os.environ["FIXTURES"]) / (name + ".js
         self.assertEqual(args[9]["since"],
                          response("since-settle-0")["result"]["structuredContent"]["since"])
         self.assertEqual(args[10], FIXTURES["look-screentext"]["request"]["params"]["arguments"])
+        # The same daemon through the command line, every time by the link.
+        self.assertEqual([verb[:2] for verb in self.verbs], [["axon-cli-link", name] for name in (
+            "look", "invoke", "wait_for_stability", "look", "wait_for_value")])
+        self.assertEqual(json.loads(self.verbs[1][2]), {"app": "Calculator", "name": prefix + "1"})
+        self.assertEqual(json.loads(self.verbs[4][2]),
+                         {"app": "Calculator", "name": "calculatorkeypadview/edit-field/1"})
 
 
 if __name__ == "__main__":

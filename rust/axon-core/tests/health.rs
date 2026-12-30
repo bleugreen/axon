@@ -1,8 +1,4 @@
 //! Conformance between the Rust health model, the published schema, and the shared fixtures.
-//!
-//! `Tests/AxonCoreTests/HealthStatusTests.swift` runs the equivalent checks against the same
-//! files. Both languages parsing the same bytes is what keeps a macOS document and a Linux
-//! document one contract rather than two dialects.
 
 use axon_core::{Capability, HEALTH_SCHEMA_VERSION, HealthReport};
 use serde_json::Value;

@@ -3,8 +3,7 @@ import Testing
 
 /// The menu shell holds no privacy grant, and this is the check a reviewer can read for it.
 ///
-/// The package graph already keeps `AxonMenuApp` from linking AxonCore. These scans close what the
-/// graph cannot: AppKit re-exports ApplicationServices, so a privacy API is one call away from any
+/// AppKit re-exports ApplicationServices, so a privacy API is one call away from any
 /// AppKit file, and a path under a protected folder needs no import at all.
 private let repositoryRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
@@ -40,7 +39,7 @@ private func code(_ text: String) -> String {
 }
 
 @Test func theShellImportsNoPrivilegedFramework() throws {
-    let forbidden = ["ApplicationServices", "ScreenCaptureKit", "Carbon", "Vision", "AxonCore"]
+    let forbidden = ["ApplicationServices", "ScreenCaptureKit", "Carbon", "Vision"]
     for (path, text) in try shellSources() {
         for line in code(text).split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

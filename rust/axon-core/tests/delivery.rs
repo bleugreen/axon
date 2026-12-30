@@ -1,8 +1,4 @@
 //! Conformance between the Rust delivery contract and the shared fixtures.
-//!
-//! `Tests/AxonCoreTests/SharedDeliveryConformanceTests.swift` runs the equivalent checks against
-//! the same files. Both languages parsing the same bytes is what keeps a macOS refusal and a
-//! Windows refusal one contract rather than two dialects.
 
 use axon_core::{
     DeliveryCandidate, DeliveryCapability, DeliveryOutcome, DeliveryPolicy, DeliveryRefusal,

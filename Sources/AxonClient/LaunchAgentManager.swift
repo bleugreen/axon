@@ -429,7 +429,7 @@ public struct LaunchAgentManager {
     /// The daemon registration as it exists on disk, without needing a program to describe.
     ///
     /// A reader asking "what is registered" — the menu bar checking whether it is the copy launchd
-    /// runs, `axon status` naming orphaned installs — has no business resolving a program of its
+    /// runs — has no business resolving a program of its
     /// own first, because doing so answers a different question.
     public static func daemonRegistration(label: String = LaunchAgentConfiguration.daemonLabel) -> RegistrationHealth {
         registration(atPlistPath: URL(fileURLWithPath: NSHomeDirectory())

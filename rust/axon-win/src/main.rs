@@ -244,26 +244,42 @@ fn windows_main() -> Result<i32, Box<dyn std::error::Error>> {
     use axon_core::exit_code;
     use axon_win::{IntegrationProbe, pipe};
     let command = std::env::args().nth(1).unwrap_or_else(|| "help".into());
+    let args = std::env::args().skip(2).collect::<Vec<_>>();
     match command.as_str() {
         "mcp" => pipe::mcp()?,
         "shutdown" => status::shutdown()?,
-        "daemon" => return lifecycle::run(std::env::args().skip(2)),
-        "status" => return status::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "daemon" => return lifecycle::run(args.into_iter()),
+        "status" => {
+            let status = axon_cli::status::run(&args, status::current, |_| Vec::new());
+            return Ok(axon_cli::report("axon-win", status));
+        }
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
-        "help" | "--help" | "-h" => print!("{USAGE}"),
+        "help" | "--help" | "-h" => return Ok(axon_cli::print(&usage())),
         "probe" => {
-            let args = std::env::args().skip(2).collect::<Vec<_>>();
             println!(
                 "{}",
                 serde_json::to_string_pretty(&IntegrationProbe::run(&args)?)?
             )
         }
-        other => {
-            eprintln!("axon-win: unknown subcommand {other:?}\n\n{USAGE}");
+        verb => {
+            let forwarded = axon_cli::forward::run(verb, &args, |line, timeout| {
+                pipe::request(line, timeout)
+                    .map_err(|error| format!("no answer from the daemon: {error}"))
+            });
+            if let Some(outcome) = forwarded {
+                return Ok(axon_cli::report("axon-win", outcome));
+            }
+            eprintln!("axon-win: unknown subcommand {verb:?}\n\n{}", usage());
             return Ok(exit_code::USAGE);
         }
     }
     Ok(exit_code::SUCCESS)
+}
+
+#[cfg(windows)]
+fn usage() -> String {
+    let tools = axon_cli::forward::usage("axon-win", |served| served.windows).join("\n  ");
+    format!("{USAGE}\ndesktop commands, answered by the daemon:\n  {tools}")
 }
 
 #[cfg(windows)]
@@ -272,34 +288,17 @@ use axon_win::lifecycle::current_session;
 #[cfg(windows)]
 mod status {
     use super::{current_session, lifecycle};
-    use axon_core::{HealthReport, exit_code};
+    use axon_core::HealthReport;
     use axon_win::lifecycle::{incompatible, not_running};
     use axon_win::pipe;
     use std::io;
-
-    pub fn run(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
-        let json = args.iter().any(|arg| arg == "--json");
-        if let Some(unexpected) = args.iter().find(|arg| *arg != "--json") {
-            eprintln!("axon-win: unexpected status argument: {unexpected}");
-            return Ok(exit_code::USAGE);
-        }
-
-        let report = current();
-        if json {
-            println!("{}", serde_json::to_string(&report)?);
-        } else {
-            print_human(&report);
-        }
-        // Describing a machine honestly is a success even when what it describes is degraded.
-        Ok(exit_code::SUCCESS)
-    }
 
     /// Builds the published document.
     ///
     /// The daemon authors what only it knows. Registration is read from Task Scheduler here
     /// because the daemon process does not own that fact, and the session falls back to this
     /// process only when no daemon could report its own.
-    fn current() -> HealthReport {
+    pub fn current() -> HealthReport {
         let registration = lifecycle::registration();
         match pipe::daemon_health() {
             Ok(report) => HealthReport::running(report, registration),
@@ -328,53 +327,5 @@ mod status {
             Err(error) => return Err(error.into()),
         }
         Ok(())
-    }
-
-    fn print_human(report: &HealthReport) {
-        println!("Version:        {}", report.version);
-        println!(
-            "Daemon:         {}",
-            match (report.daemon.running, report.daemon.ready) {
-                (true, true) => "ready".to_owned(),
-                (true, false) => "running, not ready".to_owned(),
-                _ => format!(
-                    "not running ({})",
-                    report.daemon.reason.as_deref().unwrap_or("unknown")
-                ),
-            }
-        );
-        println!("Endpoint:       {}", report.daemon.endpoint);
-        println!(
-            "Registration:   {}",
-            report
-                .registration
-                .path
-                .as_deref()
-                .unwrap_or("not registered")
-        );
-        println!(
-            "Session:        {}",
-            match (report.session.interactive, report.session.graphical) {
-                (_, true) => "interactive desktop".to_owned(),
-                _ => format!(
-                    "degraded ({})",
-                    report.session.reason.as_deref().unwrap_or("unknown")
-                ),
-            }
-        );
-        let unusable = report
-            .capabilities
-            .iter()
-            .filter(|state| !state.usable)
-            .map(|state| state.capability.as_str())
-            .collect::<Vec<_>>();
-        println!(
-            "Unusable:       {}",
-            if unusable.is_empty() {
-                "none".to_owned()
-            } else {
-                unusable.join(", ")
-            }
-        );
     }
 }

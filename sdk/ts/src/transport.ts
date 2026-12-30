@@ -32,8 +32,8 @@ export interface SocketTransportOptions {
 }
 
 /**
- * The methods the daemon may hold open while it waits, which the reference Swift client
- * (`Sources/AxonCore/CommandHandling.swift`) gives the long bound. Anything else answers promptly
+ * The methods the daemon may hold open while it waits, which the `axon` command
+ * (`rust/axon-cli/src/forward.rs`) gives the long bound. Anything else answers promptly
  * or is in trouble.
  */
 export const longRunningMethods: ReadonlySet<string> =

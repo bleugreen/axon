@@ -1086,6 +1086,10 @@ function Invoke-ProbeStage {
         $listRequest = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look","arguments":{}}}'
         $listResponse = Invoke-AxonMcp -Request $listRequest
         if ($listResponse.result.isError -ne $false) { throw 'the app-list look request failed' }
+        $listed = Invoke-Axon -Executable $ProbeCliExecutable -Arguments @('look')
+        if ($listed.ExitCode -ne 0 -or $listed.Output -notmatch '^apps: \d') {
+            throw "axon-win look did not list the running apps (exit $($listed.ExitCode)): $($listed.Output)"
+        }
 
         # The browser discovery above proved which process owns this isolated profile's window.
         # Keep every later semantic and foreground request pinned to that process: a name-only Edge

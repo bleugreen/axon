@@ -187,8 +187,8 @@ pub struct RegistrationHealth {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// macOS only: each launchd job of the install (the daemon and its menu), as the Swift CLI
-    /// reports them. `registered` and `path` describe the daemon job alone.
+    /// macOS only: each launchd job of the install (the daemon and its menu), as the CLI
+    /// reads them. `registered` and `path` describe the daemon job alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<JobState>>,
 }

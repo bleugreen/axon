@@ -1,7 +1,6 @@
 @testable import AxonClient
 import Foundation
 import Testing
-@testable import AxonCore
 
 private func releaseJSON(tag: String, assetNames: [String]) -> Data {
     let assets = assetNames.map { name in

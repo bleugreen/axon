@@ -121,9 +121,9 @@ On Linux Wayland, `capture_screen(reauthorize?: false)` captures the WINDOW sour
 
 ### See what an app exposes
 
-`look()` lists running UI apps by default. Use `all: true` or
-`format: "debug"` through MCP, or `axon look --details`, when raw running
-processes, bundle identifiers, or pids are needed.
+`look()` lists running UI apps. No daemon serves the longer list of every process:
+`all: true` and `format: "debug"` without an app are refused, and so are
+`axon look --details` and `axon look --debug`, which send them.
 
 On macOS the list is every application the system has registered as running,
 whether or not it lives in an `.app` bundle, except background-only processes.
@@ -866,3 +866,11 @@ shape of the argument selects between them: a bare word is an `app` to observe,
 and a JSON object is a `target` whose children are paged. Every other command
 that takes a target takes it as JSON, because an element target is the
 `{app, name}` object `look` returned and never a bare string.
+
+The same commands work on every platform whose daemon serves the tool. `look`
+prints the app list as text, and an observation or a page of children as indented
+JSON without the bytes of any image. With `--json` it prints one line: the whole
+JSON-RPC answer, or for a page just the page. The other commands always print the
+answer on one line. If the daemon answers with an error, `look` prints the message
+to stderr and exits 1; the others print the error answer to stdout and exit 0, so
+a script must check it for `error`.

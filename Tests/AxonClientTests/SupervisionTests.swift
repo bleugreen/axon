@@ -239,20 +239,6 @@ private let readyReport = DaemonReport(
     }
 }
 
-@Test func stopUnloadsMenuThenDaemonAndKeepsBothPlists() throws {
-    let fixture = try Fixture()
-    defer { fixture.cleanUp() }
-    try fixture.bundled().install(waitUntilReady: { readyReport })
-    fixture.launchd.calls = []
-
-    try fixture.registered().stop()
-
-    #expect(fixture.launchd.calls == ["bootout dev.axon.menu", "bootout dev.axon.daemon"])
-    #expect(fixture.launchd.loaded.isEmpty)
-    #expect(FileManager.default.fileExists(atPath: fixture.daemonPlist.path))
-    #expect(FileManager.default.fileExists(atPath: fixture.menuPlist.path))
-}
-
 @Test func uninstallRemovesBothJobs() throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }
@@ -263,20 +249,6 @@ private let readyReport = DaemonReport(
     #expect(fixture.launchd.loaded.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: fixture.daemonPlist.path))
     #expect(!FileManager.default.fileExists(atPath: fixture.menuPlist.path))
-}
-
-@Test func statusReportsEachJobSeparately() throws {
-    let fixture = try Fixture()
-    defer { fixture.cleanUp() }
-    try fixture.writeSingleJobRegistration(program: fixture.mainExecutable)
-    fixture.launchd.loaded["dev.axon.daemon"] = 77
-
-    let states = fixture.registered().jobStates()
-
-    #expect(states == [
-        JobState(label: "dev.axon.daemon", loaded: true, processId: 77, path: fixture.mainExecutable),
-        JobState(label: "dev.axon.menu", loaded: false, processId: nil, path: nil)
-    ])
 }
 
 // MARK: - The start table

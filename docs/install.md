@@ -6,7 +6,7 @@ On macOS the install is one application, `Axon.app`, containing:
 
 - the Axon daemon, the bundle's main executable at `Contents/MacOS/Axon`. It serves the local socket and is the one process macOS grants Accessibility and Screen Recording to,
 - `Axon Menu.app`, the menu bar app, nested at `Contents/Library/Applications`. It shows the daemon's state and holds no permission of its own,
-- `axon`, the command-line and MCP entrypoint, at `Contents/Resources/bin/axon`. `axon mcp` runs the daemon's own MCP facade: it replaces itself with `Contents/MacOS/Axon mcp` from the same bundle, so MCP clients on macOS get the same tool list and result shapes as on Windows and Linux.
+- `axon`, the command-line and MCP entrypoint, at `Contents/Resources/bin/axon`. `axon mcp` runs the daemon's own MCP facade: it replaces itself with `Contents/MacOS/Axon mcp` from the same bundle, so MCP clients on macOS get the same tool list and result shapes as on Windows and Linux. It is a client of the daemon and needs no permission of its own. For `start`, `setup` and `daemon` it runs a private helper, `Contents/Resources/libexec/axon-lifecycle`.
 
 One application means the release archive extracts to a single bundle you drag into `/Applications`, replacing any copy already there, and the daemon and the menu can never reach different versions.
 
@@ -228,8 +228,7 @@ instead of being silently replaced by it.
 
 Releases before 0.4.0 could redact values found in a 1Password-backed index that
 `axon refresh-secrets` built. 0.4.0 removes that capability: Axon now redacts only values matching its built-in patterns for
-credentials, financial data, and personal data. `axon refresh-secrets` exits with an error that says
-so.
+credentials, financial data, and personal data. The command itself is gone since 0.5.0.
 
 The first `daemon install` of 0.4.0 deletes the old index at
 `~/Library/Application Support/Axon/active-credential-index.json` and prints that it did. An in-app
