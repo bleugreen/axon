@@ -35,12 +35,11 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-/// Runs `axon` against a daemon that gives one answer. Returns the request it read and the output.
-fn against(arguments: &[&str], answer: &str) -> (Value, Output) {
-    let root = temporary();
-    let listener = UnixListener::bind(root.path().join("d.sock")).unwrap();
+/// A daemon under `root` that gives one answer. Joining it returns the request it read.
+fn daemon(root: &Path, answer: &str) -> thread::JoinHandle<Value> {
+    let listener = UnixListener::bind(root.join("d.sock")).unwrap();
     let answer = answer.to_owned();
-    let daemon = thread::spawn(move || {
+    thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
         BufReader::new(stream.try_clone().unwrap())
@@ -48,7 +47,13 @@ fn against(arguments: &[&str], answer: &str) -> (Value, Output) {
             .unwrap();
         stream.write_all(answer.as_bytes()).unwrap();
         serde_json::from_str(&line).unwrap()
-    });
+    })
+}
+
+/// Runs `axon` against a daemon that gives one answer. Returns the request it read and the output.
+fn against(arguments: &[&str], answer: &str) -> (Value, Output) {
+    let root = temporary();
+    let daemon = daemon(root.path(), answer);
     let output = axon(AXON, root.path(), arguments).output().unwrap();
     (daemon.join().unwrap(), output)
 }
@@ -209,6 +214,48 @@ fn ways_to_run(root: &Path, cli: &Path) -> Vec<PathBuf> {
     symlink(cli, bin.join("axon")).unwrap();
     symlink("axon", bin.join("axon-again")).unwrap();
     vec![cli.into(), bin.join("axon"), bin.join("axon-again")]
+}
+
+#[test]
+fn unregistered_status_never_calls_the_install_in_use_safe_to_remove() {
+    let root = temporary();
+    let installs = root.path().join(".local/lib/axon");
+    let [unused, running, linked] = ["0.3.0", "0.4.0", "0.5.0"].map(|version| {
+        let install = installs.join(version);
+        let cli = fake_app(&install, "com.bleugreen.axon");
+        fs::write(install.join(".axon-install-complete"), version).unwrap();
+        (install, cli)
+    });
+    let bin = root.path().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("axon");
+    symlink(&linked.1, &link).unwrap();
+
+    let removable = |program: &Path| -> Vec<PathBuf> {
+        let output = axon(program, root.path(), &["status"]).output().unwrap();
+        assert!(output.status.success());
+        text(&output.stdout)
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" (safe to remove)"))
+            .map(PathBuf::from)
+            .collect()
+    };
+    assert_eq!(removable(&running.1), [unused.0.as_path()]);
+    assert_eq!(removable(&link), [running.0.as_path(), &unused.0]);
+
+    // A daemon launched by hand from the install nothing else uses.
+    let health = json!({"jsonrpc": "2.0", "id": "health", "result": {
+        "version": "0.3.0", "platform": "macos", "ready": true, "processId": 77,
+        "endpoint": "/tmp/x", "session": {"interactive": true, "graphical": true},
+        "permissions": [], "capabilities": [],
+        "provenance": {
+            "backend": "rust-axon-mac", "processId": 77, "version": "0.3.0",
+            "executablePath": unused.0.join("Axon.app/Contents/MacOS/Axon"),
+        },
+    }});
+    let daemon = daemon(root.path(), &format!("{health}\n"));
+    assert_eq!(removable(&link), [running.0]);
+    daemon.join().unwrap();
 }
 
 /// Asserts that running `arguments` became `program`: same pid, arguments, environment, stdin and

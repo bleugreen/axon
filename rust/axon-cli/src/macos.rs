@@ -48,7 +48,19 @@ pub fn main() -> i32 {
         Some("status") => status::run(
             rest,
             || current(&socket, &Jobs::installed()),
-            |report| orphans(&install_root(), report.registration.path.as_deref()),
+            |report| {
+                let registered = report.registration.path.as_ref().map(PathBuf::from);
+                // A daemon launched by hand runs without a registration.
+                let serving = report.daemon.provenance.as_ref();
+                let link = home().join(".local/bin/axon");
+                let in_use: Vec<PathBuf> = registered
+                    .into_iter()
+                    .chain(serving.map(|daemon| PathBuf::from(&daemon.executable_path)))
+                    .chain(env::current_exe().ok())
+                    .chain([link])
+                    .collect();
+                orphans(&install_root(), &in_use)
+            },
         ),
         Some("doctor") => {
             let (output, code) =
@@ -487,9 +499,10 @@ fn install_root() -> PathBuf {
     home().join(".local/lib/axon")
 }
 
-/// The complete installs under `root` that `registered` is not inside, newest first. `install.sh`
-/// writes the marker last, so a directory without one is not a finished install of Axon's.
-fn orphans(root: &Path, registered: Option<&str>) -> Vec<PathBuf> {
+/// The complete installs under `root` that hold none of the `in_use` programs, newest first.
+/// `install.sh` writes the marker last, so a directory without one is not a finished install of
+/// Axon's.
+fn orphans(root: &Path, in_use: &[PathBuf]) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -499,7 +512,7 @@ fn orphans(root: &Path, registered: Option<&str>) -> Vec<PathBuf> {
         .filter(|path| {
             path.join(".axon-install-complete").exists() && path.join("Axon.app").exists()
         })
-        .filter(|path| !registered.is_some_and(|program| is_inside(Path::new(program), path)))
+        .filter(|path| !in_use.iter().any(|program| is_inside(program, path)))
         .collect();
     found.sort_by(|left, right| newest_first(left, right));
     found
@@ -813,11 +826,16 @@ mod tests {
         for spelling in ["0.4.0", "0.3.4/../0.4.0", "missing/../0.4.0", "current"] {
             let registered = root.join(spelling).join("Axon.app/Contents/MacOS/Axon");
             assert_eq!(
-                orphans(root, registered.to_str()),
+                orphans(root, &[registered]),
                 [root.join("0.3.10"), root.join("0.3.4")],
                 "{spelling}"
             );
         }
-        assert!(orphans(&root.join("missing"), None).is_empty());
+        // Nothing registered: the running CLI and the link on PATH each keep their install.
+        let running = root.join("0.3.10/Axon.app/Contents/Resources/bin/axon");
+        let link = root.join("axon");
+        std::os::unix::fs::symlink(root.join("0.4.0/Axon.app/Contents/MacOS/Axon"), &link).unwrap();
+        assert_eq!(orphans(root, &[running, link]), [root.join("0.3.4")]);
+        assert!(orphans(&root.join("missing"), &[]).is_empty());
     }
 }
