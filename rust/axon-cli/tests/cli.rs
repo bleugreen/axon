@@ -1,6 +1,9 @@
 //! Runs the real `axon` against a fake daemon and inside a fake Axon.app.
 //!
-//! Nothing here runs `shutdown`, which acts on the launchd jobs of whoever runs the tests.
+//! Nothing here may get as far as changing a launchd job: these run on machines with an installed Axon,
+//! and launchd knows its jobs by label whatever home the test sets. So no `shutdown`, no
+//! `daemon uninstall`, and only calls to `install`, `restart` and `start` that are refused first.
+//! What those do is tested in `src/macos/supervision.rs`, against a launchd that is not real.
 #![cfg(target_os = "macos")]
 
 use serde_json::{Value, json};
@@ -224,10 +227,10 @@ fn a_reader_that_leaves_early_ends_the_command_quietly() {
     assert_eq!(text(&output.stderr), "");
 }
 
-/// An Axon.app whose main executable and helper report how they were run, with the real CLI in it.
+/// An Axon.app without a menu, whose main executable reports how it was run, with the real CLI in it.
 fn fake_app(root: &Path, identifier: &str) -> PathBuf {
     let app = root.join("Axon.app");
-    for directory in ["MacOS", "Resources/bin", "Resources/libexec"] {
+    for directory in ["MacOS", "Resources/bin"] {
         fs::create_dir_all(app.join("Contents").join(directory)).unwrap();
     }
     fs::write(
@@ -241,11 +244,9 @@ fn fake_app(root: &Path, identifier: &str) -> PathBuf {
     .unwrap();
     let script =
         "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$$\" \"$*\" \"$AXON_SOCKET_PATH\"\ncat\nexit 7\n";
-    for program in ["MacOS/Axon", "Resources/libexec/axon-lifecycle"] {
-        let path = app.join("Contents").join(program);
-        fs::write(&path, script).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let main = app.join("Contents/MacOS/Axon");
+    fs::write(&main, script).unwrap();
+    fs::set_permissions(&main, fs::Permissions::from_mode(0o755)).unwrap();
     let cli = app.join("Contents/Resources/bin/axon");
     fs::copy(AXON, &cli).unwrap();
     cli
@@ -259,6 +260,28 @@ fn ways_to_run(root: &Path, cli: &Path) -> Vec<PathBuf> {
     symlink(cli, bin.join("axon")).unwrap();
     symlink("axon", bin.join("axon-again")).unwrap();
     vec![cli.into(), bin.join("axon"), bin.join("axon-again")]
+}
+
+/// The menu shows where the login item points by reading `registration.path`, and nothing else, from
+/// this document (`Sources/AxonMenuApp/RegistrationReader.swift`).
+#[test]
+fn status_json_says_where_the_registration_points() {
+    let root = temporary();
+    let agents = root.path().join("Library/LaunchAgents");
+    fs::create_dir_all(&agents).unwrap();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schema/fixtures/launchd/daemon.plist"
+    );
+    fs::copy(fixture, agents.join("dev.axon.daemon.plist")).unwrap();
+    let output = axon(AXON, root.path(), &["status", "--json"])
+        .output()
+        .unwrap();
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        document["registration"]["path"],
+        "/Users/axon/.local/lib/axon/0.4.1/Axon.app/Contents/MacOS/Axon"
+    );
 }
 
 #[test]
@@ -329,22 +352,33 @@ fn becomes(cli: &Path, root: &Path, arguments: &[&str], program: &Path) {
     assert_eq!(output.status.code(), Some(7));
 }
 
+/// Every way of reaching the CLI finds the bundle around it, which is what these refusals describe.
 #[test]
-fn lifecycle_verbs_become_the_helper_through_any_link() {
+fn lifecycle_verbs_find_their_bundle_through_any_link_and_refuse_one_they_cannot_use() {
     let root = temporary();
     let cli = fake_app(root.path(), "com.bleugreen.axon");
-    let helper = root
-        .path()
-        .join("Axon.app/Contents/Resources/libexec/axon-lifecycle");
     for way in ways_to_run(root.path(), &cli) {
-        for arguments in [
-            &[][..],
-            &["start"],
-            &["setup"],
-            &["bootstrap"],
-            &["daemon", "install"],
+        for (arguments, code, message) in [
+            (
+                &["daemon"][..],
+                2,
+                "axon: daemon requires install, uninstall, or restart\n",
+            ),
+            (&["daemon", "install"], 1, "the menu executable"),
+            (
+                &["daemon", "restart"],
+                1,
+                "dev.axon.daemon is not registered",
+            ),
+            (&["start"], 1, "running from a temporary location"),
+            (&["setup"], 1, "running from a temporary location"),
+            (&[], 1, "running from a temporary location"),
         ] {
-            becomes(&way, root.path(), arguments, &helper);
+            let output = axon(&way, root.path(), arguments).output().unwrap();
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(code), "{arguments:?}: {stderr}");
+            assert!(stderr.contains(message), "{arguments:?}: {stderr}");
+            assert!(output.stdout.is_empty());
         }
     }
 }
@@ -375,5 +409,5 @@ fn mcp_refuses_another_apps_bundle_and_no_bundle() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).contains("ships inside Axon.app"));
+    assert!(text(&output.stderr).contains("ships only inside Axon.app"));
 }

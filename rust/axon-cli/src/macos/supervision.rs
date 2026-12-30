@@ -9,7 +9,7 @@
 
 use super::{
     ACCESSIBILITY, BUNDLE_IDENTIFIER, Socket, axon_main_executable, enclosing_app,
-    finished_installs, home, install_root, is_executable_file, is_inside, is_version,
+    finished_installs, home, is_executable_file, is_finished_install, is_inside,
     launchd::{DAEMON_LABEL, Job, Jobs, MANAGED_KEY, MENU_LABEL, UPDATER_LABEL},
     resolved_executable,
 };
@@ -29,13 +29,16 @@ const POLL: Duration = Duration::from_millis(50);
 /// How many finished installs survive: this one, and the one before it to go back to by hand.
 const KEPT_INSTALLS: usize = 2;
 
-pub(super) fn run(verb: Option<&str>, arguments: &[String], socket: &Socket) -> Result<(), Failure> {
+pub(super) fn run(
+    verb: Option<&str>,
+    arguments: &[String],
+    socket: &Socket,
+) -> Result<(), Failure> {
     let lifecycle = Lifecycle {
         socket,
         jobs: &Jobs::installed(),
         cli: resolved_executable()?,
         home: home(),
-        installs: install_root(),
     };
     match (verb, arguments.first().map(String::as_str)) {
         (Some("start"), _) => lifecycle.start(),
@@ -67,7 +70,6 @@ struct Lifecycle<'a> {
     jobs: &'a Jobs,
     cli: PathBuf,
     home: PathBuf,
-    installs: PathBuf,
 }
 
 /// Axon's own bundle around the CLI, as paths a plist can hold.
@@ -158,7 +160,11 @@ impl Lifecycle<'_> {
             .is_ok_and(|result| Answer::read(result).is_some_and(|answer| answer.accessible));
         print(&format!(
             "Daemon: {}\nSocket: {}\nAccessibility: {}",
-            if answer.is_ok() { "running" } else { "not running" },
+            if answer.is_ok() {
+                "running"
+            } else {
+                "not running"
+            },
             self.socket.endpoint(),
             if accessible { "granted" } else { "not granted" },
         ));
@@ -467,7 +473,10 @@ impl Lifecycle<'_> {
     /// Removes older installs beside this one. Only for the versioned layout `install.sh` writes: a
     /// bundle anywhere else is replaced in place and leaves nothing behind.
     fn prune_superseded_installs(&self, app: &Path) {
-        let Some(version) = app.parent().filter(|directory| is_finished_install(directory)) else {
+        let Some(version) = app
+            .parent()
+            .filter(|directory| is_finished_install(directory))
+        else {
             return;
         };
         let Some(root) = version.parent() else {
@@ -582,7 +591,9 @@ fn health(socket: &Socket, timeout: Duration) -> Result<Value, String> {
 /// A daemon plist this release would not write: with an argument, as the retired `serve` registration
 /// had, or without the key that makes the main executable serve.
 fn is_stale(plist: &plist::Dictionary) -> bool {
-    let arguments = plist.get("ProgramArguments").and_then(|value| value.as_array());
+    let arguments = plist
+        .get("ProgramArguments")
+        .and_then(|value| value.as_array());
     let managed = plist
         .get("EnvironmentVariables")
         .and_then(|value| value.as_dictionary()?.get(MANAGED_KEY)?.as_string());
@@ -602,4 +613,598 @@ fn superseded(root: &Path, protected: &[&Path]) -> Vec<PathBuf> {
     installs.retain(|install| !protected.iter().any(|path| is_inside(path, install)));
     installs.reverse();
     installs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::macos::launchd::MENU_EXECUTABLE;
+    use serde_json::json;
+    use std::{
+        cell::RefCell,
+        collections::BTreeMap,
+        io::{BufRead, BufReader, Write},
+        os::unix::{fs::PermissionsExt, net::UnixListener},
+        rc::Rc,
+    };
+
+    /// A launchd that remembers what is loaded, so both the order of a transaction and the state it
+    /// leaves can be checked. Loading the daemon starts something that answers on its socket.
+    #[derive(Default)]
+    struct Launchd {
+        loaded: BTreeMap<String, u32>,
+        calls: Vec<String>,
+        /// Labels that will not load.
+        refuses: Vec<&'static str>,
+        /// Whether a loaded daemon answers.
+        silent: bool,
+        loads: u32,
+    }
+
+    struct Fixture {
+        root: tempfile::TempDir,
+        launchd: Rc<RefCell<Launchd>>,
+        jobs: Jobs,
+        socket: Socket,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let agents = root.path().join("LaunchAgents");
+            let socket = root.path().join("d.sock");
+            fs::create_dir(&agents).unwrap();
+            let launchd = Rc::new(RefCell::new(Launchd::default()));
+            let jobs = Jobs {
+                agents,
+                logs: root.path().join("Logs"),
+                domain: "gui/501".into(),
+                launchctl: Box::new({
+                    let (launchd, socket) = (Rc::clone(&launchd), socket.clone());
+                    move |arguments| Ok(launchctl(&mut launchd.borrow_mut(), &socket, arguments))
+                }),
+            };
+            let fixture = Self {
+                root,
+                launchd,
+                jobs,
+                socket: Socket { path: socket },
+            };
+            fixture.make_install("0.4.1");
+            fixture
+        }
+
+        /// A finished install with everything `daemon install` needs.
+        fn make_install(&self, version: &str) {
+            let app = self.app(version);
+            for program in [CLI, "Contents/MacOS/Axon", MENU_EXECUTABLE] {
+                let path = app.join(program);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, "").unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let info = plist::Value::Dictionary(plist::Dictionary::from_iter([
+                ("CFBundleIdentifier", BUNDLE_IDENTIFIER),
+                ("CFBundleExecutable", "Axon"),
+            ]));
+            info.to_file_xml(app.join("Contents/Info.plist")).unwrap();
+            fs::write(app.with_file_name(".axon-install-complete"), version).unwrap();
+        }
+
+        fn app(&self, version: &str) -> PathBuf {
+            self.root.path().join(version).join("Axon.app")
+        }
+
+        fn main(&self, version: &str) -> String {
+            path(&self.app(version).join("Contents/MacOS/Axon"))
+        }
+
+        fn lifecycle(&self, version: &str) -> Lifecycle<'_> {
+            Lifecycle {
+                socket: &self.socket,
+                jobs: &self.jobs,
+                cli: self.app(version).join(CLI),
+                home: self.root.path().into(),
+            }
+        }
+
+        fn unbundled(&self) -> Lifecycle<'_> {
+            Lifecycle {
+                cli: self.root.path().join("axon"),
+                ..self.lifecycle("0.4.1")
+            }
+        }
+
+        fn plan(&self, version: &str) -> Plan {
+            let lifecycle = self.lifecycle(version);
+            lifecycle.plan(lifecycle.bundle().as_ref())
+        }
+
+        fn register(&self, version: &str, ready: Result<(), &str>) -> Result<Answer, Failure> {
+            let lifecycle = self.lifecycle(version);
+            let bundle = lifecycle.bundle().unwrap();
+            lifecycle.register(
+                &Job::daemon(&bundle.main, "/tmp/x", |_| None),
+                &Job::menu(&bundle.app, "/tmp/x"),
+                || ready.map(|()| answer(None)).map_err(Failure::failed),
+            )
+        }
+
+        /// A registration as 0.3.x wrote it: the daemon alone, from another place.
+        fn write_old_registration(&self, program: &str) -> Vec<u8> {
+            let plist = format!(
+                "<plist version=\"1.0\"><dict><key>Label</key><string>{DAEMON_LABEL}</string>\
+                 <key>ProgramArguments</key><array><string>{program}</string></array>\
+                 <key>EnvironmentVariables</key><dict><key>{MANAGED_KEY}</key>\
+                 <string>1</string></dict></dict></plist>"
+            );
+            self.jobs.write(DAEMON_LABEL, plist.as_bytes()).unwrap();
+            plist.into_bytes()
+        }
+
+        fn load(&self, label: &str, pid: u32) {
+            self.launchd.borrow_mut().loaded.insert(label.into(), pid);
+        }
+
+        fn loaded(&self) -> Vec<String> {
+            self.launchd.borrow().loaded.keys().cloned().collect()
+        }
+
+        fn take_calls(&self) -> Vec<String> {
+            std::mem::take(&mut self.launchd.borrow_mut().calls)
+        }
+    }
+
+    fn path(path: &Path) -> String {
+        path.to_str().unwrap().into()
+    }
+
+    fn launchctl(launchd: &mut Launchd, socket: &Path, arguments: &[&str]) -> (i32, String) {
+        let last = Path::new(arguments.last().unwrap());
+        let label = last.file_name().unwrap().to_str().unwrap();
+        let label = label.strip_suffix(".plist").unwrap_or(label);
+        if arguments[0] != "print" {
+            launchd.calls.push(format!("{} {label}", arguments[0]));
+        }
+        let missing = (113, format!("Could not find service \"{label}\" in domain"));
+        match arguments[0] {
+            "bootstrap" => {
+                if launchd.refuses.contains(&label) || launchd.loaded.contains_key(label) {
+                    return (5, "Bootstrap failed: 5: Input/output error".into());
+                }
+                launchd.loads += 1;
+                let pid = 500 + launchd.loads;
+                launchd.loaded.insert(label.into(), pid);
+                if label == DAEMON_LABEL && !launchd.silent {
+                    let plist = plist::Value::from_file(last).unwrap();
+                    let program = &plist.as_dictionary().unwrap()["ProgramArguments"];
+                    let program = program.as_array().unwrap()[0].as_string().unwrap();
+                    serve(socket, pid, program);
+                }
+                (0, String::new())
+            }
+            "bootout" => {
+                if label == DAEMON_LABEL {
+                    let _ = fs::remove_file(socket);
+                }
+                match launchd.loaded.remove(label) {
+                    Some(_) => (0, String::new()),
+                    None => (3, "Boot-out failed: 3: No such process".into()),
+                }
+            }
+            _ => match launchd.loaded.get(label) {
+                Some(pid) => (
+                    0,
+                    format!("{label} = {{\n\tstate = running\n\tpid = {pid}\n}}\n"),
+                ),
+                None => missing,
+            },
+        }
+    }
+
+    /// Answers every request as the daemon at `program`, until `shutdown` or its socket is removed.
+    fn serve(socket: &Path, pid: u32, program: &str) {
+        let _ = fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        let result = json!({
+            "processId": pid, "version": "9.9.9",
+            "provenance": {"executablePath": program},
+            "permissions": [{"name": ACCESSIBILITY, "granted": true}],
+        });
+        let socket = socket.to_path_buf();
+        thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut line = String::new();
+                let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+                let last = line.contains("\"shutdown\"");
+                if last {
+                    fs::remove_file(&socket).unwrap();
+                }
+                let _ = writeln!(stream, "{}", json!({"id": 1, "result": result}));
+                if last {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn answer(executable: Option<&str>) -> Answer {
+        Answer {
+            pid: 501,
+            version: "9.9.9".into(),
+            executable: executable.map(Into::into),
+            accessible: true,
+        }
+    }
+
+    const INSTALLED: [&str; 4] = [
+        "bootout dev.axon.menu",
+        "bootout dev.axon.daemon",
+        "bootstrap dev.axon.daemon",
+        "bootstrap dev.axon.menu",
+    ];
+    const BOTH: [&str; 2] = [DAEMON_LABEL, MENU_LABEL];
+
+    // MARK: Installing
+
+    #[test]
+    fn an_update_repoints_both_jobs_prunes_and_retires_the_job_that_ran_it() {
+        let fixture = Fixture::new();
+        fixture.lifecycle("0.4.1").install().unwrap();
+        let old = BOTH.map(|label| fs::read_to_string(fixture.jobs.plist_path(label)).unwrap());
+        for version in ["0.3.9", "0.4.0", "0.4.2"] {
+            fixture.make_install(version);
+        }
+        let index = fixture
+            .root
+            .path()
+            .join("Library/Application Support/Axon/active-credential-index.json");
+        fs::create_dir_all(index.parent().unwrap()).unwrap();
+        fs::write(&index, "{}").unwrap();
+        fixture.jobs.write(UPDATER_LABEL, b"placeholder").unwrap();
+        fixture.load(UPDATER_LABEL, std::process::id());
+        fixture.take_calls();
+
+        fixture.lifecycle("0.4.2").install().unwrap();
+
+        assert_eq!(fixture.take_calls(), INSTALLED);
+        for (label, old) in BOTH.iter().zip(old) {
+            let new = fs::read_to_string(fixture.jobs.plist_path(label)).unwrap();
+            assert_eq!(
+                new,
+                old.replace("/0.4.1/", "/0.4.2/"),
+                "only the path moves"
+            );
+        }
+        assert_eq!(
+            fixture.loaded(),
+            [DAEMON_LABEL, MENU_LABEL, UPDATER_LABEL],
+            "a job cannot unload itself"
+        );
+        assert!(!fixture.jobs.is_registered(UPDATER_LABEL));
+        assert!(!index.exists());
+        let kept = finished_installs(fixture.root.path());
+        assert_eq!(
+            kept,
+            ["0.4.2", "0.4.1"].map(|name| fixture.root.path().join(name))
+        );
+    }
+
+    #[test]
+    fn an_install_by_hand_leaves_a_running_updater_alone() {
+        let fixture = Fixture::new();
+        fixture.jobs.write(UPDATER_LABEL, b"placeholder").unwrap();
+        fixture.load(UPDATER_LABEL, 1);
+        fixture.lifecycle("0.4.1").install().unwrap();
+        assert!(fixture.jobs.is_registered(UPDATER_LABEL));
+    }
+
+    #[test]
+    fn install_adds_the_menu_to_a_registration_that_had_none() {
+        let fixture = Fixture::new();
+        fixture.write_old_registration("/old/Axon.app/Contents/MacOS/Axon");
+        fixture.load(DAEMON_LABEL, 42);
+        fixture.lifecycle("0.4.1").install().unwrap();
+        assert_eq!(
+            fixture.jobs.program(DAEMON_LABEL).unwrap(),
+            fixture.main("0.4.1")
+        );
+        assert_eq!(fixture.loaded(), BOTH);
+        assert_ne!(fixture.launchd.borrow().loaded[DAEMON_LABEL], 42);
+    }
+
+    #[test]
+    fn the_menu_starts_only_after_the_daemon_is_ready() {
+        let fixture = Fixture::new();
+        let lifecycle = fixture.lifecycle("0.4.1");
+        let bundle = lifecycle.bundle().unwrap();
+        let ready = || {
+            assert_eq!(fixture.loaded(), [DAEMON_LABEL]);
+            Ok(answer(None))
+        };
+        let daemon = Job::daemon(&bundle.main, "/tmp/x", |_| None);
+        lifecycle
+            .register(&daemon, &Job::menu(&bundle.app, "/tmp/x"), ready)
+            .unwrap();
+        assert_eq!(fixture.loaded(), BOTH);
+    }
+
+    #[test]
+    fn a_failed_install_restores_the_registration_that_was_there() {
+        for (step, refuses, ready) in [
+            ("start the daemon", Some(DAEMON_LABEL), Ok(())),
+            (
+                "wait for the daemon to become ready",
+                None,
+                Err("timed out"),
+            ),
+            ("start the menu", Some(MENU_LABEL), Ok(())),
+        ] {
+            let fixture = Fixture::new();
+            let before = fixture.write_old_registration("/old/Axon.app/Contents/MacOS/Axon");
+            fixture.load(DAEMON_LABEL, 42);
+            fixture.launchd.borrow_mut().refuses.extend(refuses);
+
+            let failure = fixture.register("0.4.1", ready).unwrap_err().message;
+
+            assert!(
+                failure.contains(&format!("failed to {step}: ")),
+                "{failure}"
+            );
+            assert_eq!(
+                fs::read(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap(),
+                before
+            );
+            assert!(!fixture.jobs.is_registered(MENU_LABEL));
+            if refuses == Some(DAEMON_LABEL) {
+                // launchd refuses the old daemon as well here, and that has to be said.
+                assert!(
+                    failure.contains("also failed: launchctl bootstrap"),
+                    "{failure}"
+                );
+            } else {
+                assert!(
+                    failure.ends_with("The previous registration was restored."),
+                    "{failure}"
+                );
+                assert_eq!(fixture.loaded(), [DAEMON_LABEL]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_first_install_leaves_nothing() {
+        let fixture = Fixture::new();
+        fixture.register("0.4.1", Err("timed out")).unwrap_err();
+        assert!(!fixture.take_calls().contains(&INSTALLED[3].into()));
+        assert!(BOTH.iter().all(|label| !fixture.jobs.is_registered(label)));
+        assert!(fixture.loaded().is_empty());
+    }
+
+    #[test]
+    fn a_plist_that_cannot_be_saved_stops_the_install_before_it_starts() {
+        let fixture = Fixture::new();
+        fs::create_dir(fixture.jobs.plist_path(MENU_LABEL)).unwrap();
+        fixture.register("0.4.1", Ok(())).unwrap_err();
+        assert!(fixture.take_calls().is_empty());
+        assert!(!fixture.jobs.is_registered(DAEMON_LABEL));
+    }
+
+    #[test]
+    fn install_refuses_an_incomplete_or_foreign_bundle_and_changes_nothing() {
+        let fixture = Fixture::new();
+        let app = fixture.app("0.4.1");
+        let refusal = |lifecycle: Lifecycle| lifecycle.install().unwrap_err().message;
+        assert!(refusal(fixture.unbundled()).contains("is not inside Axon.app"));
+        fs::remove_file(app.join(MENU_EXECUTABLE)).unwrap();
+        assert!(refusal(fixture.lifecycle("0.4.1")).contains("the menu executable"));
+        let info = app.join("Contents/Info.plist");
+        let foreign = fs::read_to_string(&info)
+            .unwrap()
+            .replace(BUNDLE_IDENTIFIER, "com.example");
+        fs::write(&info, foreign).unwrap();
+        assert!(refusal(fixture.lifecycle("0.4.1")).contains("is not inside Axon.app"));
+        assert!(fixture.take_calls().is_empty());
+        assert!(!fixture.jobs.is_registered(DAEMON_LABEL));
+    }
+
+    #[test]
+    fn install_first_stops_a_daemon_launchd_does_not_run() {
+        let fixture = Fixture::new();
+        serve(&fixture.socket.path, 9, "/old/Axon");
+        fixture.lifecycle("0.4.1").install().unwrap();
+        let running = health(&fixture.socket, READY_TIMEOUT).unwrap();
+        assert_eq!(
+            running["provenance"]["executablePath"],
+            fixture.main("0.4.1")
+        );
+    }
+
+    #[test]
+    fn pruning_keeps_two_installs_and_whatever_is_protected() {
+        let fixture = Fixture::new();
+        let root = fixture.root.path();
+        for version in ["0.2.1", "0.3.3", "0.3.4", "0.3.10"] {
+            fixture.make_install(version);
+        }
+        fs::remove_file(root.join("0.3.4/.axon-install-complete")).unwrap();
+        let app = fixture.app("0.4.1");
+        let names = |protected: &[&Path]| superseded(root, protected);
+        assert_eq!(names(&[&app]), [root.join("0.2.1"), root.join("0.3.3")]);
+        let registered = fixture.main("0.2.1");
+        assert_eq!(names(&[&app, Path::new(&registered)]), [root.join("0.3.3")]);
+    }
+
+    #[test]
+    fn a_bundle_outside_the_versioned_layout_prunes_nothing() {
+        let fixture = Fixture::new();
+        for version in ["0.1.0", "0.2.0", "0.3.0"] {
+            fixture.make_install(version);
+        }
+        fs::rename(
+            fixture.root.path().join("0.4.1"),
+            fixture.root.path().join("Applications"),
+        )
+        .unwrap();
+        fixture.lifecycle("Applications").install().unwrap();
+        assert_eq!(finished_installs(fixture.root.path()).len(), 3);
+    }
+
+    // MARK: Restarting and removing
+
+    #[test]
+    fn restart_bounces_what_is_registered_and_rewrites_nothing() {
+        let fixture = Fixture::new();
+        fixture.make_install("0.4.2");
+        fixture.lifecycle("0.4.1").install().unwrap();
+        fixture.take_calls();
+        // From another copy, which must not become the registered one.
+        fixture.lifecycle("0.4.2").restart().unwrap();
+        assert_eq!(fixture.take_calls(), INSTALLED);
+        assert_eq!(
+            fixture.jobs.program(DAEMON_LABEL).unwrap(),
+            fixture.main("0.4.1")
+        );
+    }
+
+    #[test]
+    fn restart_adds_no_menu_to_a_registration_without_one() {
+        let fixture = Fixture::new();
+        fixture.write_old_registration(&fixture.main("0.4.1"));
+        fixture.load(DAEMON_LABEL, 42);
+        fixture.unbundled().restart().unwrap();
+        assert_eq!(fixture.take_calls(), [INSTALLED[1], INSTALLED[2]]);
+        assert!(!fixture.jobs.is_registered(MENU_LABEL));
+    }
+
+    #[test]
+    fn restart_with_nothing_registered_names_the_command_that_registers() {
+        let fixture = Fixture::new();
+        let failure = fixture.lifecycle("0.4.1").restart().unwrap_err();
+        assert!(failure.message.contains("axon daemon install"));
+        assert!(fixture.take_calls().is_empty());
+    }
+
+    #[test]
+    fn a_restart_whose_daemon_never_answers_still_brings_the_menu_back() {
+        let fixture = Fixture::new();
+        fixture.lifecycle("0.4.1").install().unwrap();
+        let lifecycle = fixture.lifecycle("0.4.1");
+        let failure = lifecycle
+            .bounce(|| Err(Failure::failed("timed out")))
+            .unwrap_err();
+        assert_eq!(failure.message, "timed out");
+        assert_eq!(fixture.loaded(), BOTH);
+    }
+
+    #[test]
+    fn uninstall_removes_both_jobs_and_can_be_repeated() {
+        let fixture = Fixture::new();
+        fixture.lifecycle("0.4.1").install().unwrap();
+        for _ in 0..2 {
+            fixture.unbundled().uninstall().unwrap();
+            assert!(fixture.loaded().is_empty());
+            assert!(BOTH.iter().all(|label| !fixture.jobs.is_registered(label)));
+        }
+    }
+
+    // MARK: Starting
+
+    #[test]
+    fn start_installs_unless_this_copy_is_registered_completely() {
+        let fixture = Fixture::new();
+        assert_eq!(fixture.plan("0.4.1"), Plan::Install, "nothing registered");
+        fixture.write_old_registration(&fixture.main("0.4.1"));
+        assert_eq!(fixture.plan("0.4.1"), Plan::Install, "no menu");
+
+        fixture.lifecycle("0.4.1").install().unwrap();
+        assert_eq!(fixture.plan("0.4.1"), Plan::Resume);
+
+        let daemon = fs::read_to_string(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap();
+        for stale in [
+            daemon.replace(MANAGED_KEY, "OTHER"),
+            daemon.replace("</array>", "<string>serve</string></array>"),
+        ] {
+            assert_ne!(stale, daemon);
+            fixture.jobs.write(DAEMON_LABEL, stale.as_bytes()).unwrap();
+            assert_eq!(fixture.plan("0.4.1"), Plan::Install, "{stale}");
+        }
+        fixture.jobs.write(DAEMON_LABEL, daemon.as_bytes()).unwrap();
+        fixture
+            .jobs
+            .register(&Job::menu("/Applications/Other.app", "/tmp/x"))
+            .unwrap();
+        assert_eq!(fixture.plan("0.4.1"), Plan::Install, "another copy's menu");
+    }
+
+    #[test]
+    fn start_loads_what_is_down_and_leaves_what_is_up() {
+        let fixture = Fixture::new();
+        fixture.lifecycle("0.4.1").install().unwrap();
+        fixture.take_calls();
+        fixture.lifecycle("0.4.1").start().unwrap();
+        assert!(fixture.take_calls().is_empty(), "everything is running");
+
+        fixture.jobs.unload_all().unwrap();
+        fixture.take_calls();
+        fixture.lifecycle("0.4.1").start().unwrap();
+        assert_eq!(fixture.take_calls(), [INSTALLED[2], INSTALLED[3]]);
+    }
+
+    #[test]
+    fn start_leaves_another_copys_registration_alone_and_starts_its_menu() {
+        let fixture = Fixture::new();
+        fixture.make_install("0.4.2");
+        fixture.lifecycle("0.4.1").install().unwrap();
+        let before = fs::read(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap();
+        fixture.jobs.unload(MENU_LABEL).unwrap();
+        fixture.take_calls();
+        let elsewhere = Plan::Elsewhere(fixture.main("0.4.1"));
+        assert_eq!(fixture.plan("0.4.2"), elsewhere);
+        assert_eq!(fixture.unbundled().plan(None), elsewhere);
+
+        fixture.lifecycle("0.4.2").start().unwrap();
+        assert_eq!(fixture.take_calls(), [INSTALLED[3]]);
+        assert_eq!(
+            fs::read(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn start_registers_nothing_from_a_temporary_place_or_from_no_bundle() {
+        let fixture = Fixture::new();
+        // The fixture's own bundle is in a temporary directory, as a translocated one is.
+        let failure = fixture.lifecycle("0.4.1").start().unwrap_err();
+        assert!(failure.message.contains("Move Axon.app to Applications"));
+        let failure = fixture.unbundled().start().unwrap_err();
+        assert!(failure.message.starts_with("No Axon is registered."));
+        assert!(fixture.take_calls().is_empty());
+    }
+
+    // MARK: Who is answering
+
+    #[test]
+    fn a_new_daemon_must_say_where_it_runs_and_an_old_one_may_not_contradict() {
+        let program = "/A.app/Contents/MacOS/Axon";
+        assert!(answer(Some(program)).is_from(program, true).is_ok());
+        assert!(answer(Some("/other/Axon")).is_from(program, false).is_err());
+        assert!(answer(None).is_from(program, false).is_ok());
+        assert!(answer(None).is_from(program, true).is_err());
+    }
+
+    #[test]
+    fn waiting_gives_up_with_the_last_reason() {
+        let fixture = Fixture::new();
+        let lifecycle = fixture.lifecycle("0.4.1");
+        let wait = |accept: fn(&Answer) -> Result<(), String>| {
+            lifecycle
+                .wait_until_ready(Duration::from_millis(120), accept)
+                .unwrap_err()
+                .message
+        };
+        assert!(wait(|_| Ok(())).contains("could not connect"));
+        serve(&fixture.socket.path, 9, "/old/Axon");
+        assert!(wait(|_| Err("not that one".into())).ends_with("not that one"));
+    }
 }
