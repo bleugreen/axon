@@ -713,6 +713,18 @@
       "description" : "Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result.",
       "inputSchema" : {
         "additionalProperties" : false,
+        "anyOf" : [
+          {
+            "required" : [
+              "target"
+            ]
+          },
+          {
+            "required" : [
+              "app"
+            ]
+          }
+        ],
         "properties" : {
           "app" : {
             "description" : "Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.",

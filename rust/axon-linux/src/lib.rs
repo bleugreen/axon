@@ -2952,19 +2952,17 @@ mod tests {
         let (_, field) = observed();
         crate::every_tool_answers::check(
             axon_core::ToolBackend::Linux,
-            |tool| {
-                match tool {
-                    "look" => vec![json!({})],
-                    "wait_for_value" => ["contains", "equals", "matches"]
-                        .map(|predicate| json!({"target":field,predicate:"Field"}))
-                        .to_vec(),
-                    "wait_for_stability" => vec![json!({"app":"App"})],
-                    "click" => vec![json!({"target":field})],
-                    "type" => vec![json!({"target":field,"value":"after"})],
-                    "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
-                    "invoke" => vec![json!({"target":field,"name":"Invoke"})],
-                    _ => vec![],
-                }
+            |tool| match tool {
+                "look" => vec![json!({})],
+                "wait_for_value" => ["contains", "equals", "matches"]
+                    .map(|predicate| json!({"target":field,predicate:"Field"}))
+                    .to_vec(),
+                "wait_for_stability" => vec![json!({"app":"App"})],
+                "click" => vec![json!({"target":field})],
+                "type" => vec![json!({"target":field,"value":"after"})],
+                "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                "invoke" => vec![json!({"target":field,"name":"Invoke"})],
+                _ => vec![],
             },
             |request| {
                 let mut router = observed().0;

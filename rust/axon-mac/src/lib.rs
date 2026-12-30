@@ -4634,24 +4634,22 @@ mod tests {
             let (_, save) = observed();
             crate::every_tool_answers::check(
                 axon_core::ToolBackend::Mac,
-                |tool| {
-                    match tool {
-                        "look" => vec![json!({})],
-                        "navigate" => {
-                            vec![json!({"app":"Safari","url":"https://example.com/"})]
-                        }
-                        "windows" | "tabs" => vec![json!({"app":"Safari"})],
-                        "wait_for_value" => ["contains", "equals", "matches"]
-                            .map(|predicate| json!({"target":save,predicate:"Save"}))
-                            .to_vec(),
-                        "wait_for_stability" => vec![json!({"app":"TextEdit"})],
-                        "click" => vec![json!({"target":save})],
-                        "scroll" => vec![json!({"target":save}), json!({"app":"TextEdit"})],
-                        "type" => vec![json!({"target":save,"value":"after"})],
-                        "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
-                        "invoke" => vec![json!({"target":save,"name":"AXPress"})],
-                        _ => vec![],
+                |tool| match tool {
+                    "look" => vec![json!({})],
+                    "navigate" => {
+                        vec![json!({"app":"Safari","url":"https://example.com/"})]
                     }
+                    "windows" | "tabs" => vec![json!({"app":"Safari"})],
+                    "wait_for_value" => ["contains", "equals", "matches"]
+                        .map(|predicate| json!({"target":save,predicate:"Save"}))
+                        .to_vec(),
+                    "wait_for_stability" => vec![json!({"app":"TextEdit"})],
+                    "click" => vec![json!({"target":save})],
+                    "scroll" => vec![json!({"target":save}), json!({"app":"TextEdit"})],
+                    "type" => vec![json!({"target":save,"value":"after"})],
+                    "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                    "invoke" => vec![json!({"target":save,"name":"AXPress"})],
+                    _ => vec![],
                 },
                 |request| observed().0.request(request),
             );
