@@ -95,7 +95,7 @@ describe("limits", () => {
 
 describe("timeout table", () => {
   test("matches the reference client's long-running methods", () => {
-    // Sources/AxonCore/CommandHandling.swift decides this set; the SDK mirrors it rather than
+    // rust/axon-cli/src/forward.rs decides this set; the SDK mirrors it rather than
     // inventing its own bounds.
     expect([...longRunningMethods].sort())
       .toEqual(["wait_for_stability", "wait_for_value"]);

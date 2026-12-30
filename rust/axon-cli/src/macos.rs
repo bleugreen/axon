@@ -115,8 +115,8 @@ fn lifecycle(arguments: &[OsString]) -> Failure {
     match helper.filter(|helper| is_executable_file(helper)) {
         Some(helper) => replace_process(&helper, arguments),
         None => Failure::failed(format!(
-            "starting and installing Axon runs from inside Axon.app, and this CLI ({}) is not in one. \
-             Run Axon.app/Contents/Resources/bin/axon; from a source checkout, run \
+            "starting and installing Axon needs a helper that ships inside Axon.app, and there is none \
+             around this CLI ({}). Run Axon.app/Contents/Resources/bin/axon; from a source checkout, run \
              `swift run axon-lifecycle` with the same arguments.",
             executable.display()
         )),

@@ -550,6 +550,47 @@ jobs:
           fi
           echo 'look(since:) reported unchanged before the press and a change after it'
 
+          # The command-line verbs, run through a link because that is how an installed `axon` is
+          # reached. `as_mcp` gives an answer the shape the probe filters read.
+          cli_link="$RUNNER_TEMP/axon-cli-link"
+          ln -sfn "$cli" "$cli_link"
+          as_mcp() {
+            jq -c '{result: {isError: has("error"), content: [], structuredContent: (.result // .error)}}'
+          }
+          cli_apps="$("$cli_link" look)"
+          if [[ "$cli_apps" != "apps: "* ]]; then
+            printf '::error::axon look did not list the running apps: %.300s\n' "$cli_apps"
+            exit 1
+          fi
+          cli_found="$("$cli_link" find "$retained_app" '{"role":"AXButton","label":"1"}' | as_mcp)"
+          if ! printf '%s' "$cli_found" | probe 'ok and observation.resolution.status == "unique"' -e >/dev/null; then
+            echo '::error::axon find did not resolve the Calculator digit 1 button uniquely'
+            printf '%s\n' "$cli_found" | probe diagnostic
+            exit 1
+          fi
+          one_target="$(jq -cn --arg app "$retained_app" --arg name "$one_name" '{app: $app, name: $name}')"
+          cli_invoked="$("$cli_link" invoke "$one_target" AXPress | as_mcp)"
+          if ! printf '%s' "$cli_invoked" | probe invoked -e >/dev/null; then
+            echo '::error::axon invoke did not press the Calculator digit 1 button'
+            printf '%s\n' "$cli_invoked" | probe diagnostic
+            exit 1
+          fi
+          "$cli_link" wait_for_stability "$retained_app" >/dev/null
+          cli_after="$("$cli_link" look "$retained_app" --json --no-screenshot | as_mcp)"
+          if ! printf '%s' "$cli_after" | probe display_one -e >/dev/null; then
+            echo '::error::axon look did not show the digit axon invoke pressed'
+            printf '%s\n' "$cli_after" | probe diagnostic
+            exit 1
+          fi
+          display_target="$(printf '%s' "$cli_after" | probe '{app: $app, name: [nodes | select(.role == "AXStaticText" and ((.value // "" | gsub("\u200e"; "")) == "1"))][0].name}' -c --arg app "$retained_app")"
+          cli_waited="$("$cli_link" wait_for_value "$display_target" --contains 1 --timeout-ms 2000 | as_mcp)"
+          if ! printf '%s' "$cli_waited" | probe 'ok and observation.wait.success == true' -e >/dev/null; then
+            echo '::error::axon wait_for_value did not find the digit on the Calculator display'
+            printf '%s\n' "$cli_waited" | jq -c '.result.structuredContent'
+            exit 1
+          fi
+          echo 'the command line listed apps, found, invoked, observed and waited through a link'
+
           # OCR over the window's own pixels. Calculator always shows digits -- the display and
           # the keypad -- so a recognizer that returns none has not read this window.
           screen="$(printf '%s\n' '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"look","arguments":{"app":"Calculator","screenshot":false,"screenText":true}}}' | "$cli" mcp)"
@@ -1056,6 +1097,13 @@ jobs:
             exit 1
           fi
           echo 'Linux MCP facade captured, resolved, invoked, observed a real value transition, and timed out honestly'
+
+          cli_apps="$("$daemon" look)"
+          if [[ "$cli_apps" != "apps: "* ]]; then
+            printf '::error::axon-linux look did not list the running apps: %.300s\n' "$cli_apps"
+            exit 1
+          fi
+          echo 'the command line listed the running apps'
 
 
       # The rung that must NOT light up here. This runner is a GNOME Wayland session: the

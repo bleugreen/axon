@@ -233,7 +233,7 @@ on macOS the answer is decided by the operating system's privacy model rather th
 
 On macOS the release ships one `Axon.app`. Its main executable, `Contents/MacOS/Axon`, is the
 daemon, built from `rust/axon-mac`. The CLI at `Contents/Resources/bin/axon` is only a client of
-it, and the menu is nested at `Contents/Library/Applications`. **`daemon install`
+it and hands `daemon install` to a helper in `Contents/Resources/libexec`, and the menu is nested at `Contents/Library/Applications`. **`daemon install`
 registers the main executable**, argument-less, beside the menu. macOS attributes a privacy grant —
 Accessibility, Screen Recording — to a bundle identity only for that bundle's *main* executable;
 anything else, including a helper binary under `Contents/Resources`, is recorded against its
@@ -399,8 +399,8 @@ rather than treated as failures — see `session` below.
 ## The health-v1 status document
 
 `status --json` emits one document described by `schema/health-v1.schema.json`. The fixtures in
-`schema/fixtures/health/` are the shared examples. The Swift CLI that writes the document on macOS
-and the Rust implementations are tested against those same files, and the macOS daemon fixtures are
+`schema/fixtures/health/` are the shared examples. The document is `axon-core::health` on every
+platform and is tested against those files, and the macOS daemon fixtures are
 generated from `axon-mac`'s own health code path.
 
 Degradation is data. A daemon that is not running, a host at a login greeter, and a denied
@@ -583,8 +583,8 @@ The text in `look`, `look(since:)`, and `wait_for_stability` answers is redacted
 Axon's built-in rules for credentials, financial data, and personal data. Other answers and
 screenshots can still carry such text; see
 [What is not withheld](tool-surface.md#what-is-not-withheld). Before 0.4.0 Axon could also redact values found in a
-1Password-backed index that `axon refresh-secrets` built; that capability is retired.
-`refresh-secrets` exits non-zero saying so, and `daemon install` deletes the index file an earlier
+1Password-backed index that `axon refresh-secrets` built; that capability and
+its command are gone, and `daemon install` deletes the index file an earlier
 release left at `~/Library/Application Support/Axon/active-credential-index.json`. It leaves the
 HMAC key in the Keychain, because deleting another binary's Keychain item can raise a prompt during
 an otherwise silent upgrade; `security delete-generic-password -s

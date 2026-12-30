@@ -45,8 +45,8 @@ WINDOWS_PIPE = r"\\.\pipe\axon-v1"
 
 LONG_RUNNING_METHODS: frozenset[str] = frozenset({"wait_for_value", "wait_for_stability"})
 """
-The methods that wait on the desktop rather than on themselves, which the reference Swift client
-(``Sources/AxonCore/CommandHandling.swift``) gives the long bound. Anything else answers promptly
+The methods that wait on the desktop rather than on themselves, which the ``axon`` command
+(``rust/axon-cli/src/forward.rs``) gives the long bound. Anything else answers promptly
 or is in trouble.
 """
 

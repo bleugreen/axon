@@ -19,8 +19,10 @@ Axon-<version>-macos-aarch64.zip
         │               └── MacOS
         │                   └── AxonMenu
         └── Resources
-            └── bin
-                └── axon              the Swift CLI, a client of the daemon
+            ├── bin
+            │   └── axon              the Rust CLI (axon-cli), a client of the daemon
+            └── libexec
+                └── axon-lifecycle    the Swift helper the CLI runs to install and start the jobs
 ```
 
 The archive root is the application itself, so extracting it yields one `Axon.app` to drag into
@@ -35,10 +37,13 @@ covers everything inside.
 
 `scripts/check-app-layout` is the one definition of this shape. It requires the main executable to
 be the Rust daemon at the release version (it answers `version` itself and links no Swift runtime),
-the CLI to report the same version, the menu to carry its identifier and the version, no other
+the CLI to report the same version, to reach its helper through a link, and to link no framework that
+raises a privacy prompt, the menu to carry its identifier and the version, no other
 nested app, nothing else in `Contents/MacOS`, and the entitlements below; with `--team` it also requires the
 designated requirement to be `com.bleugreen.axon` anchored to that Developer ID team, which is what
-the grants are recorded against.
+the grants are recorded against, and the CLI and its helper to be signed by that team with the hardened
+runtime. Their signing identifiers are `axon` and `axon-lifecycle`, from their file names; no grant or
+update check depends on either.
 
 The Homebrew cask installs the one app and links `Axon.app/Contents/Resources/bin/axon`.
 
@@ -77,9 +82,9 @@ Build the app bundle and zip:
 make package-app
 ```
 
-`scripts/package-app` needs both toolchains. It builds the daemon with
-`cargo build --release --locked -p axon-mac` (for the same minimum macOS the bundle declares), then
-the Swift CLI and menu products with SwiftPM, and assembles them into the layout above. It
+`scripts/package-app` needs both toolchains. It builds the daemon and the CLI
+with `cargo build --release --locked -p axon-mac -p axon-cli` (for the same minimum macOS the bundle
+declares), then the Swift lifecycle helper and menu products with SwiftPM, and assembles them into the layout above. It
 writes:
 
 ```text
@@ -341,7 +346,7 @@ end
 
 ## Development
 
-On macOS the daemon is the Rust `axon-mac` binary, and the Swift CLI and menu are its
+On macOS the daemon is the Rust `axon-mac` binary, and the Rust CLI and the Swift menu are its
 clients. Run a development daemon with cargo, and give it a socket path of its own, because the
 default one is owned by whatever is already installed and running:
 
@@ -349,12 +354,10 @@ default one is owned by whatever is already installed and running:
 cd rust && AXON_SOCKET_PATH=/tmp/axon-dev.sock cargo run -p axon-mac -- serve
 ```
 
-Then point the Swift clients at the same path:
+Then point the CLI at the same path:
 
 ```sh
-make build
-make test
-AXON_SOCKET_PATH=/tmp/axon-dev.sock swift run axon status
+cd rust && AXON_SOCKET_PATH=/tmp/axon-dev.sock cargo run -p axon-cli -- status
 ```
 
 The explicit `serve` matters: a development binary outside any bundle serves without it, but the
@@ -367,8 +370,8 @@ To develop against the default path instead, stop the installed daemon first wit
 `axon status` reports the endpoint and, through `daemon.provenance`, the executable serving it, so a
 surprising result is diagnosable.
 
-`daemon install` registers only a packaged `Axon.app`; run from `.build/debug/axon` it refuses and
-says so. To exercise the real lifecycle, package with `scripts/package-app` and install from the
+`daemon install` registers only a packaged `Axon.app`; run from a build directory, the CLI and
+its helper refuse and say so. To exercise the real lifecycle, package with `scripts/package-app` and install from the
 resulting bundle at a path that will outlive the session.
 
 Branch builds on the bench machines run under a separate identity, `dev.axon.mac-bench`, staged by

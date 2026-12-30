@@ -283,5 +283,5 @@ fn mcp_refuses_another_apps_bundle_and_no_bundle() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).contains("runs from inside Axon.app"));
+    assert!(text(&output.stderr).contains("ships inside Axon.app"));
 }

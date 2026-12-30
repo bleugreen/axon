@@ -8,7 +8,7 @@ is a recording the other can drift away from without anything noticing.
 
 **A fake daemon replays recordings of the socket, never a fixture from `schema/fixtures/`** unless
 that fixture is known to describe the socket rather than a facade. `health` is the one that differs:
-over the socket it returns the flat `DaemonReport` from `Sources/AxonClient/HealthStatus.swift`, while
+over the socket it returns the flat `DaemonReport` from `rust/axon-core/src/health.rs`, while
 the nested `health-v1` document is what `axon status --json` synthesizes, including for a daemon that
 never answered at all.
 
