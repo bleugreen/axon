@@ -41,7 +41,8 @@ def state():
     listed = b.sh("/bin/launchctl", "print", b.DOMAIN)[1]
     running = b.sh("/bin/ps", "-axo", "command=")[1].splitlines()
     return {
-        "loaded": sorted(set(re.findall(r"\bdev\.axon\.[\w.]+", listed)) - {b.UPDATER}),
+        # The service table's rows only: further down launchd also names every label ever enabled or disabled.
+        "loaded": sorted(set(re.findall(r"^\s+\d+\s+\S+\s+(dev\.axon\.\S+)\s*$", listed, re.M)) - {b.UPDATER}),
         "plists": sorted(path.name for path in b.AGENTS.glob("dev.axon.*")),
         "daemons": [line for line in running if line.endswith("Axon.app/Contents/MacOS/Axon")],
         "menus": [line for line in running if line.endswith("/Contents/MacOS/AxonMenu")],
@@ -161,7 +162,7 @@ def restore(facts, link):
 
 # ------------------------------------------------------------------------------------- the three steps
 
-def update(files, facts, app, original):
+def update(files, facts, app, original, link):
     """0.4.1's installer places the build and arms its finisher. Whatever runs `daemon install` after that is launchd's."""
     (OLDEST / "Axon.app").mkdir(parents=True)
     (OLDEST / MARKER).write_text("0.0.1\n")
@@ -187,14 +188,18 @@ def update(files, facts, app, original):
     ran = [s for s in sightings if s["process"].split(None, 2)[2:] == [f"{cli} daemon install"]]
     b.verdict("1-launchd-ran-the-rust-install", bool(ran) and all(
         s["launchdProgram"] == cli and s["process"].split()[:2] == [s["launchdPid"], "1"] for s in ran)
-        and finished.get("last exit code") == "0" and not plist.exists() and any(l.startswith("daemon ready (pid ") for l in printed),
+        # Gone altogether if the new menu started late enough to clear it.
+        and finished.get("last exit code", "0") == "0" and not plist.exists() and any(l.startswith("daemon ready (pid ") for l in printed),
         sightings=sightings, jobAfterwards=finished, plistLeft=plist.exists(), log=printed)
     now = plists()
     old, new = str(facts["app"]), str(app)
     b.verdict("1-only-the-path-changed", all(now[label] == original[label].replace(old, new) != original[label] for label in JOBS), plists=now)
     kept = sorted(p.name for p in ROOT.iterdir() if (p / MARKER).exists())
     b.verdict("1-pruned-to-two", kept == sorted(["0.4.1", facts["version"]]) and b.sha(b.main_of(facts["app"])) == b.PUBLISHED_MAIN, kept=kept)
-    b.verdict("1-link-follows", not LINK.is_symlink() or os.readlink(LINK) == cli, link=os.readlink(LINK) if LINK.is_symlink() else None)
+    # The installer moves the link only when it already led into this folder.
+    follows = cli if link and link.startswith(f"{ROOT}/") else link
+    found = os.readlink(LINK) if LINK.is_symlink() else None
+    b.verdict("1-link-follows", found == follows, link=found, was=link)
     return b.job(b.DAEMON).get("program") == str(b.main_of(app))
 
 
@@ -286,7 +291,7 @@ def main(mode, files):
     logged = menu_log.stat().st_size if menu_log.exists() else 0
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
-        if update(files, facts, app, original):
+        if update(files, facts, app, original, link):
             settled(app, facts["main"], "1", before, "tcc-updated")
             menu_says_where_the_login_item_points(facts["version"])
             uninstall_and_install(app)
