@@ -28,6 +28,8 @@ TEAM = "JBS95V8M7P"
 HELPER = "Contents/Resources/libexec/axon-lifecycle"
 LINK, LINK_TO_LINK = BENCH / "bin/axon", BENCH / "bin/axon-again"
 TYPED = "typed by the axn 318 bench"
+# No daemon accepts a locator, though `find` is declared to take one. The bench asks for the published refusal exactly.
+FIND = ["find", b.CALC, '{"role":"AXButton","identifier":"Seven"}']
 
 
 def cli(*argv, link=LINK, timeout=90):
@@ -111,6 +113,10 @@ def same_status(facts):
         same = one[0] == other[0] and (answer(one[1]) == answer(other[1]) != {} if "--json" in argv else one[1] == other[1])
         b.verdict("2-same-" + "-".join(argv).replace("---", "-"), same, exit=[one[0], other[0]],
                   published=one[1].splitlines(), candidate=other[1].splitlines())
+    one, other = b.sh(old, *FIND), b.sh(new, *FIND)
+    facts["findRefusal"] = answer(one[1])
+    b.verdict("2-same-find-refusal", one[0] == other[0] == 0 and answer(one[1]) == answer(other[1])
+              and answer(one[1]).get("error", {}).get("code") == -32602, published=one, candidate=other)
 
 
 def updater_seen():
@@ -181,6 +187,9 @@ def in_terminal(commands):
     script.write_text("\n".join([*lines, f"touch {shlex.quote(str(out / 'done'))}", ""]))
     script.chmod(0o755)
     b.sh("/usr/bin/open", "-a", "Terminal", script)
+    # `open` succeeds even when macOS has paused Terminal, as it does when memory runs out.
+    if not b.wait_for((out / "parent").exists, 10):
+        raise RuntimeError("Terminal did not start the script; is a Force Quit window open on the desktop?")
     if not b.wait_for((out / "done").exists, 180):
         raise RuntimeError("the commands in Terminal did not finish")
     return {name: (int((out / f"{name}.code").read_text()), (out / f"{name}.out").read_text(), (out / f"{name}.err").read_text())
@@ -197,7 +206,7 @@ def nodes(value):
             yield from nodes(child)
 
 
-def forwarders():
+def forwarders(facts):
     """Every verb that asks the daemon something, from Terminal, against Calculator and TextEdit."""
     document = BENCH / "axn318.txt"
     document.write_text("before\n")
@@ -214,7 +223,7 @@ def forwarders():
     done = in_terminal({
         "apps": ["look"], "look": ["look", b.CALC], "look-json": ["look", b.CALC, "--json"],
         "look-frames": ["look", b.CALC, "--no-screenshot", "--frames"], "page": ["look", page], "page-json": ["look", page, "--json"],
-        "look-nothing": ["look", "no such app 318"], "find": ["find", b.CALC, '{"role":"AXButton","identifier":"Seven"}'],
+        "look-nothing": ["look", "no such app 318"], "find": FIND,
         "invoke": ["invoke", key("Seven"), "AXPress"], "click": ["click", key("Eight")],
         "stability": ["wait_for_stability", b.CALC], "type": ["type", field, *TYPED.split()],
         "value": ["wait_for_value", field, "--contains", TYPED, "--timeout-ms", "3000"],
@@ -236,7 +245,7 @@ def forwarders():
         "page": parsed["page"].get("format") == "children" and parsed["page"].get("total", 0) > 0,
         "page-json": parsed["page-json"].get("format") == "children" and "\n" not in done["page-json"][1].strip(),
         "look-nothing": not done["look-nothing"][1] and done["look-nothing"][2].startswith("axon: "),
-        "find": (result("find").get("resolution") or {}).get("status") == "unique",
+        "find": parsed["find"] == facts["findRefusal"] and "error" in parsed["find"],
         "invoke": sent("invoke"), "click": sent("click"), "keyboard": sent("keyboard"), "scroll": sent("scroll"),
         "stability": (result("stability").get("wait") or {}).get("success") is True,
         "type": result("type").get("success") is True, "value": (result("value").get("wait") or {}).get("success") is True,
@@ -320,7 +329,7 @@ def main(mode, files):
         if update(files, facts, app):
             links(app)
             try:
-                forwarders()
+                forwarders(facts)
             finally:
                 close_apps(facts["terminalWasOpen"])
             lifecycle(app)

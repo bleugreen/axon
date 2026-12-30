@@ -26,13 +26,16 @@ python3 scripts/macos-toolkit-acceptance/live/axn318/bench.py go ~/AxonBench/u31
 | --- | --- |
 | 0 | Does the archive pass the release layout check and 0.4.1's own installer, and who signed what? |
 | 1 | Is the backup identical, and can this session load launchd jobs? |
-| 2 | Do the published and the new command line describe the same running daemon the same way? |
+| 2 | Do the published and the new command line describe the same running daemon the same way, and get the same refusal for `find`? |
 | 3 | Does 0.4.1's installer place the build, and does launchd, not this script, run `axon daemon install`? Does the helper end up at the pid launchd started? |
 | 4 | Does a link, and a link to a link, reach the helper and the MCP facade? |
 | 5 | Does every command that asks the daemon something work from a Terminal window? |
 | 6 | Do `daemon restart`, `shutdown`, `start` and bare `axon` act on the jobs? |
 | 7 | Does any privacy request macOS logged name the command line or its helper? Are the grants unchanged? |
 | 8, 9 | Is the published build back, identical, with the same grants? |
+
+`find` is expected to fail. No daemon accepts the locator it is declared to take (axn/325), so steps 2 and 5
+require the published command line's refusal, word for word.
 
 ## What it leaves out
 

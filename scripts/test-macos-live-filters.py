@@ -187,7 +187,6 @@ if sys.argv[1] != "mcp":
     print(json.dumps({"jsonrpc": "2.0", "id": "x", "result": {
         "look": fixture("look-after-one")["result"]["structuredContent"],
         "invoke": fixture("invoke-clear-directly-after-full")["result"]["structuredContent"],
-        "find": {"resolution": {"status": "unique"}},
         "wait_for_stability": {"wait": {"success": True}},
         "wait_for_value": {"wait": {"success": True}},
     }[sys.argv[1]]}))
@@ -259,9 +258,9 @@ print(json.dumps(fixture(name)))
         self.assertEqual(args[10], FIXTURES["look-screentext"]["request"]["params"]["arguments"])
         # The same daemon through the command line, every time by the link.
         self.assertEqual([verb[:2] for verb in self.verbs], [["axon-cli-link", name] for name in (
-            "look", "find", "invoke", "wait_for_stability", "look", "wait_for_value")])
-        self.assertEqual(json.loads(self.verbs[2][2]), {"app": "Calculator", "name": prefix + "1"})
-        self.assertEqual(json.loads(self.verbs[5][2]),
+            "look", "invoke", "wait_for_stability", "look", "wait_for_value")])
+        self.assertEqual(json.loads(self.verbs[1][2]), {"app": "Calculator", "name": prefix + "1"})
+        self.assertEqual(json.loads(self.verbs[4][2]),
                          {"app": "Calculator", "name": "calculatorkeypadview/edit-field/1"})
 
 

@@ -562,12 +562,6 @@ jobs:
             printf '::error::axon look did not list the running apps: %.300s\n' "$cli_apps"
             exit 1
           fi
-          cli_found="$("$cli_link" find "$retained_app" '{"role":"AXButton","label":"1"}' | as_mcp)"
-          if ! printf '%s' "$cli_found" | probe 'ok and observation.resolution.status == "unique"' -e >/dev/null; then
-            echo '::error::axon find did not resolve the Calculator digit 1 button uniquely'
-            printf '%s\n' "$cli_found" | probe diagnostic
-            exit 1
-          fi
           one_target="$(jq -cn --arg app "$retained_app" --arg name "$one_name" '{app: $app, name: $name}')"
           cli_invoked="$("$cli_link" invoke "$one_target" AXPress | as_mcp)"
           if ! printf '%s' "$cli_invoked" | probe invoked -e >/dev/null; then
@@ -589,7 +583,7 @@ jobs:
             printf '%s\n' "$cli_waited" | jq -c '.result.structuredContent'
             exit 1
           fi
-          echo 'the command line listed apps, found, invoked, observed and waited through a link'
+          echo 'the command line listed apps, invoked, observed and waited through a link'
 
           # OCR over the window's own pixels. Calculator always shows digits -- the display and
           # the keypad -- so a recognizer that returns none has not read this window.
