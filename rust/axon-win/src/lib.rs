@@ -17,6 +17,9 @@ use std::{
 
 #[cfg(windows)]
 pub mod daemon;
+#[cfg(test)]
+#[path = "../../test-support/every_tool_answers.rs"]
+mod every_tool_answers;
 mod handback;
 mod keys;
 pub mod lifecycle;
@@ -3003,6 +3006,40 @@ mod tests {
             panic!()
         };
         assert_eq!(e.error.code, -32700);
+    }
+    #[test]
+    fn every_listed_tool_answers_a_minimal_call() {
+        let observed = || {
+            let mut router = coverage_router();
+            let save = json!({"app":"App","name":coverage_name(&mut router)});
+            (router, save)
+        };
+        let (_, save) = observed();
+        crate::every_tool_answers::check(
+            axon_core::ToolBackend::Windows,
+            |tool| {
+                Some(match tool {
+                    "look" => json!({}),
+                    "find" => json!({"app":"App","locator":{"role":"Button"}}),
+                    "wait_for_value" => json!({"target":save,"contains":"Save"}),
+                    "wait_for_stability" => json!({"app":"App"}),
+                    "click" | "scroll" => json!({"target":save}),
+                    "type" => json!({"target":save,"value":"after"}),
+                    "keyboard" => json!({"key":"Return"}),
+                    "invoke" => json!({"target":save,"name":"Invoke"}),
+                    _ => return None,
+                })
+            },
+            |request| {
+                let mut router = observed().0;
+                // The daemon polls its waits instead of handing them to the router whole.
+                if request.method.starts_with("wait_for_") {
+                    axon_core::poll_wait_request(request, |poll| router.poll_wait(poll))
+                } else {
+                    router.request(request)
+                }
+            },
+        );
     }
     #[test]
     fn legacy_locator_target_is_rejected_without_dispatch() {

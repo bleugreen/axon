@@ -39,6 +39,9 @@ mod automation;
 mod background;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod browser;
+#[cfg(test)]
+#[path = "../../test-support/every_tool_answers.rs"]
+mod every_tool_answers;
 #[cfg(target_os = "macos")]
 mod core_foundation;
 mod input;
@@ -4612,6 +4615,38 @@ mod tests {
             assert_eq!(
                 router.backend.capture_queries.last().unwrap().process_id,
                 Some(TEXTEDIT as u32)
+            );
+        }
+
+        #[test]
+        fn every_listed_tool_answers_a_minimal_call() {
+            let observed = || {
+                let (dictionary, state) =
+                    crate::browser::fake::navigation_state("navigate-verified.json");
+                let rig = crate::browser::fake::rig(dictionary, crate::automation::NO_ERR, state);
+                let mut router = router(NativeFake::new()).with_browser(Box::new(rig.service));
+                let save = observed_save(&mut router);
+                (router, save)
+            };
+            let (_, save) = observed();
+            crate::every_tool_answers::check(
+                axon_core::ToolBackend::Mac,
+                |tool| {
+                    Some(match tool {
+                        "look" => json!({}),
+                        "navigate" => json!({"app":"Safari","url":"https://example.com/"}),
+                        "windows" | "tabs" => json!({"app":"Safari"}),
+                        "find" => json!({"app":"TextEdit","locator":{"role":"AXButton"}}),
+                        "wait_for_value" => json!({"target":save,"contains":"Save"}),
+                        "wait_for_stability" => json!({"app":"TextEdit"}),
+                        "click" | "scroll" => json!({"target":save}),
+                        "type" => json!({"target":save,"value":"after"}),
+                        "keyboard" => json!({"key":"Return"}),
+                        "invoke" => json!({"target":save,"name":"AXPress"}),
+                        _ => return None,
+                    })
+                },
+                |request| observed().0.request(request),
             );
         }
 

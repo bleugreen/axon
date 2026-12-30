@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+#[path = "../../test-support/every_tool_answers.rs"]
+mod every_tool_answers;
 pub mod keys;
 pub mod lifecycle;
 #[cfg(target_os = "linux")]
@@ -2937,6 +2940,45 @@ mod tests {
         .unwrap();
         assert_eq!(unknown["error"]["code"], -32602);
         assert_eq!(unknown["error"]["data"]["path"], "params.arguments.source");
+    }
+
+    #[test]
+    fn every_listed_tool_answers_a_minimal_call() {
+        let observed = || {
+            let mut router = Router::new(backend(vec![node("Field")], Some("before")));
+            let names = router.register_snapshot(
+                &router.backend.snapshot.clone(),
+                SemanticRegistrationCoverage::Complete,
+            );
+            let field = names.iter().find(|name| name.label == "Field").unwrap();
+            (router, json!({"app":"App","name":field.name}))
+        };
+        let (_, field) = observed();
+        crate::every_tool_answers::check(
+            axon_core::ToolBackend::Linux,
+            |tool| {
+                Some(match tool {
+                    "look" => json!({}),
+                    "find" => json!({"app":"App","locator":{"role":"Button"}}),
+                    "wait_for_value" => json!({"target":field,"contains":"Field"}),
+                    "wait_for_stability" => json!({"app":"App"}),
+                    "click" => json!({"target":field}),
+                    "type" => json!({"target":field,"value":"after"}),
+                    "keyboard" => json!({"key":"Return"}),
+                    "invoke" => json!({"target":field,"name":"Invoke"}),
+                    _ => return None,
+                })
+            },
+            |request| {
+                let mut router = observed().0;
+                // The daemon polls its waits instead of handing them to the router whole.
+                if request.method.starts_with("wait_for_") {
+                    axon_core::poll_wait_request(request, |poll| router.poll_wait(poll))
+                } else {
+                    router.request(request)
+                }
+            },
+        );
     }
 
     #[test]
