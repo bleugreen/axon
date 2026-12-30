@@ -327,7 +327,7 @@ def enclosing_bundle(executable):
 
 
 def job_plist(label, program, environment, keep_alive, logs):
-    """A LaunchAgent shaped as Sources/AxonClient/LaunchAgentManager.swift's propertyListObject."""
+    """A LaunchAgent shaped as rust/axon-cli/src/macos/launchd.rs renders one."""
     return {
         "Label": label,
         "ProgramArguments": [str(arg) for arg in program],
@@ -1132,7 +1132,7 @@ def step9_tcc_after(state):
 def step10_launcher_probe(state):
     """Informational: an unsupervised open of the candidate while 0.3.6 is registered. The
     candidate's `axon start` sees another copy registered and should change nothing
-    (Sources/AxonClient/Supervision.swift StartPlan.elsewhere)."""
+    (rust/axon-cli/src/macos/supervision.rs Plan::Elsewhere)."""
     before, start = production_state(), log_time()
     clock = time.monotonic()
     opened = sh("/usr/bin/open", state["installed"], timeout=60)

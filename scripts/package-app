@@ -22,9 +22,8 @@ DAEMON_APP_DIR="$DIST_DIR/$DAEMON_APP_NAME.app"
 # Layout:
 #   Contents/MacOS/Axon                         the Rust daemon (axon-mac): the bundle's main
 #                                               executable and its only TCC subject
-#   Contents/Resources/bin/axon                 the Rust CLI (axon-cli), a client of the daemon
-#   Contents/Resources/libexec/axon-lifecycle   the Swift program the CLI execs for `start`, `setup`
-#                                               and `daemon`, which install and supervise the jobs
+#   Contents/Resources/bin/axon                 the Rust CLI (axon-cli), a client of the daemon that
+#                                               also registers the launchd jobs
 #   Contents/Library/Applications/Axon Menu.app   the unprivileged menu bar shell
 # The menu ships inside the daemon bundle: one draggable app means a Finder replace on an existing
 # install, one bundle for the in-app updater to swap, and no way for the pieces to reach different
@@ -44,10 +43,7 @@ RUST_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/rust/target}"
 DAEMON_BINARY="$RUST_TARGET_DIR/release/axon-mac"
 CLI_BINARY="$RUST_TARGET_DIR/release/axon"
 
-# One product per invocation: given several `--product` flags, SwiftPM builds only the last.
-for product in axon-lifecycle AxonMenuApp; do
-  "$SWIFT" build -c release --product "$product"
-done
+"$SWIFT" build -c release --product AxonMenuApp
 
 rm -rf "$DAEMON_APP_DIR"
 
@@ -130,12 +126,10 @@ copy_icon() {
 }
 
 CLI="$DAEMON_APP_DIR/Contents/Resources/bin/axon"
-LIFECYCLE_HELPER="$DAEMON_APP_DIR/Contents/Resources/libexec/axon-lifecycle"
-mkdir -p "$DAEMON_APP_DIR/Contents/MacOS" "$(dirname "$CLI")" "$(dirname "$LIFECYCLE_HELPER")"
+mkdir -p "$DAEMON_APP_DIR/Contents/MacOS" "$(dirname "$CLI")"
 cp "$DAEMON_BINARY" "$DAEMON_APP_DIR/Contents/MacOS/Axon"
 cp "$CLI_BINARY" "$CLI"
-cp "$ROOT/.build/release/axon-lifecycle" "$LIFECYCLE_HELPER"
-chmod 755 "$DAEMON_APP_DIR/Contents/MacOS/Axon" "$CLI" "$LIFECYCLE_HELPER"
+chmod 755 "$DAEMON_APP_DIR/Contents/MacOS/Axon" "$CLI"
 copy_icon "$DAEMON_APP_DIR/Contents/Resources"
 write_daemon_info_plist "$DAEMON_APP_DIR/Contents/Info.plist"
 
@@ -162,7 +156,7 @@ fi
 
 # The hardened runtime forbids sending Apple events unless the signature carries the Automation
 # entitlement, and forbids it silently: no consent dialog, no TCC row, no Automation pane entry.
-# Only the daemon sends them, so only its signature gets the entitlement — the CLI, its helper and the menu
+# Only the daemon sends them, so only its signature gets the entitlement — the CLI and the menu
 # stay at the empty entitlement set the runtime gives them by default.
 DAEMON_SIGN_ARGS=("${SIGN_ARGS[@]}" --entitlements "$DAEMON_ENTITLEMENTS")
 
@@ -171,7 +165,6 @@ DAEMON_SIGN_ARGS=("${SIGN_ARGS[@]}" --entitlements "$DAEMON_ENTITLEMENTS")
 # the moment that app was signed. The outer bundle's own signature is the one macOS reads the
 # entitlement from, because signing a bundle re-signs its main executable in place.
 /usr/bin/codesign "${SIGN_ARGS[@]}" "$CLI"
-/usr/bin/codesign "${SIGN_ARGS[@]}" "$LIFECYCLE_HELPER"
 /usr/bin/codesign "${SIGN_ARGS[@]}" "$MENU_APP_DIR/Contents/MacOS/AxonMenu"
 /usr/bin/codesign "${SIGN_ARGS[@]}" "$MENU_APP_DIR"
 /usr/bin/codesign "${DAEMON_SIGN_ARGS[@]}" "$DAEMON_APP_DIR/Contents/MacOS/Axon"

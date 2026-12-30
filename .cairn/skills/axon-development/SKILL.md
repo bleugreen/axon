@@ -38,7 +38,7 @@ Treat these as the canonical implementation points:
 
 - `rust/axon-tool-surface` declares the public tools and parameters used to derive MCP schemas, both SDKs, CLI usage, and documentation signatures. `scripts/check-tool-surface --write` regenerates all but the documentation, and needs cargo and Bun, not Swift.
 - `rust/axon-cli` owns every command-line verb on every platform: `src/args.rs` spells the parameters, `src/forward.rs` prints the answers, `src/status.rs` renders health. `axon-linux` and `axon-win` call the same library. It must not depend on `axon-mac`, whose frameworks raise privacy prompts.
-- `Sources/AxonLifecycle` is the Swift program the macOS `axon` execs for `start`, `setup` and `daemon`.
+- `rust/axon-cli/src/macos/` owns the launchd jobs: `launchd.rs` renders the plists and runs `launchctl`, `supervision.rs` holds `start`, `setup` and `daemon`. Never let a test run the real binary far enough to change a job: launchd knows jobs by label whatever `CFFIXED_USER_HOME` says, so it would replace the Axon installed on that machine.
 - `docs/tool-surface.md` contains the signature block checked by `rust/axon-tool-surface/tests/surface.rs`.
 
 Start a tool-surface change in `rust/axon-tool-surface/src/tools.rs`, then regenerate and update the implementation and the documentation signature block. Do not independently hand-edit router schemas or CLI help as separate sources of truth.

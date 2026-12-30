@@ -226,7 +226,6 @@ jobs:
           test -f "$ZIP"
           test -f "$ZIP.sha256"
           test -x "dist/Axon.app/Contents/Resources/bin/axon"
-          test -x "dist/Axon.app/Contents/Resources/libexec/axon-lifecycle"
           test -x "dist/Axon.app/Contents/MacOS/Axon"
           # Listed once into a variable for the same reason as the Linux archive check below:
           # `grep -q` short-circuits, and under `pipefail` that fails the pipeline on EPIPE.
@@ -262,6 +261,19 @@ jobs:
       - name: Lint axon-mac and axon-cli
         working-directory: rust
         run: cargo clippy -p axon-mac -p axon-cli --all-targets -- -D warnings
+
+      # Installing decides whether an updated Mac still has a working Axon, and only launchd can say
+      # that it does. This runner is discarded afterwards; the script refuses any that is not.
+      - name: Set up Swift
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2
+        with:
+          swift-version: "6.2"
+      - name: Install, update and remove a packaged Axon under launchd
+        env:
+          AXON_CODESIGN_IDENTITY: "-"
+        run: |
+          ./scripts/package-app > /dev/null
+          ./scripts/test-macos-launchd dist/Axon.app
 
   rust-core:
     name: Rust core
