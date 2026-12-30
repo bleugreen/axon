@@ -5,6 +5,35 @@ it decides whether an updating user keeps a working daemon and their permissions
 bgsrv-mac with a signed build, then asks whether `daemon uninstall` and `daemon install` lead back to the same
 state, and whether the published 0.4.1 can be put back over what the Rust command registered.
 
+## Files
+
+| File | What it is |
+| --- | --- |
+| `bench.py` | The bench |
+| `transcript-run1.jsonl`, `transcript-run2.jsonl` | Each complete run, one JSON object per step |
+
+## Results of run 2
+
+All 40 steps passed on 2026-12-30, with `bench.py` at `6673449d` and a signed 0.4.2 build (dry run 52799935383) of
+`480b2897`, whose product code is the same.
+
+- **Update:** launchd ran the Rust `axon daemon install` once and it exited 0. The plists changed only in their path,
+  0.4.1 was kept, and older versions were pruned. The menu warned about a login item pointing elsewhere, and only then.
+- **Uninstall and install:** nothing was left, then the same plists came back. Restart, shutdown, start and bare
+  `axon` worked.
+- **Rollback:** the published `install.sh` put the published 0.4.1 back over the Rust registration.
+- **Permissions:** both grants held and the same 121 privacy rows were there at every stage. No logged privacy request
+  named the command line.
+
+## What went wrong in run 1
+
+35 steps passed and 5 failed, with the same build. Both causes were in the bench:
+
+- `2-start` expected the daemon to answer the moment `axon start` returned. In run 2 it recorded
+  `answeringAtOnce: false` and then `answering: true`.
+- The four `*-serving-no-dialog` steps were one macOS screen-capture reminder, left open. axn/329 is about users
+  seeing it after every update.
+
 ## Running it
 
 Over ssh as the console user of bgsrv-mac, from a checkout of the commit under test, with Calculator closed:
@@ -62,6 +91,12 @@ there, and Axon holds the grant and captures the screen while it is open.
   prune or rewrite anything itself.
 
 ## What it leaves out
+
+**The reminder rule, live.** macOS did not raise the reminder in run 2, because the 0.4.2 path already had its entry
+from run 1. Recording it as informational has only been rehearsed against a simulated Mac.
+
+**Moving the `axon` link.** This Mac had no `~/.local/bin/axon` before either run, so `1-link-follows` showed only that
+the update did not create one.
 
 A person choosing **Update** in the menu. The published menu asks GitHub for the latest release and cannot be
 pointed at an unpublished build. `update-bench` stands in for it: the installer and update finisher of the v0.4.1
