@@ -9,12 +9,27 @@ requirement survived into Python, not a suppression of one.
 
 from __future__ import annotations
 
-from axon_cmd._generated import ClickParams, DragParams, KeyboardParams, NavigateParams
+from axon_cmd._generated import (
+    ClickParams,
+    DragParams,
+    KeyboardParams,
+    NavigateParams,
+    ScrollParams,
+    WaitForValueParams,
+)
 
 # keyboard is one object whose oneOf demands either text or key.
 text: KeyboardParams = {"text": "hello"}
 key: KeyboardParams = {"key": "cmd+s", "app": "Safari"}
 neither: KeyboardParams = {"app": "Safari"}  # type: ignore
+
+# wait_for_value demands a predicate beside its target.
+wait: WaitForValueParams = {"target": {"app": "Safari", "name": "status"}, "equals": "Done"}
+no_predicate: WaitForValueParams = {"target": {"app": "Safari", "name": "status"}}  # type: ignore
+
+# scroll demands a target or an app, and takes both.
+scroll: ScrollParams = {"app": "Safari", "target": {"app": "Safari", "name": "list"}}
+nowhere: ScrollParams = {"deltaY": -40}  # type: ignore
 
 # navigate requires both app and url.
 navigate: NavigateParams = {"app": "Safari", "url": "https://example.com"}

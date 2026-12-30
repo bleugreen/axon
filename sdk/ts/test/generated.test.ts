@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { generate, outputPath, schemaPath } from "../../generate.ts";
-import { availability, schemaProductVersion, type KeyboardParams } from "../src/generated.js";
+import type { App } from "../src/client.js";
+import {
+  availability,
+  schemaProductVersion,
+  type KeyboardParams,
+  type ScrollParams,
+  type WaitForValueParams,
+} from "../src/generated.js";
 
 const surface = JSON.parse(readFileSync(schemaPath, "utf8")) as {
   productVersion: string;
@@ -48,5 +55,19 @@ describe("generated types", () => {
     // @ts-expect-error keyboard demands either text or key
     const neither: KeyboardParams = { app: "Safari" };
     expect([text, key, neither]).toHaveLength(3);
+
+    const target = { app: "Safari", name: "status" };
+    const wait: WaitForValueParams = { target, matches: "^Done" };
+    // @ts-expect-error wait_for_value demands a predicate
+    const unconditional: WaitForValueParams = { target, timeoutMs: 100 };
+    const options: Parameters<App["waitForValue"]>[1] = { equals: "Done", timeoutMs: 100 };
+    // @ts-expect-error the app handle demands one too
+    const noPredicate: Parameters<App["waitForValue"]>[1] = { timeoutMs: 100 };
+    expect([wait, unconditional, options, noPredicate]).toHaveLength(4);
+
+    const scroll: ScrollParams = { app: "Safari", target };
+    // @ts-expect-error scroll demands a target or an app
+    const nowhere: ScrollParams = { deltaY: -40 };
+    expect([scroll, nowhere]).toHaveLength(2);
   });
 });

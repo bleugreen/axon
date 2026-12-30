@@ -2242,6 +2242,40 @@ mod tests {
     }
 
     #[test]
+    fn a_minimal_capture_screen_call_is_dispatched_and_answers() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = TokenStore::at(directory.path().join("token"));
+        let backend = LinuxBackend {
+            tx: mpsc::channel().0,
+            input: InputSession::Unavailable(WAYLAND_SESSION),
+            screenshot: ScreenshotProvider::Unavailable(WAYLAND_SCREENSHOT),
+            screen_capture: Some(ScreenCaptureProvider::with_factory(Arc::new(move || {
+                ScreenCastActor::spawn_with_driver(store.clone(), ImmediateStream)
+            }))),
+            lookup: None,
+            point_lookup: None,
+            identities: Vec::new(),
+            identities_read: None,
+        };
+        let router = Arc::new(Mutex::new(crate::Router::new(backend)));
+        let response = crate::socket::mcp_response_with_request(
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"capture_screen","arguments":{}}}),
+            |rpc| {
+                Ok(crate::socket::dispatch_shared(rpc, &router, &[], "test")
+                    .0
+                    .to_string())
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert_eq!(
+            response["result"]["structuredContent"]["capture"]["source"]["width"],
+            1
+        );
+    }
+
+    #[test]
     fn child_pages_select_the_direct_range_before_traversal() {
         let (page, offset, limit) = child_page(vec![0, 1, 2, 3, 4], 2, Some(2));
         assert_eq!(page, [2, 3]);

@@ -4,7 +4,6 @@ import {
   type CaptureScreenParams,
   type ClickParams,
   type DragParams,
-  type FindParams,
   type InvokeParams,
   type KeyboardParams,
   type LookParams,
@@ -115,14 +114,13 @@ export class RawAxonClient implements RawClient {
   navigate(params: NavigateParams) { return this.request("navigate", params); }
   windows(params: WindowsParams) { return this.request("windows", params); }
   tabs(params: TabsParams) { return this.request("tabs", params); }
-  find(params: FindParams) { return this.request("find", params); }
   wait_for_value(params: WaitForValueParams) { return this.request("wait_for_value", params); }
   wait_for_stability(params: WaitForStabilityParams) { return this.request("wait_for_stability", params); }
   permit(params: PermitParams = {}) { return this.request("permit", params); }
   click(params: ClickParams) { return this.request("click", params); }
   type(params: TypeParams) { return this.request("type", params); }
   keyboard(params: KeyboardParams) { return this.request("keyboard", params); }
-  scroll(params: ScrollParams = {}) { return this.request("scroll", params); }
+  scroll(params: ScrollParams) { return this.request("scroll", params); }
   drag(params: DragParams) { return this.request("drag", params); }
   invoke(params: InvokeParams) { return this.request("invoke", params); }
 }
@@ -196,10 +194,11 @@ export class Axon {
 type LookOptions = Omit<LookParams, "app" | "since">;
 type ClickOptions = Omit<ClickParams, "target">;
 type TypeOptions = Omit<TypeParams, "target" | "value">;
-type WaitValueOptions = Omit<WaitForValueParams, "target">;
+/** `Omit` for a union. Plain `Omit` merges the branches, which loses that one of them must hold. */
+type OmitFromEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type WaitValueOptions = OmitFromEach<WaitForValueParams, "target">;
 type WaitStabilityOptions = Omit<WaitForStabilityParams, "app">;
 type InvokeOptions = Omit<InvokeParams, "target" | "name">;
-type FindOptions = Omit<FindParams, "app" | "locator">;
 type ScrollOptions = Omit<ScrollParams, "app" | "target">;
 type KeyboardOptions = { deliveryPolicy?: string };
 type DragOptions = Omit<DragParams, "from" | "to">;
@@ -276,15 +275,12 @@ export class App {
   text(text: string, options: KeyboardOptions = {}) {
     return this.raw.keyboard({ ...options, app: this.appSelector, text });
   }
-  /** The daemon polls; the SDK waits on one call. */
-  waitForValue(name: string, options: WaitValueOptions = {}) {
+  /** Give one of `contains`, `equals` or `matches`. The daemon polls; the SDK waits on one call. */
+  waitForValue(name: string, options: WaitValueOptions) {
     return this.raw.wait_for_value({ ...options, target: this.target(name) });
   }
   waitForStability(options: WaitStabilityOptions = {}) {
     return this.raw.wait_for_stability({ ...options, app: this.appSelector });
-  }
-  find(locator: FindParams["locator"], options: FindOptions = {}) {
-    return this.raw.find({ ...options, app: this.appSelector, locator });
   }
 
   /**

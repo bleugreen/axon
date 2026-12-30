@@ -16,7 +16,7 @@ Static availability is not a claim that every runtime environment works. Permiss
 - Advertisement is the artifact's per-facade `availability` flag (`mac`, `windows`, `linux`). Each daemon binary is its own MCP facade, macOS included, where `axon mcp` runs the daemon's. A facade lists only the tools whose flag for its platform is true, and answers `tools/call` for any other with `-32602`.
 - For **P/A**, router/backend tests establish explicit refusal before unsafe native dispatch. Delivery restrictions use stable delivery reasons such as `wayland-restricted`, `no-graphical-session`, or target/session-specific unavailability. The detailed live and hermetic evidence ledger is [Cross-platform internals](cross-platform-internals.md).
 
-## Exhaustive 15 × 3 census
+## Exhaustive 14 × 3 census
 
 | tool (socket method) | macOS | Windows | Linux |
 | --- | --- | --- | --- |
@@ -25,7 +25,6 @@ Static availability is not a claim that every runtime environment works. Permiss
 | `navigate` (`navigate`) | **I/A M** browser Application Scripting through Apple events the daemon sends itself; consent from the daemon-held ledger [I-M-BROWSER] | **N/— W** [N-W] | **N/— L** [N-L] |
 | `windows` (`windows`) | **I/A M** as `navigate`, plus AX cross-check [I-M-BROWSER] | **N/— W** [N-W] | **N/— L** [N-L] |
 | `tabs` (`tabs`) | **I/A M** as `navigate` [I-M-BROWSER] | **N/— W** [N-W] | **N/— L** [N-L] |
-| `find` (`find`) | **I/A M** shared locator over AX capture | **I/A W** shared locator over UIA capture | **I/A L** shared locator over AT-SPI capture |
 | `wait_for_value` (`wait_for_value`) | **I/A M** bounded AX polling | **I/A W** bounded UIA capture polling [I-W-WAIT] | **I/A L** bounded AT-SPI capture polling [I-L-WAIT] |
 | `wait_for_stability` (`wait_for_stability`) | **I/A M** bounded AX polling | **I/A W** bounded UIA capture polling [I-W-WAIT] | **I/A L** bounded AT-SPI capture polling [I-L-WAIT] |
 | `permit` (`permit`) | **I/A M** `AXIsProcessTrustedWithOptions` prompt, answered with the behavioural trust check `health` uses; served on the connection thread for the menu shell | **N/— W** status/remediation only [N-W] | **N/— L** status/remediation only [N-L] |

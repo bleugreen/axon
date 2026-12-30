@@ -302,9 +302,6 @@ class TestAppHandle:
                 "app": "Safari",
                 "condition": "changed",
             }
-
-            app.find({"role": "AXButton"})
-            assert daemon.last("find").params == {"app": "Safari", "locator": {"role": "AXButton"}}
         finally:
             daemon.stop()
 

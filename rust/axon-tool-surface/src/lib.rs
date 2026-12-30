@@ -51,7 +51,6 @@ pub enum ParamKind {
     Boolean,
     Integer,
     Number,
-    Locator,
     /// A target naming an element.
     Element,
     /// A target naming an element, a point, or visible text.
@@ -96,10 +95,6 @@ impl Param {
 
     fn number(name: &'static str, description: &'static str) -> Self {
         Self::new(name, ParamKind::Number, description)
-    }
-
-    fn locator(name: &'static str, description: &'static str) -> Self {
-        Self::new(name, ParamKind::Locator, description)
     }
 
     fn element(name: &'static str, description: &'static str) -> Self {
@@ -151,6 +146,8 @@ pub struct Tool {
     pub cli_usage: Option<&'static str>,
     /// Parameters of which a call must give exactly one.
     pub exactly_one_of: &'static [&'static str],
+    /// Parameters of which a call must give one or more.
+    pub at_least_one_of: &'static [&'static str],
     pub availability: Availability,
 }
 

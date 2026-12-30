@@ -127,22 +127,6 @@ pub fn look(arguments: &[String]) -> Result<Look, Failure> {
     Ok(Look { params, json })
 }
 
-pub fn find(arguments: &[String]) -> Result<Params, Failure> {
-    let [app, locator @ ..] = arguments else {
-        return Err(Failure::usage("find requires an app and locator JSON"));
-    };
-    if locator.is_empty() {
-        return Err(Failure::usage("find requires an app and locator JSON"));
-    }
-    Ok(params([
-        ("app", json!(app)),
-        (
-            "locator",
-            required_json("find locator", &locator.join(" "))?,
-        ),
-    ]))
-}
-
 pub fn wait_for_value(arguments: &[String]) -> Result<Params, Failure> {
     let [target, rest @ ..] = arguments else {
         return Err(wait_for_value_usage());
@@ -574,22 +558,6 @@ mod tests {
         refuses(
             keyboard(&args(&["hello"])),
             "unexpected keyboard argument: hello; use --text or --key",
-        );
-    }
-
-    #[test]
-    fn find_sends_the_app_beside_the_locator() {
-        sends(
-            find(&args(&["Notes", r#"{"role":"AXButton"}"#])),
-            json!({"app": "Notes", "locator": {"role": "AXButton"}}),
-        );
-        refuses(
-            find(&args(&["Notes"])),
-            "find requires an app and locator JSON",
-        );
-        assert_eq!(
-            find(&args(&["Notes", "AXButton"])).unwrap_err().code,
-            exit_code::FAILURE
         );
     }
 

@@ -74,7 +74,6 @@ pub fn parse(verb: &str, arguments: &[String]) -> Option<Result<Call, Failure>> 
             output: Output::Look { json: look.json },
             timeout: REQUEST_TIMEOUT,
         }),
-        "find" => envelope("find", args::find(arguments), REQUEST_TIMEOUT),
         "wait_for_value" => envelope(
             "wait_for_value",
             args::wait_for_value(arguments),
@@ -231,7 +230,6 @@ mod tests {
         };
         let shared = [
             "look",
-            "find",
             "wait_for_value",
             "wait_for_stability",
             "click",

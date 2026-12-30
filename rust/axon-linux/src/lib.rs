@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+#[path = "../../test-support/every_tool_answers.rs"]
+mod every_tool_answers;
 pub mod keys;
 pub mod lifecycle;
 #[cfg(target_os = "linux")]
@@ -427,10 +430,6 @@ impl<B: PointerTargetVerifier + BackgroundPixelInput> Router<B> {
             "look" => self.look(params),
             "wait_for_value" => self.wait_for_value(params),
             "wait_for_stability" => self.wait_for_stability(params, false),
-            "find" => {
-                let (handle, resolution) = self.resolve(params)?;
-                Ok(json!({"handle": handle, "resolution": resolution}))
-            }
             "click" => {
                 if let Some(location) = params
                     .get("target")
@@ -2937,6 +2936,63 @@ mod tests {
         .unwrap();
         assert_eq!(unknown["error"]["code"], -32602);
         assert_eq!(unknown["error"]["data"]["path"], "params.arguments.source");
+    }
+
+    /// The shared schema demands a `target` or an `app` for `scroll`. Linux never offered a scroll
+    /// that gives neither, over MCP or the socket.
+    #[test]
+    fn a_scroll_giving_neither_target_nor_app_is_refused() {
+        let mut router = Router::new(backend(vec![node("Field")], None));
+        let scrolls = router.backend.scrolls.clone();
+        for arguments in [json!({}), json!({"deltaY":-120})] {
+            let facade = call_through_mcp(&mut router, "scroll", arguments.clone());
+            assert_eq!(facade["error"]["data"]["path"], "params.name", "{facade}");
+
+            let socket = router.request(request("scroll", arguments)).unwrap();
+            let JsonRpcResponse::Failure(failure) = socket else {
+                panic!("Linux must refuse scroll: {socket:?}")
+            };
+            assert_eq!(failure.error.code, -32004);
+        }
+        assert_eq!(*scrolls.borrow(), 0);
+    }
+
+    #[test]
+    fn every_listed_tool_answers_a_minimal_call() {
+        let observed = || {
+            let mut router = Router::new(backend(vec![node("Field")], Some("before")));
+            let names = router.register_snapshot(
+                &router.backend.snapshot.clone(),
+                SemanticRegistrationCoverage::Complete,
+            );
+            let field = names.iter().find(|name| name.label == "Field").unwrap();
+            (router, json!({"app":"App","name":field.name}))
+        };
+        let (_, field) = observed();
+        crate::every_tool_answers::check(
+            axon_core::ToolBackend::Linux,
+            |tool| match tool {
+                "look" => vec![json!({})],
+                "wait_for_value" => ["contains", "equals", "matches"]
+                    .map(|predicate| json!({"target":field,predicate:"Field"}))
+                    .to_vec(),
+                "wait_for_stability" => vec![json!({"app":"App"})],
+                "click" => vec![json!({"target":field})],
+                "type" => vec![json!({"target":field,"value":"after"})],
+                "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                "invoke" => vec![json!({"target":field,"name":"Invoke"})],
+                _ => vec![],
+            },
+            |request| {
+                let mut router = observed().0;
+                // The daemon polls its waits instead of handing them to the router whole.
+                if request.method.starts_with("wait_for_") {
+                    axon_core::poll_wait_request(request, |poll| router.poll_wait(poll))
+                } else {
+                    router.request(request)
+                }
+            },
+        );
     }
 
     #[test]

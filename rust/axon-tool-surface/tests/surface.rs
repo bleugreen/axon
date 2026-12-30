@@ -28,7 +28,6 @@ fn every_tool_declares_which_daemons_serve_it() {
             ("navigate", MAC),
             ("windows", MAC),
             ("tabs", MAC),
-            ("find", ALL),
             ("wait_for_value", ALL),
             ("wait_for_stability", ALL),
             ("permit", MAC),
@@ -93,6 +92,18 @@ fn parameters_carry_their_constraints() {
         json!([{"required": ["text"]}, {"required": ["key"]}])
     );
     assert_eq!(keyboard["additionalProperties"], false);
+
+    assert_eq!(
+        input_schema("scroll")["anyOf"],
+        json!([{"required": ["target"]}, {"required": ["app"]}])
+    );
+
+    let wait = input_schema("wait_for_value");
+    assert_eq!(wait["required"], json!(["target"]));
+    assert_eq!(
+        wait["oneOf"],
+        json!([{"required": ["contains"]}, {"required": ["equals"]}, {"required": ["matches"]}])
+    );
 }
 
 #[test]

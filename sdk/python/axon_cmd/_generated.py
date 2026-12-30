@@ -14,7 +14,6 @@ AVAILABILITY: Final[Mapping[str, Mapping[str, bool]]] = {
     "navigate": {"linux": False, "mac": True, "windows": False},
     "windows": {"linux": False, "mac": True, "windows": False},
     "tabs": {"linux": False, "mac": True, "windows": False},
-    "find": {"linux": True, "mac": True, "windows": True},
     "wait_for_value": {"linux": True, "mac": True, "windows": True},
     "wait_for_stability": {"linux": True, "mac": True, "windows": True},
     "permit": {"linux": False, "mac": True, "windows": False},
@@ -101,16 +100,7 @@ class TabsParams(TypedDict, total=False):
     window: NotRequired[int]
 
 
-class FindParams(TypedDict, total=False):
-    """Resolve an AX locator against a fresh app snapshot."""
-
-    # Bundle id, pid, exact app name, or partial app name.
-    app: Required[str]
-    # AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.
-    locator: Required[dict[str, Any]]
-
-
-class WaitForValueParamsTarget(TypedDict, total=False):
+class WaitForValueParamsContainsTarget(TypedDict, total=False):
     """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
 
     # Bundle id, pid, app name, or partial app name.
@@ -119,7 +109,59 @@ class WaitForValueParamsTarget(TypedDict, total=False):
     name: Required[str]
 
 
-class WaitForValueParams(TypedDict, total=False):
+class WaitForValueParamsContains(TypedDict, total=False):
+    """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
+
+    # Succeed when any readable field contains this text.
+    contains: Required[str]
+    # Succeed when any readable field exactly equals this text.
+    equals: NotRequired[str]
+    # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+    intervalMs: NotRequired[int]
+    # Succeed when any readable field matches this regular expression.
+    matches: NotRequired[str]
+    # App-scoped semantic name target returned by look.
+    target: Required[WaitForValueParamsContainsTarget]
+    # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+    timeoutMs: NotRequired[int]
+
+
+class WaitForValueParamsEqualsTarget(TypedDict, total=False):
+    """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
+
+    # Bundle id, pid, app name, or partial app name.
+    app: Required[str]
+    # Semantic element name returned by look.
+    name: Required[str]
+
+
+class WaitForValueParamsEquals(TypedDict, total=False):
+    """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
+
+    # Succeed when any readable field contains this text.
+    contains: NotRequired[str]
+    # Succeed when any readable field exactly equals this text.
+    equals: Required[str]
+    # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
+    intervalMs: NotRequired[int]
+    # Succeed when any readable field matches this regular expression.
+    matches: NotRequired[str]
+    # App-scoped semantic name target returned by look.
+    target: Required[WaitForValueParamsEqualsTarget]
+    # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
+    timeoutMs: NotRequired[int]
+
+
+class WaitForValueParamsMatchesTarget(TypedDict, total=False):
+    """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
+
+    # Bundle id, pid, app name, or partial app name.
+    app: Required[str]
+    # Semantic element name returned by look.
+    name: Required[str]
+
+
+class WaitForValueParamsMatches(TypedDict, total=False):
     """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
 
     # Succeed when any readable field contains this text.
@@ -129,11 +171,15 @@ class WaitForValueParams(TypedDict, total=False):
     # Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.
     intervalMs: NotRequired[int]
     # Succeed when any readable field matches this regular expression.
-    matches: NotRequired[str]
+    matches: Required[str]
     # App-scoped semantic name target returned by look.
-    target: Required[WaitForValueParamsTarget]
+    target: Required[WaitForValueParamsMatchesTarget]
     # Maximum time to poll before returning a failed timeout result. Defaults to 5000 ms and is capped at 60000 ms.
     timeoutMs: NotRequired[int]
+
+
+# Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.
+WaitForValueParams: TypeAlias = WaitForValueParamsContains | WaitForValueParamsEquals | WaitForValueParamsMatches
 
 
 class WaitForStabilityParams(TypedDict, total=False):
@@ -305,7 +351,7 @@ class KeyboardParamsKey(TypedDict, total=False):
 KeyboardParams: TypeAlias = KeyboardParamsText | KeyboardParamsKey
 
 
-class ScrollParamsTarget1(TypedDict, total=False):
+class ScrollParamsTargetTarget1(TypedDict, total=False):
     """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
 
     # Bundle id, pid, app name, or partial app name.
@@ -314,7 +360,7 @@ class ScrollParamsTarget1(TypedDict, total=False):
     name: Required[str]
 
 
-class ScrollParamsTarget2Point(TypedDict, total=False):
+class ScrollParamsTargetTarget2Point(TypedDict, total=False):
     """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
 
     # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
@@ -331,7 +377,7 @@ class ScrollParamsTarget2Point(TypedDict, total=False):
     y: Required[float]
 
 
-class ScrollParamsTarget2(TypedDict, total=False):
+class ScrollParamsTargetTarget2(TypedDict, total=False):
     """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
 
     # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
@@ -341,12 +387,12 @@ class ScrollParamsTarget2(TypedDict, total=False):
     # The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
     observation: NotRequired[str]
     # Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
-    point: Required[ScrollParamsTarget2Point]
+    point: Required[ScrollParamsTargetTarget2Point]
     # Legacy alias for coordinateSpace.
     space: NotRequired[Literal["screen", "window", "screenshot"]]
 
 
-class ScrollParamsTarget3(TypedDict, total=False):
+class ScrollParamsTargetTarget3(TypedDict, total=False):
     """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
 
     # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
@@ -363,7 +409,7 @@ class ScrollParamsTarget3(TypedDict, total=False):
     y: Required[float]
 
 
-class ScrollParamsTarget4LocationText2Exact(TypedDict, total=False):
+class ScrollParamsTargetTarget4LocationText2Exact(TypedDict, total=False):
     # Whether matching preserves case.
     caseSensitive: NotRequired[bool]
     # Text fragment to match.
@@ -372,7 +418,7 @@ class ScrollParamsTarget4LocationText2Exact(TypedDict, total=False):
     exact: Required[str]
 
 
-class ScrollParamsTarget4LocationText2Contains(TypedDict, total=False):
+class ScrollParamsTargetTarget4LocationText2Contains(TypedDict, total=False):
     # Whether matching preserves case.
     caseSensitive: NotRequired[bool]
     # Text fragment to match.
@@ -381,22 +427,22 @@ class ScrollParamsTarget4LocationText2Contains(TypedDict, total=False):
     exact: NotRequired[str]
 
 
-class ScrollParamsTarget4Location(TypedDict, total=False):
+class ScrollParamsTargetTarget4Location(TypedDict, total=False):
     # App containing the visible text.
     app: Required[str]
     # Text source. auto, the default, matches accessibility text first and falls back to screenshot OCR when accessibility matches nothing. ax and screenshot use only that source and never fall back.
     source: NotRequired[Literal["auto", "ax", "screenshot"]]
     # Text to match exactly, or an exact/contains matcher object.
-    text: Required[str | ScrollParamsTarget4LocationText2Exact | ScrollParamsTarget4LocationText2Contains]
+    text: Required[str | ScrollParamsTargetTarget4LocationText2Exact | ScrollParamsTargetTarget4LocationText2Contains]
 
 
-class ScrollParamsTarget4(TypedDict, total=False):
+class ScrollParamsTargetTarget4(TypedDict, total=False):
     """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
-    location: Required[ScrollParamsTarget4Location]
+    location: Required[ScrollParamsTargetTarget4Location]
 
 
-class ScrollParams(TypedDict, total=False):
+class ScrollParamsTarget(TypedDict, total=False):
     """Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result."""
 
     # Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.
@@ -408,7 +454,117 @@ class ScrollParams(TypedDict, total=False):
     # Vertical scroll delta in pixels. Defaults to -120.
     deltaY: NotRequired[float]
     # Optional target to scroll or resolve into view.
-    target: NotRequired[ScrollParamsTarget1 | ScrollParamsTarget2 | ScrollParamsTarget3 | ScrollParamsTarget4]
+    target: Required[ScrollParamsTargetTarget1 | ScrollParamsTargetTarget2 | ScrollParamsTargetTarget3 | ScrollParamsTargetTarget4]
+
+
+class ScrollParamsAppTarget1(TypedDict, total=False):
+    """Semantic element target object with required app and name fields. Run look first to observe canonical names."""
+
+    # Bundle id, pid, app name, or partial app name.
+    app: Required[str]
+    # Semantic element name returned by look.
+    name: Required[str]
+
+
+class ScrollParamsAppTarget2Point(TypedDict, total=False):
+    """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
+
+    # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
+    app: NotRequired[str]
+    # Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
+    coordinateSpace: NotRequired[Literal["screen", "window", "screenshot"]]
+    # The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+    observation: NotRequired[str]
+    # Legacy alias for coordinateSpace.
+    space: NotRequired[Literal["screen", "window", "screenshot"]]
+    # Horizontal coordinate.
+    x: Required[float]
+    # Vertical coordinate.
+    y: Required[float]
+
+
+class ScrollParamsAppTarget2(TypedDict, total=False):
+    """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
+
+    # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
+    app: NotRequired[str]
+    # Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
+    coordinateSpace: NotRequired[Literal["screen", "window", "screenshot"]]
+    # The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+    observation: NotRequired[str]
+    # Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required.
+    point: Required[ScrollParamsAppTarget2Point]
+    # Legacy alias for coordinateSpace.
+    space: NotRequired[Literal["screen", "window", "screenshot"]]
+
+
+class ScrollParamsAppTarget3(TypedDict, total=False):
+    """Point target object: { point: { x, y, coordinateSpace, app, observation } }, { app, coordinateSpace, observation, point: { x, y } }, or { x, y, coordinateSpace, observation }. screen and window coordinates are logical points in the platform accessibility coordinate system and are converted to native pointer coordinates for dispatch. screenshot coordinates are pixels in the encoded image a look returned, after capture and any downscaling, and a screenshot point must name that look's since token as observation; a screenshot point without one is refused rather than read against a newer image. Axon converts the pixels through that observation's own image and the window it depicts, by the encoded-image-to-window size ratios, never by assuming a fixed display scale. Before anything is activated or posted, Axon captures that window's accessibility content again and refuses the point as stale-point when it differs from the observation, as it does when the content scrolled inside an unmoved window; look again and measure on the new screenshot. app, coordinateSpace, and observation may be stated on the point itself or beside it on the target object, and the most specific statement wins: the point, then the target object around it, then the top-level app parameter. window and screenshot points require an app from one of those places. Naming the app is what lets a point activate that application before it is clicked; it does not by itself qualify the coordinate for background delivery. Where a backend has a background pixel rung, it needs the window frame a coordinate was measured against, which only a derived point carries — from a window or screenshot conversion, or from a text location. macOS has no background pointer rung for any point or application: a mouse or wheel event posted to a process bypasses window-server hit testing and arrives with window number 0, and in every application measured no window received it, so a macOS click that is not an accessibility press refuses under backgroundOnly, derived point or not. A caller-supplied screen point likewise reaches its target only through foreground delivery. Under backgroundOnly these refuse with foregroundNotPermitted rather than posting into a process that may accept the events and do nothing; retry the action with foregroundPermitted, which activates the named app, proves it frontmost, and dispatches once. Raw points dispatch without element identity or occlusion verification; use a semantic name when fail-closed target validation is required."""
+
+    # Application that owns this point. Required for a window or screenshot coordinate, and what binds a screen coordinate to a process instead of the shared input devices.
+    app: NotRequired[str]
+    # Coordinate space. Defaults to screen. screen and window use logical points in the platform accessibility coordinate system; screenshot uses returned encoded-image pixels.
+    coordinateSpace: NotRequired[Literal["screen", "window", "screenshot"]]
+    # The since token of the look whose screenshot a screenshot coordinate was measured on. Required for a screenshot coordinate and refused for any other space.
+    observation: NotRequired[str]
+    # Legacy alias for coordinateSpace.
+    space: NotRequired[Literal["screen", "window", "screenshot"]]
+    # Horizontal coordinate.
+    x: Required[float]
+    # Vertical coordinate.
+    y: Required[float]
+
+
+class ScrollParamsAppTarget4LocationText2Exact(TypedDict, total=False):
+    # Whether matching preserves case.
+    caseSensitive: NotRequired[bool]
+    # Text fragment to match.
+    contains: NotRequired[str]
+    # Text to match exactly.
+    exact: Required[str]
+
+
+class ScrollParamsAppTarget4LocationText2Contains(TypedDict, total=False):
+    # Whether matching preserves case.
+    caseSensitive: NotRequired[bool]
+    # Text fragment to match.
+    contains: Required[str]
+    # Text to match exactly.
+    exact: NotRequired[str]
+
+
+class ScrollParamsAppTarget4Location(TypedDict, total=False):
+    # App containing the visible text.
+    app: Required[str]
+    # Text source. auto, the default, matches accessibility text first and falls back to screenshot OCR when accessibility matches nothing. ax and screenshot use only that source and never fall back.
+    source: NotRequired[Literal["auto", "ax", "screenshot"]]
+    # Text to match exactly, or an exact/contains matcher object.
+    text: Required[str | ScrollParamsAppTarget4LocationText2Exact | ScrollParamsAppTarget4LocationText2Contains]
+
+
+class ScrollParamsAppTarget4(TypedDict, total=False):
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+
+    location: Required[ScrollParamsAppTarget4Location]
+
+
+class ScrollParamsApp(TypedDict, total=False):
+    """Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result."""
+
+    # Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.
+    app: Required[str]
+    # backgroundOnly (default) forbids activation, focus changes, real pointer movement, global keyboard input, and the clipboard, and returns a structured refusal instead. foregroundPermitted allows this one action to escalate; it is never inherited by later actions.
+    deliveryPolicy: NotRequired[str]
+    # Horizontal scroll delta in pixels. Defaults to 0.
+    deltaX: NotRequired[float]
+    # Vertical scroll delta in pixels. Defaults to -120.
+    deltaY: NotRequired[float]
+    # Optional target to scroll or resolve into view.
+    target: NotRequired[ScrollParamsAppTarget1 | ScrollParamsAppTarget2 | ScrollParamsAppTarget3 | ScrollParamsAppTarget4]
+
+
+# Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result.
+ScrollParams: TypeAlias = ScrollParamsTarget | ScrollParamsApp
 
 
 class DragParamsFrom1(TypedDict, total=False):
@@ -655,10 +811,6 @@ class RawClient(Protocol):
         """Enumerate browser tabs authoritatively through the supported app's scripting dictionary."""
         ...
 
-    def find(self, params: FindParams) -> dict[str, Any]:
-        """Resolve an AX locator against a fresh app snapshot."""
-        ...
-
     def wait_for_value(self, params: WaitForValueParams) -> dict[str, Any]:
         """Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state."""
         ...
@@ -683,7 +835,7 @@ class RawClient(Protocol):
         """Post keyboard input for shortcuts, special keys, or raw text when field-level type is not the right intent."""
         ...
 
-    def scroll(self, params: ScrollParams | None = None) -> dict[str, Any]:
+    def scroll(self, params: ScrollParams) -> dict[str, Any]:
         """Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result."""
         ...
 

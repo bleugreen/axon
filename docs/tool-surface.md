@@ -80,8 +80,8 @@ as a credential, financial detail, or personal data with a marker such as
 
 - `wait_for_value` returns the text that matched and the element's last observed text.
 - `type` returns the text it read back from the field.
-- `find`, `wait_for_value`, and action results carry the title of the element they
-  resolved, and of any other candidates.
+- `wait_for_value` and action results carry the title of the element they resolved, and
+  of any other candidates.
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
@@ -323,15 +323,6 @@ elements than a change check without it, and so usually exceeds the threshold. T
 daemon has no Accessibility event observer behind this, which is why health reports
 `observeChanges` as not implemented there.
 
-`find(app, locator)` resolves an AX locator against a fresh app snapshot and
-returns `unique`, `ambiguous`, or `missing` with candidate summaries.
-Locator fields are not all equally durable: role, subrole, title, label,
-description, identifier, non-editable value, first-class window scope, and
-ancestors filter candidates; actions, editable text values, and nearby text
-contribute to candidate reasons and scoring when present. Frame hints are weak
-normalized-distance tie-breakers, and resolution results include a named
-confidence.
-
 `navigate`, `windows`, and `tabs` are the narrow semantic browser layer for
 Safari and Google Chrome. They use each application's scripting dictionary when
 AX does not model navigation or tabs. Navigation accepts only absolute `http`
@@ -384,9 +375,9 @@ serve these verbs with the same answers. These operations never accept script
 source.
 
 `wait_for_value(target, contains|equals|matches)` repeatedly resolves an app-scoped
-semantic name and reads the unique target's readable state until one predicate holds
-or the bounded timeout elapses. It checks readable text fields including
-`AXValue`, `AXTitle`, `AXDescription`, identifier, and help, so browser controls
+semantic name and reads the unique target's readable state until the predicate holds
+or the bounded timeout elapses. A call gives exactly one of the three predicates.
+It checks readable text fields including `AXValue`, `AXTitle`, `AXDescription`, identifier, and help, so browser controls
 whose user-facing label is exposed as `AXDescription` can be waited on honestly.
 Timeouts return `success: false` with elapsed milliseconds and either the last
 observed readable state (`predicate_timeout`) or the last missing/ambiguous
@@ -832,7 +823,6 @@ look(app?, target?, since?, screenshot?, screenText?, tree?, offset?, limit?, di
 navigate(app, url)
 windows(app)
 tabs(app, window?)
-find(app, locator)
 wait_for_value(target, contains?, equals?, matches?, timeoutMs?, intervalMs?)
 wait_for_stability(app, condition?, stableMs?, timeoutMs?, intervalMs?)
 permit()
@@ -849,7 +839,6 @@ invoke(target, name, deliveryPolicy?)
 ```text
 axon permit
 axon look [app | target-json] [--since snapshot-id] [--no-screenshot] [--screen-text] [--frames] [--json] [--details] [--debug] [--no-tree] [--offset n] [--limit n] [--depth n]
-axon find <app> '<locator-json>'
 axon wait_for_value '<target-json>' (--contains text | --equals text | --matches regex) [--timeout-ms n] [--interval-ms n]
 axon wait_for_stability <app> [--condition stable|changed] [--stable-ms n] [--timeout-ms n] [--interval-ms n]
 

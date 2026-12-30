@@ -217,39 +217,26 @@
         "mac" : true,
         "windows" : true
       },
-      "description" : "Resolve an AX locator against a fresh app snapshot.",
-      "inputSchema" : {
-        "additionalProperties" : false,
-        "properties" : {
-          "app" : {
-            "description" : "Bundle id, pid, exact app name, or partial app name.",
-            "type" : "string"
-          },
-          "locator" : {
-            "additionalProperties" : true,
-            "description" : "AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.",
-            "type" : "object"
-          }
-        },
-        "required" : [
-          "app",
-          "locator"
-        ],
-        "type" : "object"
-      },
-      "name" : "find",
-      "socketMethod" : "find",
-      "title" : "find"
-    },
-    {
-      "availability" : {
-        "linux" : true,
-        "mac" : true,
-        "windows" : true
-      },
       "description" : "Poll readable accessibility state from an app-scoped semantic name until a contains, equals, or regex predicate holds, or a bounded timeout reports the last observed state.",
       "inputSchema" : {
         "additionalProperties" : false,
+        "oneOf" : [
+          {
+            "required" : [
+              "contains"
+            ]
+          },
+          {
+            "required" : [
+              "equals"
+            ]
+          },
+          {
+            "required" : [
+              "matches"
+            ]
+          }
+        ],
         "properties" : {
           "contains" : {
             "description" : "Succeed when any readable field contains this text.",
@@ -726,6 +713,18 @@
       "description" : "Scroll by deltaX and deltaY, or set both to 0 to bring a semantic target into view. On macOS a nonzero delta posts wheel events at the target, or at the center of app's focused window; they have no background rung, so they refuse under backgroundOnly and need foregroundPermitted. On Windows scroll requires a semantic target and runs in the background. success is true only when a changed scroll position was read back, which only a nonzero delta on Windows does; otherwise look again to see the result.",
       "inputSchema" : {
         "additionalProperties" : false,
+        "anyOf" : [
+          {
+            "required" : [
+              "target"
+            ]
+          },
+          {
+            "required" : [
+              "app"
+            ]
+          }
+        ],
         "properties" : {
           "app" : {
             "description" : "Application whose focused window is scrolled when there is no target, or that owns a point target. On macOS foregroundPermitted activates it for a nonzero delta, then attempts to restore the previous app and the pointer; foreground.restored and foreground.pointerRestored in the result report whether that worked, and a failed restoration does not fail the scroll.",

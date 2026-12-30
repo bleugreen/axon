@@ -102,12 +102,16 @@ fn input_schema(tool: &Tool) -> Value {
     if !required.is_empty() {
         schema["required"] = json!(required);
     }
-    if !tool.exactly_one_of.is_empty() {
-        schema["oneOf"] = tool
-            .exactly_one_of
-            .iter()
-            .map(|name| json!({"required": [name]}))
-            .collect();
+    for (keyword, group) in [
+        ("oneOf", tool.exactly_one_of),
+        ("anyOf", tool.at_least_one_of),
+    ] {
+        if !group.is_empty() {
+            schema[keyword] = group
+                .iter()
+                .map(|name| json!({"required": [name]}))
+                .collect();
+        }
     }
     schema
 }
@@ -118,11 +122,6 @@ fn param_schema(param: &Param) -> Value {
         ParamKind::Boolean => described("boolean", param.description),
         ParamKind::Integer => described("integer", param.description),
         ParamKind::Number => described("number", param.description),
-        ParamKind::Locator => {
-            let mut schema = described("object", param.description);
-            schema["additionalProperties"] = json!(true);
-            schema
-        }
         ParamKind::Element => json!({
             "description": param.description,
             "anyOf": [targets::semantic_name()],

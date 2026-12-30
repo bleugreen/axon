@@ -15,6 +15,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: None,
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::LINUX,
         },
         Tool {
@@ -38,6 +39,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon look [app | target-json] [--since snapshot-id] [--no-screenshot] [--screen-text] [--frames] [--json] [--details] [--debug] [--no-tree] [--offset n] [--limit n] [--depth n]"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -49,6 +51,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: None,
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::MAC,
         },
         Tool {
@@ -59,6 +62,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: None,
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::MAC,
         },
         Tool {
@@ -70,18 +74,8 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: None,
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::MAC,
-        },
-        Tool {
-            name: "find",
-            description: "Resolve an AX locator against a fresh app snapshot.",
-            params: vec![
-                Param::string("app", "Bundle id, pid, exact app name, or partial app name.").required(),
-                Param::locator("locator", "AX locator with role, subrole, label, title, value, description, identifier, actions, and ancestors.").required(),
-            ],
-            cli_usage: Some("axon find <app> '<locator-json>'"),
-            exactly_one_of: &[],
-            availability: Availability::ALL,
         },
         Tool {
             name: "wait_for_value",
@@ -95,7 +89,8 @@ pub fn tools() -> Vec<Tool> {
                 Param::integer("intervalMs", "Delay between polls. Defaults to 100 ms and is capped by the remaining timeout.").default(100),
             ],
             cli_usage: Some("axon wait_for_value '<target-json>' (--contains text | --equals text | --matches regex) [--timeout-ms n] [--interval-ms n]"),
-            exactly_one_of: &[],
+            exactly_one_of: &["contains", "equals", "matches"],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -110,6 +105,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon wait_for_stability <app> [--condition stable|changed] [--stable-ms n] [--timeout-ms n] [--interval-ms n]"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -119,6 +115,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon permit"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::MAC,
         },
         Tool {
@@ -130,6 +127,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon click [--foreground] <target-json>"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -142,6 +140,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon type [--foreground] <target-json> <value>"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -155,6 +154,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon keyboard [--app app] [--foreground] (--text text | --key keystroke)"),
             exactly_one_of: &["text", "key"],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
         Tool {
@@ -169,6 +169,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon scroll [--app app] [--target target-json] [--dx n] [--dy n]"),
             exactly_one_of: &[],
+            at_least_one_of: &["target", "app"],
             availability: Availability::MAC_AND_WINDOWS,
         },
         Tool {
@@ -183,6 +184,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon drag [--app app] [--duration-ms n] [--foreground] <from-json> <to-json>"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::NONE,
         },
         Tool {
@@ -195,6 +197,7 @@ pub fn tools() -> Vec<Tool> {
             ],
             cli_usage: Some("axon invoke [--foreground] <target-json> <action-name>"),
             exactly_one_of: &[],
+            at_least_one_of: &[],
             availability: Availability::ALL,
         },
     ]

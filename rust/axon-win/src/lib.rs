@@ -17,6 +17,9 @@ use std::{
 
 #[cfg(windows)]
 pub mod daemon;
+#[cfg(test)]
+#[path = "../../test-support/every_tool_answers.rs"]
+mod every_tool_answers;
 mod handback;
 mod keys;
 pub mod lifecycle;
@@ -598,10 +601,6 @@ impl<
             "look" => self.look(params),
             "wait_for_value" => self.wait_for_value(params),
             "wait_for_stability" => self.wait_for_stability(params, false),
-            "find" => {
-                let (handle, resolution) = self.resolve(params)?;
-                Ok(json!({"handle": handle, "resolution": resolution}))
-            }
             "click" => {
                 if let Some(location) = params
                     .get("target")
@@ -3003,6 +3002,40 @@ mod tests {
             panic!()
         };
         assert_eq!(e.error.code, -32700);
+    }
+    #[test]
+    fn every_listed_tool_answers_a_minimal_call() {
+        let observed = || {
+            let mut router = coverage_router();
+            let save = json!({"app":"App","name":coverage_name(&mut router)});
+            (router, save)
+        };
+        let (_, save) = observed();
+        crate::every_tool_answers::check(
+            axon_core::ToolBackend::Windows,
+            |tool| match tool {
+                "look" => vec![json!({})],
+                "wait_for_value" => ["contains", "equals", "matches"]
+                    .map(|predicate| json!({"target":save,predicate:"Save"}))
+                    .to_vec(),
+                "wait_for_stability" => vec![json!({"app":"App"})],
+                "click" => vec![json!({"target":save})],
+                "scroll" => vec![json!({"target":save}), json!({"app":"App"})],
+                "type" => vec![json!({"target":save,"value":"after"})],
+                "keyboard" => vec![json!({"key":"Return"}), json!({"text":"a"})],
+                "invoke" => vec![json!({"target":save,"name":"Invoke"})],
+                _ => vec![],
+            },
+            |request| {
+                let mut router = observed().0;
+                // The daemon polls its waits instead of handing them to the router whole.
+                if request.method.starts_with("wait_for_") {
+                    axon_core::poll_wait_request(request, |poll| router.poll_wait(poll))
+                } else {
+                    router.request(request)
+                }
+            },
+        );
     }
     #[test]
     fn legacy_locator_target_is_rejected_without_dispatch() {

@@ -81,7 +81,7 @@ Firefox is explicitly denied for app-root bulk capture by `AXHierarchyBulkCaptur
 
 Depth and child limits apply at different layers. `childDepth` is a capture-mode switch in `CommandRouter`, not the observation display depth. `depth` is consumed by `SnapshotObservationFormatter.observation(from:frames:maxDepth:)` after capture and hides rendered descendants with explicit truncation markers. Broad sibling sets are handled by capture and handle paging: `AXSnapshotCapturer.defaultMaxChildrenPerNode` is 24, and `childCaptureLimit(childCount:maxChildrenPerNode:)` adds a small raw slack so `SnapshotObservationFormatter` can compact low-information chrome before presenting the first page. Nodes record their underlying `childCount` and a `truncationReason`, so rendered observations can show continuation doors such as another handle-targeted `look` with `offset` and `limit`. The history behind this split is in `docs/issues/2026-05-14-mcp-look-ergonomics.md`: capture should keep enough live handles to page honestly, while observation formatting should make every display limit visible.
 
-Locator consumers do not reuse a previously displayed observation. `AXLiveLocatorResolver.resolve(app:locator:scrollToVisible:)`, used by `find` and locator-targeted primitive actions, first tries a live fast path: cached elements, host predicate search, and bounded descendant scans inside narrowed scopes. If those fail, `AXLiveLocatorResolver.captureSnapshot(app:)` calls `AXFullTreeCapturer.capture(app:screenshot:)` and runs `LocatorResolver` over that fresh snapshot.
+Locator consumers do not reuse a previously displayed observation. `AXLiveLocatorResolver.resolve(app:locator:scrollToVisible:)`, used by locator-targeted primitive actions, first tries a live fast path: cached elements, host predicate search, and bounded descendant scans inside narrowed scopes. If those fail, `AXLiveLocatorResolver.captureSnapshot(app:)` calls `AXFullTreeCapturer.capture(app:screenshot:)` and runs `LocatorResolver` over that fresh snapshot.
 
 The daemon answers `look` as JSON, already redacted and cut to the requested depth by `axon_core::format_snapshot` and `format_child_page`. MCP and the command line print that same JSON: neither filters, renames or re-renders it, so what a person sees in a terminal is what an agent was told. The one exception is the list of running apps, which the command line prints as text.
 
@@ -194,7 +194,6 @@ Initial tools:
 
 ```text
 look(target?, since?, screenshot?, screenText?, tree?, offset?, limit?, depth?, all?)
-find(app, locator)
 permit()
 click(target)
 type(target, value)
