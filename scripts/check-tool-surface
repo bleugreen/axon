@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
-# Byte-checks the files generated from the tool surface declared in rust/axon-tool-surface.
+# Byte-checks the artifact generated from the tool surface declared in rust/axon-tool-surface.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-GENERATED=(schema/tool-surface-v1.json Sources/AxonCLI/ToolUsage.generated.swift)
+ARTIFACT=schema/tool-surface-v1.json
 # BSD mktemp substitutes only trailing X's, so a suffix after them would make one fixed name.
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/tool-surface.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp "${TMPDIR:-/tmp}/tool-surface.XXXXXX")"
+trap 'rm -f "$TMP"' EXIT
 cargo run --quiet --locked --manifest-path rust/Cargo.toml -p axon-tool-surface -- "$TMP"
 if [[ "${1:-}" == "--write" ]]; then
-  for file in "${GENERATED[@]}"; do
-    cp "$TMP/$file" "$file"
-    printf 'wrote %s\n' "$file"
-  done
+  # Into the file rather than over it, which would give it mktemp's private mode.
+  cat "$TMP" > "$ARTIFACT"
+  printf 'wrote %s\n' "$ARTIFACT"
   # The generated clients are derived from the artifact, so rewriting it without them leaves the
   # tree internally inconsistent.
   scripts/check-sdk-ts --write
-  # Not exec: that would replace this shell before its EXIT trap removes the temporary directory.
+  # Not exec: that would replace this shell before its EXIT trap removes the temporary file.
   scripts/check-sdk-python --write
   exit 0
 fi
@@ -24,15 +23,9 @@ if [[ $# -gt 0 ]]; then
   printf 'unknown argument: %s\n' "$1" >&2
   exit 2
 fi
-drift=0
-for file in "${GENERATED[@]}"; do
-  if ! cmp -s "$TMP/$file" "$file"; then
-    printf 'tool surface drift: %s does not match rust/axon-tool-surface\n' "$file" >&2
-    drift=1
-  fi
-done
-if [[ "$drift" == 1 ]]; then
+if ! cmp -s "$TMP" "$ARTIFACT"; then
+  printf 'tool surface drift: %s does not match rust/axon-tool-surface\n' "$ARTIFACT" >&2
   printf 'run scripts/check-tool-surface --write to regenerate it\n' >&2
   exit 1
 fi
-printf '%s\n' "${GENERATED[@]}"
+printf '%s\n' "$ARTIFACT"

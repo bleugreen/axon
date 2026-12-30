@@ -226,6 +226,7 @@ jobs:
           test -f "$ZIP"
           test -f "$ZIP.sha256"
           test -x "dist/Axon.app/Contents/Resources/bin/axon"
+          test -x "dist/Axon.app/Contents/Resources/libexec/axon-lifecycle"
           test -x "dist/Axon.app/Contents/MacOS/Axon"
           # Listed once into a variable for the same reason as the Linux archive check below:
           # `grep -q` short-circuits, and under `pipefail` that fails the pipeline on EPIPE.
@@ -255,12 +256,12 @@ jobs:
         run: |
           rustup toolchain install --no-self-update
           rustc --version
-      - name: Run axon-mac tests
+      - name: Run axon-mac and axon-cli tests
         working-directory: rust
-        run: cargo test -p axon-mac
-      - name: Lint axon-mac
+        run: cargo test -p axon-mac -p axon-cli
+      - name: Lint axon-mac and axon-cli
         working-directory: rust
-        run: cargo clippy -p axon-mac --all-targets -- -D warnings
+        run: cargo clippy -p axon-mac -p axon-cli --all-targets -- -D warnings
 
   rust-core:
     name: Rust core
@@ -292,15 +293,15 @@ jobs:
           workspaces: rust -> target
           shared-key: core
 
-      # schema/tool-surface-v1.json and the Swift CLI's usage lines are generated from
-      # rust/axon-tool-surface; a change to one without regenerating the others drifts silently.
+      # schema/tool-surface-v1.json is generated from rust/axon-tool-surface; a change to one
+      # without the other drifts silently.
       - name: Check the tool surface artifact
         run: ./scripts/check-tool-surface
 
       # Locked, so a stale Cargo.lock fails here instead of being rewritten in the checkout.
-      - name: Run axon-core and axon-tool-surface tests
+      - name: Run axon-core, axon-tool-surface and axon-cli tests
         working-directory: rust
-        run: cargo test --locked -p axon-core -p axon-tool-surface
+        run: cargo test --locked -p axon-core -p axon-tool-surface -p axon-cli
 
       - name: Check Rust formatting
         working-directory: rust

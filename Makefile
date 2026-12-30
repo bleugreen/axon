@@ -1,4 +1,5 @@
 SWIFT ?= $(HOME)/.swiftly/bin/swift
+AXON = cargo run --quiet --manifest-path rust/Cargo.toml -p axon-cli --bin axon --
 
 .PHONY: build test check-version doctor permit package-app package-linux package-win \
 	install-daemon serve uninstall-daemon restart-daemon shutdown status logs codex-mcp-config check-local
@@ -14,10 +15,10 @@ check-version:
 	./scripts/check-version
 
 doctor:
-	$(SWIFT) run axon doctor
+	$(AXON) doctor
 
 permit:
-	$(SWIFT) run axon permit
+	$(AXON) permit
 
 package-app:
 	./scripts/package-app
@@ -39,23 +40,23 @@ serve:
 	cd rust && AXON_SOCKET_PATH=$${AXON_SOCKET_PATH:-/tmp/axon-dev.sock} cargo run -p axon-mac -- serve
 
 uninstall-daemon:
-	$(SWIFT) run axon daemon uninstall
+	$(SWIFT) run axon-lifecycle daemon uninstall
 
 restart-daemon:
-	$(SWIFT) run axon daemon restart
+	$(SWIFT) run axon-lifecycle daemon restart
 
 shutdown:
-	$(SWIFT) run axon shutdown
+	$(AXON) shutdown
 
 status:
-	$(SWIFT) run axon status
+	$(AXON) status
 
 logs:
 	tail -f $(HOME)/Library/Logs/Axon/daemon.out.log $(HOME)/Library/Logs/Axon/daemon.err.log
 
 codex-mcp-config:
 	@printf '%s\n' '[mcp_servers.axon]'
-	@printf '%s\n' 'command = "$(CURDIR)/.build/debug/axon"'
+	@printf '%s\n' 'command = "$(CURDIR)/dist/Axon.app/Contents/Resources/bin/axon"'
 	@printf '%s\n' 'args = ["mcp"]'
 
 check-local: build install-daemon status
