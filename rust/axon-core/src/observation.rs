@@ -92,8 +92,25 @@ fn redact_recursive(
     }
 }
 
+/// The subrole a Windows backend gives an element whose UI Automation `IsPassword` property is set.
+pub const UIA_PASSWORD_SUBROLE: &str = "IsPassword";
+
+/// The subrole a Linux backend gives an element whose AT-SPI role is `PASSWORD_TEXT`, whatever role
+/// name its toolkit publishes.
+pub const ATSPI_PASSWORD_SUBROLE: &str = "password text";
+
+/// Whether a role or subrole is the platform's own mark for a password field. macOS reports
+/// `AXSecureTextField` as the subrole of an ordinary `AXTextField`.
+fn marks_secure_field(role: &str) -> bool {
+    role == UIA_PASSWORD_SUBROLE
+        || role == ATSPI_PASSWORD_SUBROLE
+        || role.to_ascii_lowercase().contains("secure")
+}
+
 #[derive(Clone, Debug, Default)]
 struct DeterministicRedactionContext {
+    /// Whether this element, or one it sits inside, is a password field.
+    secure_field: bool,
     role: Option<String>,
     title: Option<String>,
     label: Option<String>,
@@ -108,6 +125,13 @@ impl DeterministicRedactionContext {
             object.get(key).and_then(Value::as_str).map(str::to_owned)
         }
         Self {
+            secure_field: inherited.secure_field
+                || ["role", "subrole"].into_iter().any(|key| {
+                    object
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(marks_secure_field)
+                }),
             role: string(object, "role").or_else(|| inherited.role.clone()),
             title: string(object, "title").or_else(|| inherited.title.clone()),
             label: string(object, "label").or_else(|| inherited.label.clone()),
@@ -123,10 +147,7 @@ fn deterministic_tag(
     value: &str,
     context: &DeterministicRedactionContext,
 ) -> Option<&'static str> {
-    let secret_role = field == "value"
-        && context.role.as_deref().is_some_and(|role| {
-            role == "AXSecureTextField" || role.to_ascii_lowercase().contains("secure")
-        });
+    let secret_role = field == "value" && context.secure_field;
     let secret_label = field == "value"
         && [
             context.title.as_deref(),
@@ -1429,6 +1450,77 @@ pub(crate) mod since_tests {
             assert_eq!(answer["note"], note);
             assert_eq!(answer["since"], token.as_str());
             assert_eq!(answer["observation"], look);
+        }
+    }
+
+    #[test]
+    fn a_password_field_is_withheld_by_the_mark_each_platform_reports() {
+        let template = snapshot().app.windows[0].root.clone();
+        let options = LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        };
+        for (role, subrole) in [
+            ("AXTextField", "AXSecureTextField"),
+            ("Edit", UIA_PASSWORD_SUBROLE),
+            ("text box", ATSPI_PASSWORD_SUBROLE),
+        ] {
+            let field = |title: &str, subrole: Option<&str>, value: &str| Node {
+                role: role.into(),
+                subrole: subrole.map(Into::into),
+                title: Some(title.into()),
+                value: Some(value.into()),
+                ..template.clone()
+            };
+            let mut password = field("Entry", Some(subrole), "swordfish");
+            password.children = vec![Node {
+                role: "text".into(),
+                title: None,
+                value: Some("swordfish".into()),
+                ..template.clone()
+            }];
+            let fields = vec![password, field("Control", None, "Paris")];
+            let mut observed = snapshot();
+            observed.app.windows[0].root.children = fields.clone();
+
+            let look = format_snapshot(&observed, &options);
+            let page = format_child_page(
+                &crate::ChildPageCapture {
+                    snapshot: observed.id.clone(),
+                    parent: template.clone(),
+                    offset: 0,
+                    limit: 2,
+                    total: Some(2),
+                    children: fields,
+                },
+                &WireElementTarget {
+                    app: "Fixture".into(),
+                    name: "main".into(),
+                },
+                &observed,
+                &options,
+            );
+            let since = serde_json::to_value(look_since_response(
+                &observed,
+                SinceToken::new("fixture.app", &observed.id, 2),
+                None,
+            ))
+            .unwrap();
+            for (answer, elements) in [
+                (&look, &look["app"]["windows"][0]["root"]["children"]),
+                (&page, &page["children"]),
+                (
+                    &since,
+                    &since["observation"]["app"]["windows"][0]["root"]["children"],
+                ),
+            ] {
+                assert_eq!(elements[0]["value"], "<redacted: auth-credential>");
+                assert_eq!(elements[0]["subrole"], subrole);
+                assert_eq!(elements[1]["value"], "Paris");
+                assert!(!answer.to_string().contains("swordfish"), "{answer}");
+            }
         }
     }
 

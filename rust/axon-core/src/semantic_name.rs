@@ -1483,6 +1483,28 @@ mod tests {
     }
 
     #[test]
+    fn a_password_field_is_named_by_its_label_or_else_its_role() {
+        for (role, subrole, unlabelled) in [
+            ("AXTextField", "AXSecureTextField", "main/axtextfield"),
+            ("Edit", crate::UIA_PASSWORD_SUBROLE, "main/edit"),
+            ("text box", crate::ATSPI_PASSWORD_SUBROLE, "main/text-box"),
+        ] {
+            for secret in ["swordfish", "marlin"] {
+                let password = Node {
+                    subrole: Some(subrole.into()),
+                    ..text(role, secret)
+                };
+                let labelled = Node {
+                    label: Some("Entry".into()),
+                    ..password.clone()
+                };
+                assert_names(vec![password], &[unlabelled], &[secret]);
+                assert_names(vec![labelled], &["main/entry"], &[secret]);
+            }
+        }
+    }
+
+    #[test]
     fn withheld_titles_labels_descriptions_and_identifiers_never_name_an_element() {
         let email = "ada@example.com";
         let labelled = Node {

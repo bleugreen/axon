@@ -8,7 +8,7 @@ use crate::{
     x11::{X11Session, coordinate},
 };
 use atspi::{
-    CoordType, ObjectRefOwned, State,
+    CoordType, ObjectRefOwned, Role, State,
     proxy::{
         accessible::{AccessibleProxy, ObjectRefExt},
         bus::BusProxy,
@@ -22,9 +22,9 @@ use atspi::{
     },
 };
 use axon_core::{
-    AppQuery, Application, BackendError, Capability, CapabilityInfo, CaptureBounds,
-    ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation, PlatformBackend, Rect,
-    Screenshot, Snapshot, SnapshotHandle, Window, reason,
+    ATSPI_PASSWORD_SUBROLE, AppQuery, Application, BackendError, Capability, CapabilityInfo,
+    CaptureBounds, ChildPageCapture, ChildPageRequest, KeyboardIntent, Node, Observation,
+    PlatformBackend, Rect, Screenshot, Snapshot, SnapshotHandle, Window, reason,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -1625,7 +1625,23 @@ impl Actor {
                 object.as_accessible_proxy(&self.connection),
             )
             .await?;
-            let role = timeout("role", proxy.get_role_name()).await?;
+            // Asked together because each is a round trip, and one more in sequence for every element
+            // slows a browser capture by over 10%.
+            let (role, number, state) = tokio::join!(
+                timeout("role", proxy.get_role_name()),
+                timeout("role number", proxy.get_role()),
+                timeout("state", proxy.get_state()),
+            );
+            let role = role?;
+            let state = state.ok();
+            // GTK 4 names a password entry "text box" and Qt 6 names it "text", as they do an
+            // ordinary one; only the role number tells them apart. A text entry that does not
+            // answer is taken for a password.
+            let password = role == ATSPI_PASSWORD_SUBROLE
+                || number.map_or(
+                    matches!(role.as_str(), "entry" | "text" | "text box"),
+                    |number| number == Role::PasswordText,
+                );
             let name = timeout("name", proxy.name())
                 .await
                 .ok()
@@ -1634,7 +1650,6 @@ impl Actor {
                 .await
                 .ok()
                 .filter(|s| !s.is_empty());
-            let state = timeout("state", proxy.get_state()).await.ok();
             let proxies = timeout("interfaces", proxy.proxies()).await.ok();
             let actions = if let Some(p) = &proxies {
                 match timeout("action interface", p.action()).await {
@@ -1705,7 +1720,7 @@ impl Actor {
             }
             Ok(Node {
                 role,
-                subrole: None,
+                subrole: password.then(|| ATSPI_PASSWORD_SUBROLE.to_owned()),
                 // AT-SPI publishes one name where this project has both a title and a label.
                 name: name.clone(),
                 title: None,

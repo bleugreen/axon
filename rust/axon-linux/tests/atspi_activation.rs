@@ -28,7 +28,8 @@
 
 use atspi::{ObjectRef, ObjectRefOwned};
 use axon_core::{
-    AppQuery, JsonRpcId, JsonRpcRequest, JsonRpcResponse, Node, PlatformBackend, Snapshot, reason,
+    ATSPI_PASSWORD_SUBROLE, AppQuery, JsonRpcId, JsonRpcRequest, JsonRpcResponse,
+    LookDisplayOptions, LookFormat, Node, PlatformBackend, Snapshot, format_snapshot, reason,
 };
 use axon_linux::lifecycle::{SessionEnvironment, daemon_report};
 use axon_linux::{ACTIVATION_TIMEOUT, CHILD_NOT_PUBLISHED, LinuxBackend, Router};
@@ -97,6 +98,79 @@ const ACTIVATION: &str = "a_withholding_provider_is_woken_at_its_root_waited_for
 const ACCESSIBILITY: &str = "a_session_that_switches_accessibility_off_reports_it_in_health";
 const OCR: &str = "look_ocr_coordinates_and_screenshot_text_click_cross_the_real_linux_route";
 const NO_OCR: &str = "missing_tesseract_preserves_semantics_and_reports_remediation";
+const PASSWORDS: &str = "a_password_entry_is_marked_by_its_role_number_and_withheld";
+
+/// A fourth application, whose window holds text entries, most of them as a toolkit was measured to
+/// publish them: object path, role name, role number, accessible name and text.
+const ENTRIES: &str = "Holds Text Entries";
+const ENTRY_OBJECTS: [(&str, &str, u32, &str, &str); 8] = [
+    // GTK 3 and Chromium
+    (
+        "/org/a11y/atspi/accessible/10",
+        "password text",
+        40,
+        "Entry",
+        "swordfish",
+    ),
+    // GTK 4
+    (
+        "/org/a11y/atspi/accessible/11",
+        "text box",
+        40,
+        "Entry",
+        "swordfish",
+    ),
+    // Qt 6
+    (
+        "/org/a11y/atspi/accessible/12",
+        "text",
+        40,
+        "Entry",
+        "swordfish",
+    ),
+    // Ordinary entries in GTK 4 and in Chromium
+    (
+        "/org/a11y/atspi/accessible/13",
+        "text box",
+        61,
+        "Control",
+        "Paris",
+    ),
+    (
+        "/org/a11y/atspi/accessible/14",
+        "entry",
+        79,
+        "Control",
+        "Paris",
+    ),
+    // No measured toolkit: a password and an ordinary field under a role name of the provider's own
+    (
+        "/org/a11y/atspi/accessible/15",
+        "edit field",
+        40,
+        "Entry",
+        "swordfish",
+    ),
+    (
+        "/org/a11y/atspi/accessible/16",
+        "edit field",
+        61,
+        "Control",
+        "Paris",
+    ),
+    // A password whose text also stands for a child, which AT-SPI writes as U+FFFC
+    (
+        "/org/a11y/atspi/accessible/17",
+        "edit field",
+        40,
+        "Entry",
+        "swordfish\u{fffc}",
+    ),
+];
+/// The last child of that window: a password field with no text, holding an ordinary element that
+/// has it.
+const PASSWORD_PARENT: &str = "/org/a11y/atspi/accessible/18";
+const PASSWORD_CHILD: &str = "/org/a11y/atspi/accessible/19";
 
 const WINDOW_NAME: &str = "Withholding Window";
 const INNER_NAME: &str = "Tool Bar";
@@ -617,6 +691,63 @@ fn a_session_that_switches_accessibility_off_reports_it_in_health() {
     leave_proof_of_the_inner_run();
 }
 
+/// Only a bus shows that the mark is read from the role number: the names GTK 4 and Qt 6 publish for
+/// a password entry are the ones they publish for any other.
+#[test]
+#[ignore = "requires dbus-daemon; run with `cargo test -p axon-linux -- --ignored`"]
+fn a_password_entry_is_marked_by_its_role_number_and_withheld() {
+    if std::env::var_os(INNER_RUN).is_none() {
+        return supervise_an_inner_run(PASSWORDS);
+    }
+
+    let _desktop = Desktop::start();
+    let mut backend =
+        LinuxBackend::start().expect("the backend reaches the fake accessibility bus");
+    let snapshot = capture(&mut backend, ENTRIES);
+    let entries = &only_child(&snapshot, "the application").children;
+    assert_eq!(entries.len(), ENTRY_OBJECTS.len() + 1);
+    let parent = &entries[ENTRY_OBJECTS.len()];
+    assert_eq!(parent.subrole.as_deref(), Some(ATSPI_PASSWORD_SUBROLE));
+    assert_eq!(parent.value, None);
+    assert_eq!(parent.children[0].subrole, None);
+    assert_eq!(parent.children[0].value.as_deref(), Some("swordfish"));
+    for (entry, (_, role, number, _, text)) in entries.iter().zip(ENTRY_OBJECTS) {
+        assert_eq!(entry.role, role, "the published role name is kept");
+        assert_eq!(entry.value.as_deref(), Some(text));
+        assert_eq!(
+            entry.subrole.as_deref(),
+            (number == 40).then_some(ATSPI_PASSWORD_SUBROLE),
+            "{role} {number}"
+        );
+    }
+
+    let look = format_snapshot(
+        &snapshot,
+        &LookDisplayOptions {
+            depth: None,
+            tree: true,
+            frames: false,
+            format: LookFormat::Observation,
+        },
+    );
+    assert!(!look.to_string().contains("swordfish"), "{look}");
+    let shown = &look["app"]["windows"][0]["root"]["children"][0]["children"];
+    for (index, (_, _, number, _, text)) in ENTRY_OBJECTS.into_iter().enumerate() {
+        let expected = if number == 40 {
+            "<redacted: auth-credential>"
+        } else {
+            text
+        };
+        assert_eq!(shown[index]["value"], expected);
+    }
+    assert_eq!(
+        shown[ENTRY_OBJECTS.len()]["children"][0]["value"],
+        "<redacted: auth-credential>"
+    );
+
+    leave_proof_of_the_inner_run();
+}
+
 /// The session environment a graphical Wayland desktop presents, with this test's own private bus
 /// as the session bus. Built rather than read from the environment, so that whatever desktop state
 /// the host running this test happens to have cannot decide what the health document says.
@@ -733,6 +864,8 @@ enum Withholds {
     /// One level below where the wait condition looks. The walk must still report it, and the
     /// capture must not wait for it.
     BelowWindow,
+    /// Nowhere: a window that publishes every entry in `ENTRY_OBJECTS` from the start.
+    Nothing,
 }
 
 /// One fake application's state, shared by every object it serves.
@@ -791,8 +924,22 @@ struct Accessible {
     provider: Arc<Provider>,
     path: &'static str,
     role: &'static str,
+    /// The role number. Zero, AT-SPI's invalid role, where only the role name matters to a test.
+    number: u32,
+    /// Whether the same path also serves `EntryText`.
+    has_text: bool,
     name: String,
     children: Children,
+}
+
+/// The text of one entry.
+struct EntryText(&'static str);
+
+#[interface(name = "org.a11y.atspi.Text")]
+impl EntryText {
+    fn get_text(&self, _start: i32, _end: i32) -> String {
+        self.0.to_owned()
+    }
 }
 
 #[interface(name = "org.a11y.atspi.Accessible")]
@@ -816,10 +963,18 @@ impl Accessible {
         self.role.to_owned()
     }
 
-    /// Only `Accessible`, so the walk's optional interfaces are all absent and every node in this
-    /// desktop is exactly what the tree says it is.
+    fn get_role(&self) -> u32 {
+        self.number
+    }
+
+    /// Only `Accessible`, and `Text` where it is served, so the walk's other optional interfaces are absent
+    /// and every node in this desktop is exactly what the tree says it is.
     fn get_interfaces(&self) -> Vec<String> {
-        vec!["org.a11y.atspi.Accessible".to_owned()]
+        let mut interfaces = vec!["org.a11y.atspi.Accessible".to_owned()];
+        if self.has_text {
+            interfaces.push("org.a11y.atspi.Text".to_owned());
+        }
+        interfaces
     }
 
     #[zbus(property)]
@@ -903,6 +1058,7 @@ impl Desktop {
                 ),
                 (DEEP, OnAttributes::NeverPublish, Withholds::BelowWindow),
                 (SILENT, OnAttributes::NeverPublish, Withholds::AtWindow),
+                (ENTRIES, OnAttributes::NeverPublish, Withholds::Nothing),
             ] {
                 let (connection, provider, root) =
                     application(&address, name, on_attributes, withholds).await;
@@ -1012,7 +1168,80 @@ async fn application(
                 Children::Always(vec![]),
             ),
         ],
+        Withholds::Nothing => vec![
+            (
+                ROOT,
+                "application",
+                name,
+                Children::Always(vec![reference(WINDOW)]),
+            ),
+            (
+                WINDOW,
+                "frame",
+                WINDOW_NAME,
+                Children::Always(
+                    ENTRY_OBJECTS
+                        .iter()
+                        .map(|entry| entry.0)
+                        .chain([PASSWORD_PARENT])
+                        .map(reference)
+                        .collect(),
+                ),
+            ),
+        ],
     };
+    if matches!(withholds, Withholds::Nothing) {
+        for (path, role, number, name, text) in ENTRY_OBJECTS {
+            let accessible = Accessible {
+                provider: provider.clone(),
+                path,
+                role,
+                number,
+                has_text: true,
+                name: name.to_owned(),
+                children: Children::Always(vec![]),
+            };
+            let server = connection.object_server();
+            server
+                .at(path, accessible)
+                .await
+                .expect("the entry registers");
+            server
+                .at(path, EntryText(text))
+                .await
+                .expect("the entry's text registers");
+        }
+        for (path, role, number, has_text, children) in [
+            (
+                PASSWORD_PARENT,
+                "edit field",
+                40,
+                false,
+                vec![reference(PASSWORD_CHILD)],
+            ),
+            (PASSWORD_CHILD, "static", 116, true, vec![]),
+        ] {
+            let accessible = Accessible {
+                provider: provider.clone(),
+                path,
+                role,
+                number,
+                has_text,
+                name: "Entry".to_owned(),
+                children: Children::Always(children),
+            };
+            connection
+                .object_server()
+                .at(path, accessible)
+                .await
+                .expect("the password field registers");
+        }
+        connection
+            .object_server()
+            .at(PASSWORD_CHILD, EntryText("swordfish"))
+            .await
+            .expect("the password field's text registers");
+    }
     for (path, role, name, children) in tree {
         connection
             .object_server()
@@ -1022,6 +1251,8 @@ async fn application(
                     provider: provider.clone(),
                     path,
                     role,
+                    number: 0,
+                    has_text: false,
                     name: name.to_owned(),
                     children,
                 },
@@ -1055,6 +1286,8 @@ async fn registry(
                 provider: Arc::new(Provider::new(OnAttributes::NeverPublish)),
                 path: ROOT,
                 role: "desktop frame",
+                number: 0,
+                has_text: false,
                 name: "main".to_owned(),
                 children: Children::Always(applications),
             },

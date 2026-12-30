@@ -85,9 +85,9 @@ as a credential, financial detail, or personal data with a marker such as
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
-The rule for secure fields recognizes them by role, and only macOS reports such a role.
-On Windows and Linux a password field is withheld only when its name, description, or
-identifier says what it is, or when its text matches a pattern.
+Axon withholds the value of any field that the app marks as a password, whatever the field is
+called. If an app hides the characters without marking the field, Axon withholds the value only when
+the field's name, description, or identifier says what it is, or when the text matches a pattern.
 
 ## Script repeatable work
 
@@ -187,8 +187,8 @@ their digits describe control state rather than financial data.
 A semantic name is never derived from text that `look` withholds. An element is named from
 the first of its title, label, value, description and identifier that is shown. When some of
 that text is withheld and none of the rest can name it, it is named by its role, such as
-`main/axsecuretextfield`. If the name is already in use, the element adds its identifier, its
-role or its position in the tree (`main/axsecuretextfield-1`, `main/axsecuretextfield-2`);
+`main/axtextfield`. If the name is already in use, the element adds its identifier, its
+role or its position in the tree (`main/axtextfield-1`, `main/axtextfield-2`);
 elements that had nothing withheld keep their names. A window called something like
 "Reset password" withholds the value of everything in it that has no title of its own, so
 many of its elements can be named this way.
