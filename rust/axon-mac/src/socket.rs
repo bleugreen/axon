@@ -680,7 +680,8 @@ mod tests {
 
     #[test]
     fn a_minimal_permit_call_prompts_and_answers() {
-        let (router, _receiver) = mpsc::channel();
+        let (router, receiver) = mpsc::channel();
+        drop(receiver);
         let response = mcp_response(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"permit","arguments":{}}}),
             |rpc| {
