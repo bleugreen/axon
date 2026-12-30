@@ -325,7 +325,7 @@ mod tests {
             ),
             (
                 "wait_for_value",
-                &["x", "--equals", "y"],
+                &[r#"{"app":"Notes","name":"x"}"#, "--equals", "y"],
                 "result",
                 json!({"wait": {"success": false, "status": "predicate_timeout"}}),
                 exit_code::UNSUCCESSFUL,
