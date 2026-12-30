@@ -10,9 +10,8 @@
 //! stay in every later release this version should be able to update to.
 
 use super::{
-    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file,
-    is_inside, is_version, resolved_executable, shell_quoted, signature, supervision::CLI,
-    version_of,
+    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file, is_inside,
+    is_version, resolved_executable, shell_quoted, signature, supervision::CLI, version_of,
 };
 use axon_cli::{Failure, report};
 use axon_core::exit_code;
@@ -257,9 +256,8 @@ impl Event {
 /// when the process ends, however it ends.
 fn lock(directory: &Path) -> Result<File, Failure> {
     let path = directory.join("update.lock");
-    let failed = |error: io::Error| {
-        Failure::failed(format!("could not lock {}: {error}", path.display()))
-    };
+    let failed =
+        |error: io::Error| Failure::failed(format!("could not lock {}: {error}", path.display()));
     fs::create_dir_all(directory).map_err(failed)?;
     let file = File::create(&path).map_err(failed)?;
     match file.try_lock() {
@@ -309,7 +307,11 @@ impl Updater<'_> {
         }
         let release = self.releases.latest()?;
         let version = release.version.clone();
-        if let Some(agreed) = request.version.as_ref().filter(|agreed| **agreed != version) {
+        if let Some(agreed) = request
+            .version
+            .as_ref()
+            .filter(|agreed| **agreed != version)
+        {
             return Err(Failure::failed(format!(
                 "The latest release is now {version}, not {agreed}. Nothing was installed; check for \
                  updates again."
@@ -349,12 +351,13 @@ impl Updater<'_> {
             .tempdir()
             .map_err(|error| Failure::failed(format!("could not make a folder: {error}")))?;
         let downloaded = work.path().join("Axon.zip");
-        self.releases.download(archive, &downloaded, &mut |fraction| {
-            emit(Event::Downloading {
-                version: version.clone(),
-                fraction,
-            })
-        })?;
+        self.releases
+            .download(archive, &downloaded, &mut |fraction| {
+                emit(Event::Downloading {
+                    version: version.clone(),
+                    fraction,
+                })
+            })?;
         let expected = checksum_in(&self.releases.fetch(checksum)?)?;
         let actual = sha256(&downloaded)?;
         if actual != expected {
@@ -397,9 +400,8 @@ impl Updater<'_> {
     }
 
     fn place(&self, bundle: &Path, version: &str) -> Result<PathBuf, Failure> {
-        let failed = |error: io::Error| {
-            Failure::failed(format!("The update could not be placed: {error}"))
-        };
+        let failed =
+            |error: io::Error| Failure::failed(format!("The update could not be placed: {error}"));
         let root = self.versioned_root();
         let name = self.app.file_name().unwrap_or(OsStr::new("Axon.app"));
         let parent = root.or(self.app.parent()).unwrap_or(Path::new("/"));
@@ -623,14 +625,26 @@ impl Releases {
             "=https"
         };
         let mut curl = Command::new("/usr/bin/curl");
-        curl.args(["--disable", "--fail", "--location", "--silent", "--show-error"])
-            .args(["--globoff", "--proto", protocols, "--proto-redir", protocols])
-            .args(["--connect-timeout", "30"])
-            .args(["--speed-limit", "1", "--speed-time", "60"])
-            .args(["--max-time", &longest.as_secs().to_string()])
-            .args(["--user-agent", &format!("Axon/{VERSION}")])
-            .args(["--header", "Cache-Control: no-cache"])
-            .stdin(Stdio::null());
+        curl.args([
+            "--disable",
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+        ])
+        .args([
+            "--globoff",
+            "--proto",
+            protocols,
+            "--proto-redir",
+            protocols,
+        ])
+        .args(["--connect-timeout", "30"])
+        .args(["--speed-limit", "1", "--speed-time", "60"])
+        .args(["--max-time", &longest.as_secs().to_string()])
+        .args(["--user-agent", &format!("Axon/{VERSION}")])
+        .args(["--header", "Cache-Control: no-cache"])
+        .stdin(Stdio::null());
         if !self.overridden
             && let Some(proxy) = system_proxy()
         {
@@ -821,7 +835,8 @@ pub(super) fn tool(program: &Path, arguments: &[&OsStr]) -> Result<(), Failure> 
     if output.status.success() {
         return Ok(());
     }
-    let text = [output.stdout, output.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
+    let text =
+        [output.stdout, output.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
     Err(failed(format!(
         "{}: {}",
         output.status,
@@ -1078,11 +1093,7 @@ pub(super) mod tests {
         }
     }
 
-    fn install(
-        updater: &Updater,
-        request: &Request,
-        current: &str,
-    ) -> Result<Vec<Event>, Failure> {
+    fn install(updater: &Updater, request: &Request, current: &str) -> Result<Vec<Event>, Failure> {
         let mut events = Vec::new();
         let last = updater.install(request, current, &mut |event| {
             events.push(event);

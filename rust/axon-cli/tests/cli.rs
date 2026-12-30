@@ -344,7 +344,8 @@ fn status_names_an_update_the_daemon_is_not_running_yet() {
         fs::write(install.join(".axon-install-complete"), version).unwrap();
         let info = install.join("Axon.app/Contents/Info.plist");
         let text = fs::read_to_string(&info).unwrap();
-        let version = format!("<key>CFBundleShortVersionString</key><string>{version}</string></dict>");
+        let version =
+            format!("<key>CFBundleShortVersionString</key><string>{version}</string></dict>");
         fs::write(&info, text.replace("</dict>", &version)).unwrap();
         cli
     });
@@ -363,12 +364,10 @@ fn status_names_an_update_the_daemon_is_not_running_yet() {
     };
     let waiting = status("0.4.2", true);
     assert!(waiting.contains("Not yet running:  0.4.3 at "), "{waiting}");
-    let command = format!(
-        "{} daemon install",
-        new.canonicalize().unwrap().display()
-    );
+    let command = format!("{} daemon install", new.canonicalize().unwrap().display());
     assert!(
-        waiting.contains(&command) || waiting.contains(&format!("{} daemon install", new.display())),
+        waiting.contains(&command)
+            || waiting.contains(&format!("{} daemon install", new.display())),
         "{waiting}"
     );
     assert!(!waiting.contains("safe to remove"), "{waiting}");

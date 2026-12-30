@@ -32,12 +32,7 @@ unsafe extern "C" {
         encoding: u32,
         external: u8,
     ) -> CFTypeRef;
-    fn CFStringGetCString(
-        value: CFTypeRef,
-        buffer: *mut c_char,
-        size: isize,
-        encoding: u32,
-    ) -> u8;
+    fn CFStringGetCString(value: CFTypeRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFURLCreateFromFileSystemRepresentation(
         allocator: CFTypeRef,
         path: *const u8,
