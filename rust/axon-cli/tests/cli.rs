@@ -1,0 +1,291 @@
+//! Runs the real `axon` against a fake daemon and inside a fake Axon.app.
+//!
+//! Nothing here runs `shutdown`, which acts on the launchd jobs of whoever runs the tests.
+#![cfg(target_os = "macos")]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::{fs::PermissionsExt, fs::symlink, net::UnixListener},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+};
+
+const AXON: &str = env!("CARGO_BIN_EXE_axon");
+const TARGET: &str = r#"{"app":"Notes","name":"main/submit"}"#;
+
+fn temporary() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("axon")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+fn axon(program: impl AsRef<Path>, root: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(program.as_ref());
+    command
+        .args(arguments)
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", "/usr/bin:/bin")
+        .env("AXON_SOCKET_PATH", root.join("d.sock"));
+    command
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// Runs `axon` against a daemon that gives one answer. Returns the request it read and the output.
+fn against(arguments: &[&str], answer: &str) -> (Value, Output) {
+    let root = temporary();
+    let listener = UnixListener::bind(root.path().join("d.sock")).unwrap();
+    let answer = answer.to_owned();
+    let daemon = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        stream.write_all(answer.as_bytes()).unwrap();
+        serde_json::from_str(&line).unwrap()
+    });
+    let output = axon(AXON, root.path(), arguments).output().unwrap();
+    (daemon.join().unwrap(), output)
+}
+
+#[test]
+fn every_forwarder_sends_its_method_and_prints_the_answer() {
+    let answer = json!({"jsonrpc": "2.0", "id": "x", "result": {"path": "menu/file/new"}});
+    for (arguments, params) in [
+        (
+            &["find", "Notes", r#"{"role":"AXButton"}"#][..],
+            json!({"app": "Notes", "locator": {"role": "AXButton"}}),
+        ),
+        (
+            &["wait_for_stability", "Notes"],
+            json!({"app": "Notes"}),
+        ),
+        (
+            &["wait_for_value", TARGET, "--equals", "done"],
+            json!({"target": {"app": "Notes", "name": "main/submit"}, "equals": "done"}),
+        ),
+        (
+            &["click", TARGET],
+            json!({"target": {"app": "Notes", "name": "main/submit"}}),
+        ),
+        (
+            &["invoke", TARGET, "AXPress"],
+            json!({"target": {"app": "Notes", "name": "main/submit"}, "name": "AXPress"}),
+        ),
+        (
+            &["type", TARGET, "a", "b"],
+            json!({"target": {"app": "Notes", "name": "main/submit"}, "value": "a b"}),
+        ),
+        (&["keyboard", "--key", "Return"], json!({"key": "Return"})),
+        (&["scroll", "--dy", "-40"], json!({"deltaY": -40.0})),
+        (&["drag", "a", "b"], json!({"from": "a", "to": "b"})),
+        (&["permit"], Value::Null),
+    ] {
+        let (request, output) = against(arguments, &format!("{answer}\n"));
+        assert_eq!(request["method"], arguments[0]);
+        assert_eq!(request["params"], params, "{arguments:?}");
+        assert!(output.status.success(), "{arguments:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            answer
+        );
+    }
+}
+
+#[test]
+fn a_daemon_error_fails_look_and_is_printed_by_the_rest() {
+    let answer = "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"error\":{\"code\":-1,\"message\":\"no such app\"}}\n";
+    let (_, look) = against(&["look", "Nope"], answer);
+    assert_eq!(look.status.code(), Some(1));
+    assert_eq!(text(&look.stderr), "axon: no such app\n");
+    assert!(look.stdout.is_empty());
+
+    let (_, click) = against(&["click", TARGET], answer);
+    assert_eq!(click.status.code(), Some(0));
+    assert!(text(&click.stdout).contains("no such app"));
+}
+
+#[test]
+fn usage_and_transport_failures_have_their_own_exit_codes() {
+    let root = temporary();
+    for (arguments, code, message) in [
+        (&["click"][..], 2, "axon: click requires a target"),
+        (
+            &["refresh-secrets"],
+            2,
+            "axon: unknown command: refresh-secrets",
+        ),
+        (
+            &["status", "--yaml"],
+            2,
+            "axon: unexpected status argument: --yaml",
+        ),
+        (&["look"], 1, "axon: connect failed: "),
+    ] {
+        let output = axon(AXON, root.path(), arguments).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
+        let stderr = text(&output.stderr);
+        assert!(stderr.starts_with(message), "{stderr}");
+        assert!(output.stdout.is_empty());
+    }
+    let (_, closed) = against(&["look"], "");
+    assert_eq!(closed.status.code(), Some(1));
+    assert!(text(&closed.stderr).contains("closed the connection"));
+}
+
+#[test]
+fn status_and_doctor_describe_a_machine_without_a_daemon() {
+    let root = temporary();
+    let status = axon(AXON, root.path(), &["status", "--json"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let document: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(document["schemaVersion"], "health-v1");
+    assert_eq!(document["daemon"]["reason"], "daemon-not-running");
+    assert_eq!(document["registration"]["registered"], false);
+    assert_eq!(
+        document["registration"]["jobs"].as_array().unwrap().len(),
+        2
+    );
+
+    let doctor = axon(AXON, root.path(), &["doctor"]).output().unwrap();
+    assert_eq!(doctor.status.code(), Some(1));
+    assert_eq!(
+        text(&doctor.stdout),
+        "Daemon: not running (daemon-not-running)\n"
+    );
+}
+
+#[test]
+fn a_reader_that_leaves_early_ends_the_command_quietly() {
+    let root = temporary();
+    let mut child = axon(AXON, root.path(), &["help"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(text(&output.stderr), "");
+}
+
+/// An Axon.app whose main executable and helper report how they were run, with the real CLI in it.
+fn fake_app(root: &Path, identifier: &str) -> PathBuf {
+    let app = root.join("Axon.app");
+    for directory in ["MacOS", "Resources/bin", "Resources/libexec"] {
+        fs::create_dir_all(app.join("Contents").join(directory)).unwrap();
+    }
+    fs::write(
+        app.join("Contents/Info.plist"),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{identifier}</string>\
+             <key>CFBundleExecutable</key><string>Axon</string></dict></plist>"
+        ),
+    )
+    .unwrap();
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$$\" \"$*\" \"$AXON_SOCKET_PATH\"\ncat\nexit 7\n";
+    for program in ["MacOS/Axon", "Resources/libexec/axon-lifecycle"] {
+        let path = app.join("Contents").join(program);
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cli = app.join("Contents/Resources/bin/axon");
+    fs::copy(AXON, &cli).unwrap();
+    cli
+}
+
+/// The CLI by its own path, through a link, and through a link to a link, as `~/.local/bin/axon` and
+/// Homebrew's link reach it.
+fn ways_to_run(root: &Path, cli: &Path) -> Vec<PathBuf> {
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(cli, bin.join("axon")).unwrap();
+    symlink("axon", bin.join("axon-again")).unwrap();
+    vec![cli.into(), bin.join("axon"), bin.join("axon-again")]
+}
+
+/// Asserts that running `arguments` became `program`: same pid, arguments, environment, stdin and
+/// exit status.
+#[track_caller]
+fn becomes(cli: &Path, root: &Path, arguments: &[&str], program: &Path) {
+    let mut child = axon(cli, root, arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    child.stdin.take().unwrap().write_all(b"input\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        text(&output.stdout),
+        format!(
+            "{}\n{pid}\n{}\n{}\ninput\n",
+            program.canonicalize().unwrap().display(),
+            arguments.join(" "),
+            root.join("d.sock").display(),
+        ),
+        "{} {arguments:?}",
+        cli.display()
+    );
+    assert_eq!(output.status.code(), Some(7));
+}
+
+#[test]
+fn lifecycle_verbs_become_the_helper_through_any_link() {
+    let root = temporary();
+    let cli = fake_app(root.path(), "com.bleugreen.axon");
+    let helper = root
+        .path()
+        .join("Axon.app/Contents/Resources/libexec/axon-lifecycle");
+    for way in ways_to_run(root.path(), &cli) {
+        for arguments in [
+            &[][..],
+            &["start"],
+            &["setup"],
+            &["bootstrap"],
+            &["daemon", "install"],
+        ] {
+            becomes(&way, root.path(), arguments, &helper);
+        }
+    }
+}
+
+#[test]
+fn mcp_becomes_the_daemons_facade_through_any_link() {
+    let root = temporary();
+    let cli = fake_app(root.path(), "com.bleugreen.axon");
+    let main = root.path().join("Axon.app/Contents/MacOS/Axon");
+    for way in ways_to_run(root.path(), &cli) {
+        becomes(&way, root.path(), &["mcp", "--extra"], &main);
+    }
+}
+
+#[test]
+fn mcp_refuses_another_apps_bundle_and_no_bundle() {
+    let root = temporary();
+    let foreign = fake_app(root.path(), "com.example.other");
+    let loose = root.path().join("axon");
+    fs::copy(AXON, &loose).unwrap();
+    for cli in [foreign, loose.clone()] {
+        let output = axon(&cli, root.path(), &["mcp"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(text(&output.stderr).contains("not inside Axon.app"));
+    }
+    let output = axon(&loose, root.path(), &["daemon", "install"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("runs from inside Axon.app"));
+}
