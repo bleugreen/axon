@@ -3801,9 +3801,16 @@ mod tests {
         impl ReadableStateProvider for NativeFake {
             fn readable_state(
                 &self,
-                _: &SnapshotHandle,
+                handle: &SnapshotHandle,
             ) -> Result<Map<String, Value>, axon_core::BackendError> {
-                unreachable!()
+                let capture = self.last_capture.as_ref().expect("a captured element");
+                let node = capture
+                    .node(capture.index_for_handle(handle).expect("a fresh handle"))
+                    .unwrap();
+                Ok([("title", &node.title), ("value", &node.value)]
+                    .into_iter()
+                    .filter_map(|(field, text)| Some((field.into(), json!(text.as_ref()?))))
+                    .collect())
             }
         }
         impl NativeInput for NativeFake {
