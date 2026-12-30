@@ -54,13 +54,24 @@ def one_of_each(app, now):
             and now["daemons"] == [str(b.main_of(app))] and len(now["menus"]) == 1 and now["menus"][0].startswith(f"{app}/"))
 
 
+wait_for_a_person = b.settle_dialogs
+
+
+def no_dialog(step):
+    """A dialog seen is a failure, whether or not someone then answers it. Called at the end of every serving()."""
+    dialogs = b.alerts()
+    if not b.verdict(f"{step}-no-dialog", not any(dialogs.values()), dialogs=dialogs):
+        wait_for_a_person(step)
+
+
+b.settle_dialogs = no_dialog
+
+
 def settled(app, expected_main, step, before, name):
-    """Serving with its grants, one of everything, no dialog, and the same privacy rows as at the start."""
+    """Serving with its grants, no dialog, one of everything, and the same privacy rows as at the start."""
     b.serving(app, expected_main, f"{step}-serving")
     now = state()
     b.verdict(f"{step}-one-of-each", one_of_each(app, now), **now)
-    dialogs = b.alerts()
-    b.verdict(f"{step}-no-dialog", not any(dialogs.values()), dialogs=dialogs)
     earlier.grants(f"{step}-grants-unchanged", before, b.tcc(name))
 
 
@@ -172,15 +183,20 @@ def update(files, facts, app, original, link):
     code, out = b.sh(files / "update-bench", "install", facts["zip"], facts["version"], facts["app"], b.SOCK)
     if not b.verdict("1-installer-accepted", code == 0, output=out.splitlines()):
         return False
-    sightings, end, plist = [], time.time() + 60, plist_of(b.UPDATER)
+    # The menu this install starts clears the finished job, so launchd's record of how it ended has to be caught
+    # while it is there. A run that misses it proves nothing about the exit, and fails.
+    sightings, finished, end, plist = [], None, time.time() + 60, plist_of(b.UPDATER)
     while time.time() < end:
-        seen = earlier.updater_seen()
+        job = b.job(b.UPDATER)
+        if job.get("last exit code", "").split(":")[0].isdigit() and not job.get("pid"):
+            finished = job
+        seen = earlier.updater_seen() if job.get("pid") else None
         if seen and seen not in sightings:
             sightings.append(seen)
-        if not seen and not plist.exists() and b.job(b.MENU).get("pid") not in (None, before[b.MENU]) and b.answering():
+        if not job.get("pid") and (finished or not job) and not plist.exists() and b.job(b.MENU).get("pid") not in (
+                None, before[b.MENU]) and b.answering():
             break
-        time.sleep(0.02)
-    finished = b.job(b.UPDATER)
+        time.sleep(0.005)
     with log.open("rb") as stream:
         stream.seek(logged)
         printed = stream.read().decode(errors="replace").splitlines()
@@ -188,9 +204,8 @@ def update(files, facts, app, original, link):
     ran = [s for s in sightings if s["process"].split(None, 2)[2:] == [f"{cli} daemon install"]]
     b.verdict("1-launchd-ran-the-rust-install", bool(ran) and all(
         s["launchdProgram"] == cli and s["process"].split()[:2] == [s["launchdPid"], "1"] for s in ran)
-        # Gone altogether if the new menu started late enough to clear it.
-        and finished.get("last exit code", "0") == "0" and not plist.exists() and any(l.startswith("daemon ready (pid ") for l in printed),
-        sightings=sightings, jobAfterwards=finished, plistLeft=plist.exists(), log=printed)
+        and finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1" and not plist.exists() and any(l.startswith("daemon ready (pid ") for l in printed),
+        sightings=sightings, jobAsItEnded=finished, plistLeft=plist.exists(), log=printed)
     now = plists()
     old, new = str(facts["app"]), str(app)
     b.verdict("1-only-the-path-changed", all(now[label] == original[label].replace(old, new) != original[label] for label in JOBS), plists=now)
@@ -267,11 +282,12 @@ def roll_back(facts):
 
 
 def privacy_log(start, end):
-    """No request macOS logged may name the command line, whether launchd, the menu or this script ran it."""
+    """From before the update to after the rollback, no request macOS logged may name either version's command line,
+    whether launchd, the menu, the installer or this script ran it."""
     b.read_log("candidate", start, end)
     lines = (BENCH / "private/tcc-log-candidate.ndjson").read_text().splitlines()
     naming = [line for line in lines if "Resources/bin/axon" in line]
-    b.verdict("2-no-privacy-request-names-the-cli", any("com.bleugreen.axon" in line for line in lines) and not naming,
+    b.verdict("4-no-privacy-request-names-the-cli", any("com.bleugreen.axon" in line for line in lines) and not naming,
               lines=len(lines), naming=[line[:600] for line in naming[:5]])
 
 
@@ -296,14 +312,14 @@ def main(mode, files):
             menu_says_where_the_login_item_points(facts["version"])
             uninstall_and_install(app)
             settled(app, facts["main"], "2", before, "tcc-reinstalled")
-            time.sleep(3)
-            privacy_log(start, time.strftime("%Y-%m-%d %H:%M:%S"))
             with menu_log.open("rb") as stream:
                 stream.seek(logged)
                 complaints = [l for l in stream.read().decode(errors="replace").splitlines() if "registration" in l]
             b.verdict("2-menu-could-always-ask", not complaints, complaints=complaints)
             roll_back(facts)
             settled(facts["app"], b.PUBLISHED_MAIN, "3", before, "tcc-rolled-back")
+            time.sleep(3)
+            privacy_log(start, time.strftime("%Y-%m-%d %H:%M:%S"))
     except Exception as e:
         b.verdict("run-error", False, error=repr(e))
     finally:

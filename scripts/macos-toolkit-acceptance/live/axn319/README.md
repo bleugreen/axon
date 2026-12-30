@@ -34,20 +34,23 @@ as it will for users, and the install has something to prune.
 | --- | --- |
 | 0 | Is this Mac as expected, does 0.4.1's own installer accept the archive, and is the backup identical? |
 | 1 | Did launchd run the Rust install, once, to success? Are the daemon and menu each registered once from the 0.4.2 folder, by plists that differ from 0.4.1's only in that path? Is 0.4.1 kept and an older version pruned? Does the menu warn about a login item that points elsewhere, and only then? |
-| 2 | Does uninstall leave nothing, and install bring back the same plists? Do restart, shutdown, start and bare `axon` work? Did any privacy request name the command line? |
+| 2 | Does uninstall leave nothing, and install bring back the same plists? Do restart, shutdown, start and bare `axon` work? |
 | 3 | Does the published `install.sh`, pinned to 0.4.1, leave the published bytes serving, with no 0.4.2 path in either plist? |
+| 4 | From before the update to after the rollback, did any privacy request macOS logged name the command line? |
 | 9 | Are the install folder, the link and both plists what they were before? |
 
 After steps 1, 2, 3 and 9: both permissions held, a window captured, one daemon and one menu, no dialog, and the
-same rows in the privacy database as at the start.
+same rows in the privacy database as at the start. A dialog that was seen fails the run even if someone closes it.
 
-## Three things that are easy to get wrong
+## Four things that are easy to get wrong
 
 - **The backup is the whole of `~/.local/lib/axon`.** An install keeps the two newest versions and deletes the
   rest, so saving only the 0.4.1 folder would lose whatever else was there. The bench adds a fake `0.0.1` so that
   there is always something to prune.
 - **The rollback runs without Homebrew on its `PATH`.** This Mac has a stale cask receipt, which makes
   `install.sh` stop and point at `brew upgrade`.
+- **The finished update job does not last.** The menu that the install starts clears it, so the bench polls for
+  launchd's record of its run count and exit code. If it misses that, step 1 fails: run it again.
 - **The restore uses neither installer.** It puts the saved plists back and loads them, so that restoring cannot
   prune or rewrite anything itself.
 
