@@ -1682,9 +1682,16 @@ reader and it stops, unless it is already placing the bundle.
 Whether a release can be trusted is decided only in that command. It anchors a downloaded bundle to the
 Team ID of the CLI itself and to the outer bundle's fixed identifier, `com.bleugreen.axon`
 (`rust/axon-cli/src/macos/signature.rs`), checks nested code, and asks Gatekeeper. It replaces the
-`Axon.app` around the CLI: in place with one atomic exchange, or, where `install.sh` made a version folder,
-as a new folder beside it (`rust/axon-cli/src/macos/update.rs`). One update runs at a time, held by a lock
-on `~/Library/Application Support/Axon/update.lock`. The
+`Axon.app` around the CLI in place with one atomic exchange, or, where that is in a version folder
+`install.sh` once made, puts the release at `~/Applications/Axon.app`
+(`rust/axon-cli/src/macos/placement.rs`). One update runs at a time, held by a lock
+on `~/Library/Application Support/Axon/update.lock`.
+
+Updaters up to 0.5.0 put this release in a version folder of its own, move `~/.local/bin/axon` into it,
+and only then start the finisher. So the finisher's `daemon install` does the moving: it copies the bundle
+to `~/Applications/Axon.app`, becomes that copy's `daemon install` with the same pid, and once the new
+daemon answers moves the link and removes the version folders (`rust/axon-cli/src/macos/supervision.rs`).
+It takes the same lock for the copy and for the cleanup. The
 generated Homebrew cask re-registers nothing on upgrade, so after either route the shell arms the
 same finisher.
 

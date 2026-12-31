@@ -28,21 +28,39 @@ irm https://axn.dev/install.ps1 | iex
 
 The installer registers a per-user Task Scheduler entry and both steady-state install and uninstall run without Administrator access. The archive contains the `axon-win.exe` command-line interface and its sibling `axon-win-daemon.exe`, which runs without opening a console window. Both executables must be present and validly signed before the installer changes the registration.
 
-The installers verify the release checksum, install into a permanent versioned directory, register the daemon from that immutable location, and put a stable CLI entry point on `PATH`. Linux maintains `~/.local/lib/axon/current`; Windows maintains `%LOCALAPPDATA%\Axon\current` and the stable command name `axon.exe`. Upgrades repoint these aliases, so external MCP configurations do not retain an older bridge. Pin a release with `AXON_VERSION=0.5.0` on macOS or Linux. In PowerShell, set `$env:AXON_VERSION = '0.5.0'` before running the installer.
+The installers verify the release checksum, install into a permanent place, register the daemon from there, and put a stable CLI entry point on `PATH`. On macOS that place is always `~/Applications/Axon.app`; see [Where Axon lives on macOS](#where-axon-lives-on-macos). Linux and Windows get a directory for each version. Linux maintains `~/.local/lib/axon/current`; Windows maintains `%LOCALAPPDATA%\Axon\current` and the stable command name `axon.exe`. Upgrades repoint these aliases, so external MCP configurations do not retain an older bridge. Pin a release with `AXON_VERSION=0.5.0` on macOS or Linux. In PowerShell, set `$env:AXON_VERSION = '0.5.0'` before running the installer.
 
 On macOS, `Axon.app` and the menu nested inside it are one versioned unit. If the nested menu is missing or mismatched, reinstall Axon rather than copying applications around by hand.
 
+### Where Axon lives on macOS
+
+`install.sh` keeps one Axon, at `~/Applications/Axon.app`, and every update replaces it there. It creates `~/Applications` if you have none, and it does not need an administrator. `~/.local/bin/axon` leads into the app.
+
+The place stays the same because macOS remembers which apps may capture the screen by where they are. When Axon first captures the screen from a new place, macOS asks whether it may "bypass the system private window picker". Axon keeps working while the alert is open. Choose **Allow** to close it. Updates in the same place do not ask again, though macOS asks once more after 30 days without a capture. On managed Macs, the device-management setting `forceBypassScreenCaptureAlert` (macOS 15.1 and later) turns the alert off.
+
+Releases up to 0.5.0 made a folder for each version under `~/.local/lib/axon`. The first update to a later release moves Axon out of there. It keeps your approvals, asks the question above one last time, and removes the old version folders once the new daemon answers. If an MCP client or script names a path in one of those folders, point it at `~/.local/bin/axon` instead, written out in full.
+
+The installer and the updater change nothing if something at `~/Applications/Axon.app` is not Axon, is a link, or cannot be replaced by you, and they say which. If you dragged Axon to `/Applications` or installed it with Homebrew, updates keep replacing it where it is.
+
+### Going back to an older version
+
+macOS keeps no earlier version on disk. To go back, name the version:
+
+```sh
+curl -fsSL https://axn.dev/install.sh | AXON_VERSION=0.5.0 sh
+```
+
+Without `AXON_VERSION`, the installer refuses to replace a newer Axon with an older one. Going back to 0.3.6 or earlier also takes the steps in [Going back to 0.3.6](#going-back-to-036).
+
 ### Updating
 
-The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across. If any check fails, nothing is replaced and the menu offers both another attempt and the release page. A copy in a folder you cannot write to, such as `/Applications` for a user who is not an administrator, is not updated either: the menu says so before downloading anything, and an administrator has to install the update.
-
-At the first screenshot from a folder that Axon has not run from before, macOS shows an alert that Axon "is requesting to bypass the system private window picker". An `install.sh` install gets a new folder with each version, so expect the alert once after each update. Axon keeps working while it is open; choose **Allow** to close it.
+The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the app where it stands, at `~/Applications/Axon.app` or wherever you put it. An install still in a version folder under `~/.local/lib/axon` goes to `~/Applications/Axon.app` instead. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across. If any check fails, nothing is replaced and the menu offers both another attempt and the release page. A copy in a folder you cannot write to, such as `/Applications` for a user who is not an administrator, is not updated either: the menu says so before downloading anything, and an administrator has to install the update.
 
 The same updater runs from a terminal on macOS:
 
 ```sh
 axon update check     # say whether a newer release is out
-axon update install   # download it, verify it, and put it where this Axon.app is
+axon update install   # download it, verify it, and replace this Axon.app with it
 ```
 
 `axon update install` only puts the release in place. The daemon and menu keep running the version before it until you run the `daemon install` command it prints at the end, and until then `axon status` shows the new version as **Not yet running**. Only one update runs at a time: a second one, from the menu or a terminal, stops without changing anything. Downloads use the HTTPS proxy set in System Settings, but not an automatic proxy configuration file; behind one of those, set `https_proxy` and use the terminal, or use the install command above. Windows and Linux have no `update` command: run their installer again.
@@ -182,7 +200,8 @@ which is what `axon update install` leaves. Run the command on the next line to 
 
 `Orphaned:` lists install directories under `~/.local/lib/axon` that nothing points at. They are
 harmless until an MCP client launches one by its absolute path, at which point that client is
-talking to whatever release the directory holds. Remove the ones you recognize as old.
+talking to whatever release the directory holds. Remove the ones you recognize as old. An Axon at
+`~/Applications/Axon.app` removes them itself the next time its `axon daemon install` runs.
 
 ### Two identities, two tools
 
@@ -191,7 +210,7 @@ repairing an install:
 
 - `dev.axon.daemon` and `dev.axon.menu` are the **launchd labels**. They are what `launchctl`
   takes, and `axon status` prints them beside the registered paths:
-  `Registration: dev.axon.daemon -> /Applications/Axon.app/Contents/MacOS/Axon`.
+  `Registration: dev.axon.daemon -> /Users/you/Applications/Axon.app/Contents/MacOS/Axon`.
 - `com.bleugreen.axon` is the **bundle identifier**. It is what macOS records privacy grants
   against, and what `tccutil` takes. The nested menu has an identifier of its own,
   `com.bleugreen.axon.menu`, which holds no grant.
