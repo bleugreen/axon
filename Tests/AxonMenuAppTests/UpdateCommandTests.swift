@@ -58,8 +58,10 @@ private final class Events: @unchecked Sendable {
 
 @Test func aCheckAsksAboutThisMenusVersion() throws {
     try withCommand(printing: [fixtureLines()[0]]) { command, arguments in
-        #expect(try command.check(current: "0.5.0") == update)
-        #expect(try arguments() == "update check --current 0.5.0 --json\n")
+        let found = try command.check(current: "0.5.0")
+        let asked = try arguments()
+        #expect(found == update)
+        #expect(asked == "update check --current 0.5.0 --json\n")
     }
 }
 
@@ -68,14 +70,16 @@ private final class Events: @unchecked Sendable {
     try withCommand(printing: Array(fixtureLines()[1...3])) { command, arguments in
         let outcome = try command.install(update) { events.seen.append($0) }
         #expect(outcome == .installed(version: "0.5.1", bundle: URL(fileURLWithPath: "/Applications/Axon.app", isDirectory: true)))
-        #expect(try arguments() == "update install --current 0.5.0 --version 0.5.1 --route direct --json\n")
+        let asked = try arguments()
+        #expect(asked == "update install --current 0.5.0 --version 0.5.1 --route direct --json\n")
     }
     #expect(events.seen.prefix(2) == [.downloading(fraction: 0.42), .installing])
 }
 
 @Test func aChangedRouteIsAnAnswerToPutToTheUser() throws {
     try withCommand(printing: [fixtureLines()[4]], exiting: 1) { command, _ in
-        #expect(try command.install(update) == .routeChanged(.homebrew))
+        let outcome = try command.install(update)
+        #expect(outcome == .routeChanged(.homebrew))
     }
 }
 
