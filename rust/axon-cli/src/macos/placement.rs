@@ -66,10 +66,21 @@ pub(super) fn is_versioned(app: &Path, home: &Path) -> bool {
     })
 }
 
+/// Unlocks when dropped. Closing the file is not enough: a child that another thread is starting holds a
+/// copy of the descriptor until it execs, and the lock with it.
+#[derive(Debug)]
+pub(super) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Held while anything is placed or cleaned up, so that two updates cannot undo each other. 0.5.0 holds
 /// the same file while it places a version folder and moves the link into it. The kernel lets go of it
 /// when the process ends, however it ends.
-pub(super) fn lock(home: &Path) -> Result<File, Failure> {
+pub(super) fn lock(home: &Path) -> Result<Lock, Failure> {
     let directory = home.join("Library/Application Support/Axon");
     let path = directory.join("update.lock");
     let failed =
@@ -77,7 +88,7 @@ pub(super) fn lock(home: &Path) -> Result<File, Failure> {
     fs::create_dir_all(&directory).map_err(failed)?;
     let file = File::create(&path).map_err(failed)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Lock(file)),
         Err(TryLockError::WouldBlock) => {
             Err(Failure::failed("Another Axon update is already running."))
         }
@@ -476,6 +487,8 @@ mod tests {
         let first = lock(&home).unwrap();
         let refused = lock(&home).unwrap_err();
         assert!(refused.message.contains("already running"), "{refused:?}");
+        // What a child has between fork and exec.
+        let _inherited = first.0.try_clone().unwrap();
         drop(first);
         lock(&home).unwrap();
     }
