@@ -31,7 +31,7 @@ runs used the same two builds, main `2dcd47fb` plus a version commit:
 Run 3 used `2dcd47fb`'s script with three corrections patched in on that Mac (sha256 `14b56885...`). Run 4 used
 `bench.py` as it was at `b23df683`, which makes the same corrections in another form. axn/335 has changed it since, and
 the restore it shares with axn/319: the backup now comes before step 1, and nothing is restored until launchd has let go
-of Axon. That form has been rehearsed, not run on bgsrv-mac. `refusals` alone also passed
+of Axon. axn/335's run on bgsrv-mac used the shared parts in that form. This bench's own `go` has not been run again. `refusals` alone also passed
 all 15 steps on another Mac, at `8006543c`.
 
 ## What went wrong before that
