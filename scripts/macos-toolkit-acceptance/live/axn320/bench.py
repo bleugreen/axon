@@ -335,6 +335,11 @@ def put_in_place(build):
     return b.sh("/usr/bin/ditto", build["app"], IN_PLACE)
 
 
+def still_free():
+    """Asked last before the restore becomes certain, because the restore takes away whatever is there."""
+    return b.verdict("0-still-nothing-in-place", not os.path.lexists(IN_PLACE), path=str(IN_PLACE))
+
+
 def clear_staging(beside):
     """An updater or installer that was killed leaves its staging folder. `beside` names what was there before the run."""
     (BENCH / "removed").mkdir(exist_ok=True)
@@ -347,8 +352,6 @@ def can_remove(old, new):
     """macOS can refuse to let a program change an app bundle it did not create. So the updater places one here, with
     nothing registered from it, and the restore's own removal has to work on that. Called when the backup is made and the
     restore is certain to follow, because this is the first change to the Mac."""
-    if os.path.lexists(IN_PLACE):
-        return b.verdict("1-can-remove-what-the-updater-placed", False, why="something is there that was not at the start")
     feed, made_folder = Feed(), not IN_PLACE.parent.exists()
     feed.offer(new["version"], new["zip"])
     placed = put_in_place(old)
@@ -613,6 +616,8 @@ def go(facts, old, new):
         print("the backup is not identical; nothing was changed", flush=True)
         return
     before, feed = b.tcc("tcc-before"), Feed()
+    if not still_free():
+        return
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
         if can_remove(old, new) and serve_updates(feed) and versioned_leg(feed, old, new, before):

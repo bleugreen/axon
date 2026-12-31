@@ -412,6 +412,8 @@ def go(files, facts, released, older, newer):
         print("the backup is not identical; nothing was changed", flush=True)
         return
     rows, feed, clients = b.tcc("tcc-before"), u.Feed(), []
+    if not u.still_free():
+        return
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
         if u.can_remove(older, newer):
