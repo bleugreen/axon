@@ -64,8 +64,8 @@ $axon = Join-Path $env:LOCALAPPDATA 'Axon\current\axon.exe'
 claude mcp add axon -- $axon mcp
 ```
 
-The installer prints the corresponding Claude and Codex commands with the resolved path. On macOS,
-installers before 0.5.0 printed the versioned path instead. If your client's Axon command contains
+The installer prints the corresponding Claude and Codex commands with the resolved path. Before
+0.5.0, the macOS installer printed the versioned path instead. If your client's Axon command contains
 `.local/lib/axon/` and a version number, remove that entry and register again with the command above.
 
 #### Upgrading an older elevated Windows install
