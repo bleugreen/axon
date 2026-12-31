@@ -9,9 +9,9 @@ verify it, put it in place and come back running it with no prompt, and does it 
 than the published 0.4.1. Run from a checkout of the commit under test. `go` runs over ssh as the console user: a
 sandboxed executor cannot load launchd jobs. Calculator must be closed.
 
-Touches: ~/.local/lib/axon, ~/.local/bin/axon, the dev.axon.daemon / .menu / .updater jobs and plists, launchd's
-AXON_UPDATE_RELEASE_URL, IN_PLACE below, a temporary dev.axon.bench302.probe job, Calculator, Axon's update.lock, and
-~/AxonBench/u320. Installs, link and plists are saved first and compared after they are put back. The privacy
+Touches: ~/.local/lib/axon, ~/.local/bin/axon, the dev.axon.daemon / .menu / .updater jobs and plists, the desktop
+session's AXON_UPDATE_RELEASE_URL, IN_PLACE below, temporary dev.axon.bench302.probe and dev.axon.bench320.launchctl
+jobs, Calculator, Axon's update.lock, and ~/AxonBench/u320. Installs, link and plists are saved first and compared after they are put back. The privacy
 database and log are read, never written; their rows stay in ~/AxonBench/u320/private.
 """
 import hashlib, http.server, importlib.util, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time
@@ -27,7 +27,10 @@ ROOT, LINK, MARKER = t.ROOT, t.LINK, t.MARKER
 # no administrator. The bundle is replaced where it stands by the same code either way.
 IN_PLACE = b.HOME / "Applications/Axon.app"
 FEED = "AXON_UPDATE_RELEASE_URL"
-MENU_MAIN = "Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu"
+NESTED_MENU = "Contents/Library/Applications/Axon Menu.app"
+MENU_MAIN = f"{NESTED_MENU}/Contents/MacOS/AxonMenu"
+LAUNCHCTL = "dev.axon.bench320.launchctl"  # the job that runs launchctl inside the desktop session
+LOGS = b.HOME / "Library/Logs/Axon"
 
 
 # ------------------------------------------------------------------------------------- the release feed
@@ -75,6 +78,29 @@ class Feed:
                 {"name": f"{name}.sha256", "browser_download_url": f"{self.base}/sum"}]}).encode()}
 
 
+def desktop_feed():
+    """Where launchd sends the jobs of the desktop session, the menu among them: an address, "" for nowhere, or None if
+    its answer could not be read. Over ssh `launchctl getenv` reads user/<uid>, which those jobs do not inherit."""
+    block = re.search(r"^\tenvironment = \{\n(.*?)^\t\}", b.sh("/bin/launchctl", "print", b.DOMAIN)[1], re.M | re.S)
+    if not block:
+        return None
+    found = re.search(rf"^\t\t{FEED} => (.*)$", block[1], re.M)
+    return found[1] if found else ""
+
+
+def set_desktop_feed(url):
+    """Names the feed to the desktop session, or clears it for "". A job in that session runs launchctl, because
+    launchctl changes the domain it is run from. Returns whether launchd now says so, and what happened."""
+    plist = BENCH / f"{LAUNCHCTL}.plist"
+    action = ["setenv", FEED, url] if url else ["unsetenv", FEED]
+    plist.write_bytes(plistlib.dumps({"Label": LAUNCHCTL, "ProgramArguments": ["/bin/launchctl", *action], "RunAtLoad": True}))
+    loaded = b.sh("/bin/launchctl", "bootstrap", b.DOMAIN, plist)
+    ended = b.wait_for(lambda: (job := b.job(LAUNCHCTL)).get("last exit code", "").split(":")[0].isdigit() and job, 10) if loaded[0] == 0 else None
+    unloaded = b.sh("/bin/launchctl", "bootout", f"{b.DOMAIN}/{LAUNCHCTL}")
+    now = desktop_feed()
+    return now == url, {"feed": now, "bootstrap": loaded, "jobAsItEnded": ended, "bootout": unloaded}
+
+
 # ------------------------------------------------------------------------------------- the two builds
 
 def number(version):
@@ -117,6 +143,19 @@ def leftovers(directory):
     return sorted(path.name for path in directory.glob(".axon-update-*"))
 
 
+def length(log):
+    return log.stat().st_size if log.exists() else 0
+
+
+def printed_since(log, offset):
+    """The lines added to a log after it was `offset` bytes long."""
+    if not log.exists():
+        return []
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        return stream.read().decode(errors="replace").splitlines()
+
+
 # ------------------------------------------------------------------------------------- refusals
 
 def flip_a_byte(path):
@@ -135,11 +174,20 @@ def rename_identity(app):
     info.write_bytes(plistlib.dumps({**plistlib.loads(info.read_bytes()), "CFBundleIdentifier": "com.example.axon"}))
 
 
+def sign_ad_hoc(app):
+    """Each piece by name, inside out. `codesign --deep` leaves Contents/Resources/bin/axon and the nested menu with the
+    signature they had, and the command's own signature is where `axon update` takes the team from."""
+    for piece in (b.cli_of(app), app / NESTED_MENU, app):
+        code, out = b.sh("/usr/bin/codesign", "--force", "--sign", "-", piece)
+        if code:
+            raise RuntimeError(f"could not sign {piece} ad hoc: {out}")
+
+
 TAMPERED = {
     "changed-menu": (lambda app: flip_a_byte(app / MENU_MAIN), "signature verification"),
     "changed-daemon": (lambda app: flip_a_byte(b.main_of(app)), "signature verification"),
-    "signed-ad-hoc": (lambda app: b.sh("/usr/bin/codesign", "--force", "--deep", "--sign", "-", app), "signature verification"),
-    "no-menu": (lambda app: shutil.rmtree(app / "Contents/Library/Applications/Axon Menu.app"), "no matching nested Axon Menu.app"),
+    "signed-ad-hoc": (sign_ad_hoc, "signature verification"),
+    "no-menu": (lambda app: shutil.rmtree(app / NESTED_MENU), "no matching nested Axon Menu.app"),
     "folder-for-the-cli": (lambda app: stand_in(b.cli_of(app)), "no executable Contents/Resources/bin/axon"),
     "folder-for-the-daemon": (lambda app: stand_in(b.main_of(app)), "identity and main executable"),
     "other-identity": (rename_identity, "identity and main executable"),
@@ -194,14 +242,17 @@ def refusals(old, new):
         feed.offer(new["version"], pack(copy, work / "tampered.zip"))
         refused(name, expected)
 
-    ad_hoc = work / "ad-hoc/Axon.app"
+    ad_hoc, reference = work / "ad-hoc/Axon.app", work / "ad-hoc-reference/Axon.app"
     b.sh("/usr/bin/ditto", old["app"], ad_hoc)
-    b.sh("/usr/bin/codesign", "--force", "--deep", "--sign", "-", ad_hoc)
-    before = b.sha(b.main_of(ad_hoc))
+    sign_ad_hoc(ad_hoc)
+    b.sh("/usr/bin/ditto", ad_hoc, reference)
+    team = earlier.signature(b.cli_of(ad_hoc))["team"]
     feed.offer(new["version"], new["zip"])
     code, _, last = install("--json", program=ad_hoc)
-    b.verdict("R-running-copy-signed-ad-hoc", code == 1 and "not signed with a Developer ID" in last.get("message", "")
-              and b.sha(b.main_of(ad_hoc)) == before, exit=code, said=last)
+    untouched = same(reference, ad_hoc)
+    b.verdict("R-running-copy-signed-ad-hoc", team == "not set" and code == 1
+              and "not signed with a Developer ID" in last.get("message", "") and untouched is True and not leftovers(ad_hoc.parent),
+              commandTeam=team, exit=code, said=last, untouched=untouched)
 
     # Two at once: the second is refused while the first is downloading, and the first is not disturbed.
     feed.offer(new["version"], new["zip"], seconds=6)
@@ -237,7 +288,7 @@ def preconditions(old, new):
         "versionedInstall": published == ROOT / "0.4.1/Axon.app" and (ROOT / "0.4.1" / MARKER).exists(),
         "jobsRunning": d.get("state") == m.get("state") == "running",
         "oneOfEach": t.one_of_each(published, t.state()),
-        "noLeftoverJobs": not any(b.job(label) for label in (b.UPDATER, b.PROBE, b.EYES)),
+        "noLeftoverJobs": not any(b.job(label) for label in (b.UPDATER, b.PROBE, b.EYES, LAUNCHCTL)),
         "noLiveLane": b.sh("/usr/bin/pgrep", "-f", "Runner.Worker")[0] == 1,
         "calculatorClosed": not earlier.running("Calculator"),
         "noDialogOpen": not any(b.alerts().values()),
@@ -245,7 +296,7 @@ def preconditions(old, new):
         "linkIsALink": LINK.is_symlink() or not LINK.exists(),
         "neitherVersionInstalled": not any((ROOT / build["version"]).exists() for build in (old, new)),
         "nothingInPlace": not IN_PLACE.exists(),
-        "noOtherFeed": not b.sh("/bin/launchctl", "getenv", FEED)[1],
+        "noOtherFeed": desktop_feed() == "",
     }
     ok = b.verdict("0-preconditions", all(checks.values()), checks=checks, published=str(published), state=t.state(),
                    inPlace=str(IN_PLACE), notOurs=not_ours(), dialogs=b.alerts())
@@ -337,11 +388,13 @@ def ask_for_update(step, app, version):
     return b.verdict(f"{step}-menu-asks", asked and f"replace {app}" in asked["said"] and "Homebrew" not in asked["said"], dialog=asked)
 
 
-def menu_refuses(step, feed, app, old, new):
-    """What a person sees when the archive is not what its checksum says."""
-    feed.offer(new["version"], new["zip"], digest="b" * 64)
-    before = [b.job(label).get("pid") for label in t.JOBS]
-    if not ask_for_update(step, app, new["version"]):
+def menu_refuses(step, app, old, version, expected, may_be_withheld=False):
+    """What a person sees when the archive on offer as `version` is refused: `expected`, in the alert and then in the menu.
+    Axon withholds text holding a long digest from whoever reads the menu through it (axn/332). With `may_be_withheld`,
+    the command's own words in the menu's error log stand in for what was withheld."""
+    log = LOGS / "menu.err.log"
+    logged, before = length(log), [b.job(label).get("pid") for label in t.JOBS]
+    if not ask_for_update(step, app, version):
         return False
     press(dialog()["buttons"]["Update"])
     told = b.wait_for(lambda: (d := dialog()) and "OK" in d["buttons"] and d, 60)
@@ -349,17 +402,23 @@ def menu_refuses(step, feed, app, old, new):
         press(told["buttons"]["OK"])
     b.wait_for(lambda: not dialog(), 10)
     items, untouched = titles(), same(old["app"], app)
-    return b.verdict(f"{step}-menu-shows-the-refusal", told and "Update Failed" in told["said"] and "Checksum verification failed" in told["said"]
+    command_said = [line for line in printed_since(log, logged) if expected in line]
+    seen = {"alert": told["said"] if told else "", "menu": " | ".join(items)}
+    read = {where: expected in text for where, text in seen.items()}
+    withheld = {where: "<redacted:" in text for where, text in seen.items()}
+    explained = all(read[where] or (may_be_withheld and withheld[where] and command_said) for where in seen)
+    return b.verdict(f"{step}-menu-shows-the-refusal", "Update Failed" in seen["alert"] and explained
                      and any("Open Release Page" in item for item in items) and untouched is True
-                     and before == [b.job(label).get("pid") for label in t.JOBS], dialog=told, items=items, untouched=untouched)
+                     and before == [b.job(label).get("pid") for label in t.JOBS], dialog=told, items=items, untouched=untouched,
+                     textRead=read, textWithheld=withheld, commandSaid=command_said)
 
 
 def menu_updates(step, feed, app, target, new, before_rows):
     """The menu of the older build installs the newer one and hands over to launchd."""
     feed.offer(new["version"], new["zip"], seconds=6)
     original, was = t.plists(), {label: b.job(label).get("pid") for label in t.JOBS}
-    log = b.HOME / "Library/Logs/Axon/updater.out.log"
-    logged = log.stat().st_size if log.exists() else 0
+    log = LOGS / "updater.out.log"
+    logged = length(log)
     if not ask_for_update(step, app, new["version"]):
         return False
     shown, watching = [], True
@@ -390,9 +449,7 @@ def menu_updates(step, feed, app, target, new, before_rows):
         time.sleep(0.005)
     watching = False
     watcher.join()
-    with log.open("rb") if log.exists() else open(os.devnull, "rb") as stream:
-        stream.seek(logged)
-        printed = stream.read().decode(errors="replace").splitlines()
+    printed = printed_since(log, logged)
     percents = {found[1] for item in shown if (found := re.match(rf"Downloading {re.escape(new['version'])}\.\.\. (\d+)%", item))}
     b.verdict(f"{step}-menu-shows-progress", len(percents) > 1, shown=shown, pressed=pressed)
     b.verdict(f"{step}-launchd-finished-it", finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1"
@@ -413,8 +470,20 @@ def menu_updates(step, feed, app, target, new, before_rows):
 
 def serve_updates(feed):
     """Tells launchd, and so every menu it starts from here on, where to look."""
-    code, out = b.sh("/bin/launchctl", "setenv", FEED, feed.url)
-    return b.verdict("2-feed-named", code == 0 and b.sh("/bin/launchctl", "getenv", FEED)[1] == feed.url, output=out, url=feed.url)
+    named, how = set_desktop_feed(feed.url)
+    return b.verdict("2-feed-named", named, url=feed.url, **how)
+
+
+def forget_feed():
+    """Never raises, because putting the installs back comes after it. `9-nothing-left-behind` judges the outcome."""
+    for _ in range(3):
+        try:
+            cleared, how = set_desktop_feed("")
+        except Exception as error:
+            cleared, how = False, {"error": repr(error)}
+        b.say("9-feed-forgotten", cleared=cleared, **how)
+        if cleared:
+            return
 
 
 def register(step, app, build, before_rows):
@@ -436,7 +505,15 @@ def versioned_leg(feed, old, new, before_rows):
     LINK.parent.mkdir(parents=True, exist_ok=True)
     LINK.unlink(missing_ok=True)
     LINK.symlink_to(b.cli_of(app))
-    if not register("3-old", app, old, before_rows) or not menu_refuses("4", feed, app, old, new):
+    if not register("3-old", app, old, before_rows):
+        return False
+    feed.offer(new["version"], new["zip"], digest="b" * 64)
+    if not menu_refuses("4", app, old, new["version"], "Checksum verification failed", may_be_withheld=True):
+        return False
+    # A refusal with no digest in it, so that one is read in the menu itself.
+    feed.offer("9.9.9", new["zip"])
+    if not menu_refuses("4b", app, old, "9.9.9",
+                        f"The downloaded archive reports version {new['version']}, not 9.9.9. Nothing was installed."):
         return False
     updated = menu_updates("5", feed, app, target, new, before_rows)
     found = os.readlink(LINK) if LINK.is_symlink() else None
@@ -474,7 +551,7 @@ def app_management(start, end):
 
 
 def restore(facts, link, made_folder):
-    b.say("9-feed-forgotten", unsetenv=b.sh("/bin/launchctl", "unsetenv", FEED))
+    forget_feed()
     if open_dialog := dialog():
         # Ours, not macOS's: a confirmation the run stopped in front of.
         b.say("9-menu-dialog-left-open", dialog=open_dialog)
@@ -486,8 +563,9 @@ def restore(facts, link, made_folder):
             IN_PLACE.parent.rmdir()
         except OSError as error:
             b.say("9-applications-folder-kept", error=repr(error))
-    b.verdict("9-nothing-left-behind", gone and not b.sh("/bin/launchctl", "getenv", FEED)[1] and not b.job(b.UPDATER)
-              and not leftovers(ROOT), inPlace=IN_PLACE.exists(), updater=b.job(b.UPDATER))
+    named, jobs = desktop_feed(), {label: b.job(label) for label in (b.UPDATER, LAUNCHCTL)}
+    b.verdict("9-nothing-left-behind", gone and named == "" and not any(jobs.values()) and not leftovers(ROOT),
+              inPlace=IN_PLACE.exists(), feed=named, jobs=jobs)
 
 
 def go(facts, old, new):
