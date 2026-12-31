@@ -248,8 +248,16 @@ def preconditions(old, new):
         "noOtherFeed": not b.sh("/bin/launchctl", "getenv", FEED)[1],
     }
     ok = b.verdict("0-preconditions", all(checks.values()), checks=checks, published=str(published), state=t.state(),
-                   inPlace=str(IN_PLACE), dialogs=b.alerts())
+                   inPlace=str(IN_PLACE), notOurs=not_ours(), dialogs=b.alerts())
     return {"app": published} if ok else None
+
+
+def not_ours():
+    """What this bench must leave exactly as it is: an older copy in /Applications, and whatever else is in the folder the
+    second leg uses."""
+    other = pathlib.Path("/Applications/Axon.app")
+    return {"applicationsCopy": [b.version_of(other), other.stat().st_mtime_ns, b.sha(b.main_of(other))] if other.exists() else None,
+            "besideInPlace": sorted(path.name for path in IN_PLACE.parent.iterdir()) if IN_PLACE.parent.exists() else None}
 
 
 def remove_in_place():
@@ -485,7 +493,7 @@ def restore(facts, link, made_folder):
 def go(facts, old, new):
     if not b.can_load_jobs():
         return
-    made_folder = not IN_PLACE.parent.exists()
+    made_folder, others = not IN_PLACE.parent.exists(), not_ours()
     if not can_remove(old, new):
         b.say("stopped", why="nothing is registered from there, but look at whether it is still there", path=str(IN_PLACE), present=IN_PLACE.exists())
         return
@@ -504,6 +512,7 @@ def go(facts, old, new):
         b.verdict("run-error", False, error=repr(error))
     finally:
         restore(facts, link, made_folder)
+        b.verdict("9-other-copies-and-apps-untouched", not_ours() == others, before=others, after=not_ours())
     t.settled(facts["app"], b.PUBLISHED_MAIN, "9", before, "tcc-after")
 
 

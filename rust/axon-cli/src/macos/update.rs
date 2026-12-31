@@ -346,6 +346,16 @@ impl Updater<'_> {
                  it by hand."
             )));
         };
+        // Before the download: a user who is no administrator can run a copy in /Applications, but
+        // cannot replace it.
+        let parent = self.destination();
+        if !is_writable(parent) {
+            return Err(Failure::failed(format!(
+                "{} is not writable by this user, so Axon {version} cannot be placed there. Nothing was \
+                 installed. An administrator of this Mac can install it.",
+                parent.display()
+            )));
+        }
         let work = tempfile::Builder::new()
             .prefix("axon-update-")
             .tempdir()
@@ -399,22 +409,22 @@ impl Updater<'_> {
             .flatten()
     }
 
+    /// The folder the update gets its place in.
+    fn destination(&self) -> &Path {
+        self.versioned_root()
+            .or(self.app.parent())
+            .unwrap_or(Path::new("/"))
+    }
+
     fn place(&self, bundle: &Path, version: &str) -> Result<PathBuf, Failure> {
         let failed =
             |error: io::Error| Failure::failed(format!("The update could not be placed: {error}"));
         let root = self.versioned_root();
         let name = self.app.file_name().unwrap_or(OsStr::new("Axon.app"));
-        let parent = root.or(self.app.parent()).unwrap_or(Path::new("/"));
-        if !is_writable(parent) {
-            return Err(Failure::failed(format!(
-                "{} is not writable by this user, so the update cannot be placed there.",
-                parent.display()
-            )));
-        }
         // Beside the target, so that what follows is a rename on one volume.
         let staging = tempfile::Builder::new()
             .prefix(".axon-update-")
-            .tempdir_in(parent)
+            .tempdir_in(self.destination())
             .map_err(failed)?;
         let (staged, target, placed) = match root {
             Some(root) => {
@@ -1235,13 +1245,24 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_folder_this_user_cannot_write_is_refused() {
+    fn a_folder_this_user_cannot_write_is_refused_before_the_download() {
         let fixture = Fixture::new();
         fixture.publish("0.3.5");
         let applications = fixture.path("Applications");
+        let before = fixture.path("before");
+        copy_bundle(&applications, &before).unwrap();
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o555)).unwrap();
-        fixture.refuses("is not writable by this user");
+        fixture.refuses(&format!(
+            "{} is not writable by this user, so Axon 0.3.5 cannot be placed there. Nothing was installed.",
+            applications.display()
+        ));
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!fixture.requests.lock().unwrap().contains(&"/zip".into()));
+        tool(
+            Path::new("/usr/bin/diff"),
+            &["-r".as_ref(), before.as_os_str(), applications.as_os_str()],
+        )
+        .unwrap();
     }
 
     #[test]

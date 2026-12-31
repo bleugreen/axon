@@ -50,8 +50,10 @@ adding to axn/329. The bench records it as informational and goes on. Any other 
 
 ## Things that are easy to get wrong
 
-- **`~/Applications`, not `/Applications`.** That Mac has an older Axon.app in `/Applications`, and its console user is
-  not an administrator. The same code replaces a bundle in either place.
+- **`~/Applications`, not `/Applications`.** That Mac has a 0.3.6 Axon.app in `/Applications`, and its console user is
+  not an administrator, so nothing there can be replaced. The same code replaces a bundle in either place, but whether
+  macOS's App Management treats the two alike is not measured: this bench answers it for `~/Applications` only. The
+  0.3.6 copy and the other apps in `~/Applications` are compared before and after.
 - **0.4.1 is pruned during the run.** An install keeps two versions, so the backup is the whole of `~/.local/lib/axon`.
 - **The finished update job does not last.** If the bench misses launchd's record of it, step 5 or 7 fails: run it again.
 
