@@ -13,7 +13,7 @@
 //! stay in every later release this version should be able to update to.
 
 use super::{
-    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file, placement,
+    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file, is_version, placement,
     resolved_executable, shell_quoted, signature, supervision::CLI, version_of,
 };
 use axon_cli::{Failure, report};

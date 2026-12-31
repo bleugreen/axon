@@ -548,7 +548,9 @@ impl Lifecycle<'_> {
                     removed = true;
                     print(&format!("removed the old install {path}"));
                 }
-                Err(error) => print(&format!("could not remove {path}: {error}")),
+                Err(error) => {
+                    print(&format!("could not remove {path}: {error}"));
+                }
             }
         }
         if removed {
