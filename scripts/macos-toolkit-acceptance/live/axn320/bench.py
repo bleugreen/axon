@@ -158,6 +158,9 @@ def refusals(old, new):
     shutil.rmtree(work, ignore_errors=True)
     app = work / "installed/Axon.app"
     env = {**os.environ, FEED: feed.url}
+    if "AXON_BENCH_DIR" in os.environ:
+        # The one file the command writes outside the bundle is its lock, in the user's Library.
+        env["CFFIXED_USER_HOME"] = str(BENCH / "home")
 
     def fresh():
         shutil.rmtree(app.parent, ignore_errors=True)
