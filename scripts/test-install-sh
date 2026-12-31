@@ -155,6 +155,11 @@ class InstallScript(unittest.TestCase):
         self.assertEqual((self.installed(version) / ".axon-install-complete").read_text(), f"{version}\n")
         self.assertEqual(self.cli_calls.read_text(), "daemon install\n")
 
+    def assert_registers(self, result, cli):
+        """The MCP registration commands printed are exactly these two, for `cli`."""
+        printed = [line.strip() for line in result.stdout.splitlines() if " mcp add " in line]
+        self.assertEqual(printed, [f"{client} mcp add axon -- '{cli}' mcp" for client in ("claude", "codex")])
+
     def assert_refused(self, result, message):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(message, result.stderr)
@@ -206,6 +211,19 @@ class InstallScript(unittest.TestCase):
                 self.assert_installed(self.install(version), version)
                 self.assertEqual(self.requests.read_text(), "")
 
+    def test_the_registered_macos_path_outlives_the_version_that_printed_it(self):
+        link = self.home / ".local/bin/axon"
+        for version in ("0.4.1", "0.5.0"):
+            self.publish_macos(version, macos_tree(version))
+            result = self.install(version)
+            self.assert_installed(result, version)
+            self.assert_registers(result, link)
+
+        shutil.rmtree(self.installed("0.4.1"))  # as `axon daemon install` prunes it, in time
+        self.cli_calls.write_text("")
+        subprocess.run([link, "mcp"], env={"STUB_CLI_CALLS": str(self.cli_calls)}, check=True, timeout=60)
+        self.assertEqual(self.cli_calls.read_text(), "mcp\n")
+
     def test_an_archive_with_a_damaged_cli_is_refused(self):
         for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
             root = f"Axon-{version}/" if editor == SIBLING else ""
@@ -243,7 +261,9 @@ class InstallScript(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Linux", "the Linux install uses GNU mv")
     def test_a_linux_release_installs(self):
         self.publish_linux("0.4.0")
-        self.assert_installed(self.install("v0.4.0", ("Linux", "x86_64")), "0.4.0")
+        result = self.install("v0.4.0", ("Linux", "x86_64"))
+        self.assert_installed(result, "0.4.0")
+        self.assert_registers(result, self.home / ".local/lib/axon/current/axon-linux")
 
 
 if __name__ == "__main__":

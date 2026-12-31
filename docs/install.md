@@ -49,20 +49,24 @@ Versions before 0.4.1 cannot update themselves to 0.5.0 or later. Their **Check 
 
 The copy Homebrew installed still updates through `brew upgrade --cask bleugreen/tap/axon`, which the menu item runs for you. If Homebrew finishes without installing the offered version, the menu reports that instead of restarting. An Axon cask installed elsewhere on the machine does not change how another copy updates, and that update leaves the cask's copy alone.
 
-External MCP clients should use the stable path rather than a versioned directory. Register it from
-your shell so the home-directory variable is resolved into the absolute executable path stored by
-the client:
+External MCP clients should use the stable path rather than a versioned directory, which later
+updates can delete. Register it from your shell so the home-directory variable is resolved into the
+absolute executable path stored by the client:
 
 ```sh
-claude mcp add axon -- "$HOME/.local/lib/axon/current/axon-linux" mcp
+claude mcp add axon -- "$HOME/.local/bin/axon" mcp                      # macOS
+claude mcp add axon -- "$HOME/.local/lib/axon/current/axon-linux" mcp   # Linux
 ```
 
 ```powershell
+# Windows
 $axon = Join-Path $env:LOCALAPPDATA 'Axon\current\axon.exe'
 claude mcp add axon -- $axon mcp
 ```
 
-The installer prints the corresponding Claude and Codex commands with the resolved path.
+The installer prints the corresponding Claude and Codex commands with the resolved path. On macOS,
+installers before 0.5.0 printed the versioned path instead. If your client's Axon command contains
+`.local/lib/axon/` and a version number, remove that entry and register again with the command above.
 
 #### Upgrading an older elevated Windows install
 

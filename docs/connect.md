@@ -27,7 +27,7 @@ Configure a local stdio server with `axon` as the command and `mcp` as its only 
 }
 ```
 
-An absolute path to `axon` also works when your client does not inherit your shell's `PATH`.
+If your client does not inherit your shell's `PATH`, use an absolute path that updates keep working. On macOS that is `.local/bin/axon` in your home directory after `install.sh`, or `/opt/homebrew/bin/axon` after Homebrew. Do not use a path with a version number in it, because later updates delete old versions. [Install](install.md#updating) has the Linux and Windows paths.
 
 After registration, ask your agent to list running apps or call `look`. Axon will return the accessibility state it can inspect. See [Tools](tool-surface.md) for the complete surface.
 

@@ -193,10 +193,12 @@ if [ "$OS" = linux ]; then
     fail "stable install path $CURRENT_LINK exists and is not a symlink; move it aside and rerun the installer"
   fi
   ln -s "$INSTALL_DIR" "$STAGED_CURRENT" || fail "could not stage stable install link $STAGED_CURRENT"
-  STABLE_CLI="$CURRENT_LINK/$RELATIVE_CLI"
+  LINK_TARGET="$CURRENT_LINK/$RELATIVE_CLI"
+  CLIENT_CLI="$LINK_TARGET"
 else
-  # Axon.app is already a stable external identity on macOS.
-  STABLE_CLI="$CLI"
+  LINK_TARGET="$CLI"
+  # Not $CLI: later updates delete this version's folder, and `axon update` moves the link.
+  CLIENT_CLI="$LINK_PATH"
 fi
 
 printf 'Registering the daemon from permanent path %s...\n' "$CLI"
@@ -207,17 +209,17 @@ fi
 if [ "$OS" = linux ]; then
   mv -fT "$STAGED_CURRENT" "$CURRENT_LINK" || fail "could not update stable install link $CURRENT_LINK"
 fi
-ln -sfn "$STABLE_CLI" "$LINK_PATH" || fail "could not link $LINK_PATH to $STABLE_CLI"
+ln -sfn "$LINK_TARGET" "$LINK_PATH" || fail "could not link $LINK_PATH to $LINK_TARGET"
 
 printf '\nAxon %s installed successfully.\n' "$VERSION"
-printf 'CLI: %s -> %s\n' "$LINK_PATH" "$STABLE_CLI"
+printf 'CLI: %s -> %s\n' "$LINK_PATH" "$LINK_TARGET"
 case ":${PATH:-}:" in
   *":$BIN_DIR:"*) ;;
   *) printf 'Add %s to PATH, then open a new shell.\n' "$BIN_DIR" ;;
 esac
 printf '\nRegister Axon with an MCP client:\n'
-printf "  claude mcp add axon -- '%s' mcp\n" "$STABLE_CLI"
-printf "  codex mcp add axon -- '%s' mcp\n" "$STABLE_CLI"
+printf "  claude mcp add axon -- '%s' mcp\n" "$CLIENT_CLI"
+printf "  codex mcp add axon -- '%s' mcp\n" "$CLIENT_CLI"
 if [ "$OS" = macos ]; then
   printf '\nApprove Axon.app in System Settings -> Privacy & Security -> Accessibility.\n'
 fi
