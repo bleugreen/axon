@@ -52,6 +52,11 @@ deleted the folder it runs from? A second one, started after step 4, is asked ag
 `install.sh` is this checkout's, unchanged. A stand-in for `curl` gives it the bench's archives and says which release is
 the latest.
 
+Nothing is restored while an `install.sh` that the bench started may still be running. If one hangs, the bench stops it
+after five minutes. If it cannot, it repeats `INSTALLER-STILL-RUNNING` with the process ids and waits. End those
+processes, and the restore follows. Interrupting the wait instead leaves the Mac as it is, with the backup in
+`~/AxonBench/u335/backup`.
+
 ## The screen-capture alert
 
 `N-asked-about-capture-only-if-new` reads macOS's own record,

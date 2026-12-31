@@ -13,7 +13,7 @@ window, and quits Terminal only if it started it.
 Touches: what ../axn320/bench.py touches, with ~/AxonBench/u335 in place of its folder, and Terminal. macOS's record of
 screen-capture approvals is the user's consent: it is read, never written. So are the privacy database and log.
 """
-import datetime, importlib.util, json, os, pathlib, plistlib, queue, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse
+import datetime, fcntl, importlib.util, json, os, pathlib, plistlib, queue, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 spec = importlib.util.spec_from_file_location("axn320", REPO / "scripts/macos-toolkit-acceptance/live/axn320/bench.py")
@@ -211,55 +211,67 @@ esac
 """
 
 
-class Family:
-    """A process and everything it has started, also what outlived its parent."""
+class Installer:
+    """One run of install.sh, by a script that takes a lock first. Whatever that script starts inherits the lock, however far
+    removed and whoever its parent becomes. So when the bench is given the lock, none of it is running, and nothing else
+    counts as knowing that."""
+    every = []
 
-    def __init__(self, root, child=None):
-        """`child` is the Popen of `root` if this process started it, which has to collect it for it to be gone."""
-        self.known, self.child = {root}, child
+    def __init__(self, folder):
+        self.folder, self.lock, self.over = folder, (folder / "lock").open("a"), False
+        self.every.append(self)
 
-    def running(self):
-        while more := self.children() - self.known:
-            self.known |= more
-        if self.child:
-            self.child.poll()
-        return {pid for pid in self.known if self.exists(pid)}
+    def script(self, command):
+        """A Terminal that comes to this late finds the lock taken, or the run over, and does nothing."""
+        lock, over, printed, code = (shlex.quote(str(self.folder / name)) for name in ("lock", "over", "printed", "code"))
+        take = shlex.join([sys.executable, "-c", "import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)"])
+        path = self.folder / "install.command"
+        path.write_text(f"#!/bin/zsh\nexec 8>> {lock}\n{take} && [ ! -e {over} ] || exit 1\n{shlex.join(command)} > {printed} 2>&1\n"
+                        f"print $? > {code}.part && mv {code}.part {code}\n")
+        path.chmod(0o755)
+        return path
 
-    def children(self):
-        code, out = b.sh("/usr/bin/pgrep", "-P", ",".join(map(str, self.known)))
-        if code not in (0, 1):  # 1 is none
-            raise RuntimeError(f"could not list the installer's processes: {out}")
-        return {int(pid) for pid in out.split()}
-
-    @staticmethod
-    def exists(pid):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
+    def ended(self):
+        if not self.over:
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            (self.folder / "over").touch()
+            self.over = True
         return True
 
+    def ends_within(self, seconds):
+        return b.wait_for(lambda: u.attempt(self.ended) is True, seconds)
+
+    def holders(self):
+        """What there is to signal. Only that: it proves nothing about what is running."""
+        out = b.sh("/usr/sbin/lsof", "-t", self.folder / "lock")[1]
+        return {int(line) for line in out.splitlines() if line.isdigit()} - {os.getpid()}
+
     def signal(self, number):
-        for pid in self.running():
+        for pid in self.holders():
             try:
                 os.kill(pid, number)
             except ProcessLookupError:
                 pass
 
     def stop(self):
-        """Returns once none of it runs, however long that takes: the restore must not have company."""
-        if not b.wait_for(lambda: not self.running(), 5):
-            # Asked first, because install.sh then puts back what it replaced.
-            self.signal(signal.SIGTERM)
-            b.wait_for(lambda: not self.running(), GRACE)
-        while self.running():
-            # Held still before it is killed, so that nothing new is started and lost sight of in between.
-            held = None
-            while held != (held := self.running()):
-                self.signal(signal.SIGSTOP)
-            self.signal(signal.SIGKILL)
-            if not b.wait_for(lambda: not self.running(), 10):
-                u.attempt(b.say, "INSTALLER-CANNOT-BE-STOPPED", processes=sorted(self.running()), waiting="nothing is restored until it ends")
+        """Returns only once it has ended, however long that takes. Whatever fails on the way, the wait goes on."""
+        if self.ends_within(5):
+            return
+        # Asked first, because install.sh then puts back what it replaced.
+        u.attempt(self.signal, signal.SIGTERM)
+        if self.ends_within(GRACE):
+            return
+        while True:
+            # Held still first, so that less is started while it is being killed. What is missed is met on the next round.
+            for number in (signal.SIGSTOP, signal.SIGSTOP, signal.SIGKILL):
+                u.attempt(self.signal, number)
+            if self.ends_within(10):
+                return
+            u.attempt(b.say, "INSTALLER-STILL-RUNNING", folder=str(self.folder), processes=repr(u.attempt(self.holders)),
+                      waiting="nothing is restored until it ends")
 
 
 def install_sh(files, latest, version=None, terminal=False):
@@ -275,25 +287,18 @@ def install_sh(files, latest, version=None, terminal=False):
            **({"AXON_VERSION": version} if version else {})}
     out = BENCH / f"install-{time.time_ns()}"
     out.mkdir()
-    script = out / "install.command"
-    command = shlex.join(["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), "/bin/sh", str(INSTALLER)])
-    pid, claim, printed, code = (shlex.quote(str(out / name)) for name in ("pid", "claim", "printed", "code"))
-    # Whichever makes the `claim` folder first decides whether this runs: a Terminal that comes to it late finds it taken.
-    script.write_text(f"#!/bin/zsh\nprint $$ > {pid}\nmkdir {claim} || exit\n{command} > {printed} 2>&1\n"
-                      f"print $? > {code}.part && mv {code}.part {code}\n")
-    script.chmod(0o755)
-    shell = None
+    installer, shell = Installer(out), None
     try:
+        script = installer.script(["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), "/bin/sh", str(INSTALLER)])
         if terminal:
             b.sh("/usr/bin/open", "-a", "Terminal", script)
         else:
             shell = subprocess.Popen(["/bin/zsh", str(script)], stdin=subprocess.DEVNULL, start_new_session=True)
         ended = b.wait_for((out / "code").exists, PATIENCE)
     finally:
-        try:
-            (out / "claim").mkdir()
-        except FileExistsError:
-            Family(int((out / "pid").read_text()), shell).stop()
+        installer.stop()
+        if shell:
+            shell.wait()
     said = (out / "printed").read_text() if (out / "printed").exists() else "the script did not start"
     return int((out / "code").read_text()) if ended else None, said.strip()
 
@@ -396,6 +401,16 @@ def clear_staging(others):
             shutil.move(str(path), str(BENCH / "removed" / f"{path.name}-{time.time_ns()}"))
 
 
+def no_installer_left():
+    """The restore depends on this. It fails only if someone interrupts the wait, and then nothing is restored."""
+    try:
+        for installer in Installer.every:
+            installer.stop()
+    except BaseException:
+        print(f"NOTHING WAS RESTORED: an install.sh may still be running. What was there is in {BENCH / 'backup'}", flush=True)
+        raise
+
+
 def go(files, facts, released, older, newer):
     if not b.can_load_jobs():
         return
@@ -418,6 +433,7 @@ def go(files, facts, released, older, newer):
     except Exception as error:
         b.verdict("run-error", False, error=repr(error))
     finally:
+        no_installer_left()
         for client in clients:
             u.attempt(client.close)
         u.attempt(quit_terminal, facts)
