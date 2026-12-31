@@ -39,7 +39,8 @@ private func code(_ text: String) -> String {
 }
 
 @Test func theShellImportsNoPrivilegedFramework() throws {
-    let forbidden = ["ApplicationServices", "ScreenCaptureKit", "Carbon", "Vision"]
+    // Security is not privacy-gated. Whether a release can be trusted is decided once, in `axon update`.
+    let forbidden = ["ApplicationServices", "ScreenCaptureKit", "Carbon", "Vision", "Security"]
     for (path, text) in try shellSources() {
         for line in code(text).split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)

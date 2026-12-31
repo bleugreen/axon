@@ -20,12 +20,12 @@ enum UpdateState: Equatable {
     case idle
     case checking
     case upToDate(version: String)
-    case available(ReleaseUpdate)
+    case available(UpdateCheck)
     case downloading(version: String, progress: Double)
     case installing(version: String)
     /// The new bundle is in place and launchd has been handed the re-registration.
     case restarting(version: String)
-    case failed(reason: String, update: ReleaseUpdate?)
+    case failed(reason: String, update: UpdateCheck?)
 }
 
 /// Everything the menu is built from. The shell gathers it; nothing here performs I/O.

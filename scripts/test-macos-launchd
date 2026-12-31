@@ -10,7 +10,7 @@ this is the one place a pull request meets launchctl itself.
 
 The app may be signed ad hoc, so this says nothing about permissions. The signed qualification does.
 """
-import json, os, pathlib, shutil, subprocess, sys, time
+import http.server, json, os, pathlib, shutil, subprocess, sys, threading, time
 
 HOME = pathlib.Path.home()
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -77,6 +77,39 @@ def serving(app, step):
           and status["daemon"]["running"] and str(status["daemon"]["processId"]) == daemon["pid"], pids())
 
 
+def refuses_unsigned_updates(app, packaged):
+    """The packaged command line against a feed on this machine. Signed ad hoc, it has no team to hold a release
+    to, so it must refuse a well-formed one after downloading it, and change nothing."""
+    version = json.loads(run(app / "Contents/Resources/bin/axon", "status", "--json"))["version"]
+    archive = next(packaged.parent.glob(f"Axon-{version}-macos-*.zip"))
+    served = {"/zip": archive.read_bytes(), "/sum": pathlib.Path(f"{archive}.sha256").read_bytes()}
+
+    class Feed(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = served[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    served["/latest"] = json.dumps({"tag_name": f"v{version}", "assets": [
+        {"name": archive.name, "browser_download_url": f"{base}/zip", "size": len(served["/zip"])},
+        {"name": f"{archive.name}.sha256", "browser_download_url": f"{base}/sum"}]}).encode()
+    os.environ["AXON_UPDATE_RELEASE_URL"] = f"{base}/latest"
+    try:
+        before = sorted(path.name for path in INSTALLS.iterdir())
+        out = run(app / "Contents/Resources/bin/axon", "update", "install", "--current", "0.0.3", "--json", expect=1)
+    finally:
+        del os.environ["AXON_UPDATE_RELEASE_URL"]
+        server.shutdown()
+    last = json.loads(out.splitlines()[-1])
+    check("an ad hoc copy refuses to update itself", last["event"] == "failed" and "Developer ID" in last["message"], last)
+    check("the refused update left nothing behind", before == sorted(path.name for path in INSTALLS.iterdir()))
+
+
 def main(packaged):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         sys.exit("this replaces the Axon installed for this user; it runs only on a GitHub-hosted runner")
@@ -110,6 +143,7 @@ def main(packaged):
         now = (AGENTS / f"{label}.plist").read_text()
         check(f"only the path changed in {label}", now == text.replace(str(old), str(app)))
     check("the version before the last one was pruned", old.exists() and not older.parent.exists())
+    refuses_unsigned_updates(app, packaged)
 
     was = pids()
     run(cli, "daemon", "restart")

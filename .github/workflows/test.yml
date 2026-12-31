@@ -192,17 +192,11 @@ jobs:
       - name: Run Swift tests
         run: swift test
 
-      # For the macOS FFI spike and the packaged daemon.
+      # For the packaged daemon and command line.
       - name: Install the Rust toolchain pinned in rust-toolchain.toml
         run: |
           rustup toolchain install --no-self-update
           rustc --version
-
-      # Linux CI cannot compile the cfg-gated ApplicationServices declarations. Keep the unsafe
-      # boundary visible to pull-request checks on the same macOS runner that validates Swift.
-      - name: Lint the macOS AX spike
-        working-directory: rust
-        run: cargo clippy -p axon-spike-mac --all-targets -- -D warnings
 
       # The self-hosted runner's login keychain unlock is scoped to a macOS security session. A
       # previous job unlocking it does not make the signing identity available to this job.
@@ -258,9 +252,10 @@ jobs:
       - name: Run axon-mac and axon-cli tests
         working-directory: rust
         run: cargo test -p axon-mac -p axon-cli
-      - name: Lint axon-mac and axon-cli
+      # The spike too: Linux cannot compile its ApplicationServices declarations.
+      - name: Lint the macOS crates
         working-directory: rust
-        run: cargo clippy -p axon-mac -p axon-cli --all-targets -- -D warnings
+        run: cargo clippy -p axon-mac -p axon-cli -p axon-spike-mac --all-targets -- -D warnings
 
       # Installing decides whether an updated Mac still has a working Axon, and only launchd can say
       # that it does. This runner is discarded afterwards; the script refuses any that is not.

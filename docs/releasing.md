@@ -50,8 +50,9 @@ this layout and the older `Axon-<version>/` directory holding the app, so a pinn
 still resolves.
 
 `check-app-layout` judges the version being built. What an installed copy requires of an incoming
-release is `ReleaseInstaller.verifiedBundle` followed by `verifyMatchesRunningCode`, and it is fixed
-when that copy ships. 0.3.6 and 0.4.0 refuse a release without the editor that releases before 0.5.0
+release is `verified_bundle` in `rust/axon-cli/src/macos/update.rs` followed by `verify` in
+`signature.rs` beside it (through 0.4.1, the Swift menu's own versions of both), and it is fixed when
+that copy ships. 0.3.6 and 0.4.0 refuse a release without the editor that releases before 0.5.0
 nested beside the menu, so those installs cannot update themselves to 0.5.0 or later: they go
 through 0.4.1, Homebrew, or `install.sh`.
 
@@ -380,3 +381,28 @@ The signed qualification of a release that changes what the bundle's main execut
 the bench before merge, driven by `scripts/macos-cutover-qualification` with its evidence under
 `scripts/macos-toolkit-acceptance/live/axn125/`: first against private labels with production
 untouched, then as a real in-place upgrade in an operator-approved window.
+
+### Qualifying an update before it is published
+
+`AXON_UPDATE_RELEASE_URL` tells `axon update`, and so the menu's **Check for Updates**, where to look
+for the latest release instead of GitHub. It exists so that a signed build can be updated to another
+signed build that nobody has published. It is a qualification tool, not a setting for users.
+
+The address must answer like GitHub's `releases/latest`: a `tag_name`, and `assets` whose names are
+`Axon-<version>-macos-aarch64.zip` and the same with `.sha256`, each with a `browser_download_url` and
+preferably a `size`. Plain HTTP is accepted from it, and only from it. No check is skipped: the version
+must be newer, the checksum must match, the archive must hold what an install needs at that version, and
+the bundle must be signed by the team that signed the running copy and pass Gatekeeper. So a feed can only
+ever offer builds that this team signed. The command names the address on stderr whenever it is used.
+
+A menu that launchd started sees the variable only if launchd has it:
+
+```sh
+launchctl setenv AXON_UPDATE_RELEASE_URL http://127.0.0.1:8000/latest
+launchctl kickstart -k gui/$(id -u)/dev.axon.menu
+# afterwards
+launchctl unsetenv AXON_UPDATE_RELEASE_URL
+launchctl kickstart -k gui/$(id -u)/dev.axon.menu
+```
+
+`scripts/macos-toolkit-acceptance/live/axn320/bench.py` does all of this on the bench.

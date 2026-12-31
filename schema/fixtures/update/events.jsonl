@@ -1,0 +1,6 @@
+{"event":"checked","currentVersion":"0.5.0","latestVersion":"0.5.1","updateAvailable":true,"releaseUrl":"https://github.com/bleugreen/axon/releases/tag/v0.5.1","route":"direct"}
+{"event":"downloading","version":"0.5.1","fraction":0.42}
+{"event":"installing","version":"0.5.1"}
+{"event":"installed","version":"0.5.1","bundlePath":"/Applications/Axon.app"}
+{"event":"routeChanged","route":"homebrew"}
+{"event":"failed","message":"Checksum verification failed."}

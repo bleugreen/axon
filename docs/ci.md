@@ -135,7 +135,6 @@ batch first.
       # SwiftPM sandboxes manifest evaluation with sandbox-exec, which macOS refuses inside the
       # executor's own sandbox.
       swift test --disable-sandbox
-      (cd rust && cargo clippy -p axon-spike-mac --all-targets -- -D warnings)
 
       # Release package layout, signed ad hoc: the Developer ID identity needs a keychain
       # unlock secret this configuration does not carry.

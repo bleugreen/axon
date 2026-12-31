@@ -8,18 +8,15 @@ import Foundation
 /// Everything it shows comes from the daemon over the socket (shell-v2, `ShellContract`), and
 /// everything it does that needs a grant (the Accessibility prompt, Automation consent) is a request
 /// the daemon carries out under its own identity. What is left here needs none: menus and alerts,
-/// reading bundle Info.plists, asking the bundled CLI about the registration, and the updater.
+/// reading bundle Info.plists, and running the bundled CLI, which knows where the login item points
+/// and which finds, verifies and places updates.
 @MainActor
 final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    nonisolated private static let homebrewCaskName = "axon"
-
     private let socketPath = AxonEnvironment.socketPath()
     private lazy var client = DaemonClient(socketPath: socketPath)
     private lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let enclosingBundle = AppBundle.enclosingApp(ofNested: Bundle.main.bundleURL)
-    private let updateChecker = ReleaseUpdateChecker()
-    private let homebrewInstaller: HomebrewInstaller? = HomebrewInstaller.locate().map { HomebrewInstaller(brewURL: $0) }
-    /// Resolving the route suspends, so a second click could otherwise start a second update.
+    /// The menu can be used while the dialog is open, so a second click could otherwise ask twice.
     private var isConfirmingUpdate = false
     private var inputs: MenuInputs
     private var pollInFlight = false
@@ -320,62 +317,60 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         render()
     }
 
+    /// The updater inside the enclosing `Axon.app`, which is the bundle it replaces.
+    private var updateCommand: UpdateCommand? {
+        enclosingBundle.map { UpdateCommand(cli: $0.appendingPathComponent(AppBundle.bundledCLIRelativePath)) }
+    }
+
     private func checkForUpdates() {
+        guard let command = updateCommand else {
+            let reason = "This menu is not inside an Axon.app, so there is nothing for it to update."
+            setUpdate(.failed(reason: reason, update: nil))
+            return
+        }
         setUpdate(.checking)
         let current = inputs.shellVersion
-        Task { @MainActor in
-            do {
-                let update = try await updateChecker.check(currentVersion: current)
-                if update.isUpdateAvailable {
-                    setUpdate(.available(update))
-                } else {
-                    setUpdate(.upToDate(version: update.currentVersion))
+        Task.detached(priority: .userInitiated) {
+            let result = Result { try command.check(current: current) }
+            await MainActor.run { [weak self] in
+                switch result {
+                case let .success(update) where update.updateAvailable:
+                    self?.setUpdate(.available(update))
+                case let .success(update):
+                    self?.setUpdate(.upToDate(version: update.currentVersion))
+                case let .failure(error):
+                    self?.setUpdate(.failed(reason: String(describing: error), update: nil))
                 }
-            } catch {
-                setUpdate(.failed(reason: String(describing: error), update: nil))
             }
         }
     }
 
     private func openReleasePage() {
         guard case let .failed(_, update) = inputs.update, let update else { return }
-        NSWorkspace.shared.open(update.releaseURL)
+        NSWorkspace.shared.open(update.releaseUrl)
     }
 
-    /// Installs the available update over the enclosing `Axon.app` (never this nested bundle), by
-    /// whichever mechanism owns the install, then hands re-registration to launchd. Nothing here
-    /// terminates this process: the finisher's `daemon install` re-registers the jobs, and that is
-    /// what retires this copy.
+    /// Installs the available update over the enclosing `Axon.app` (never this nested bundle), then
+    /// hands re-registration to launchd. Nothing here terminates this process: the finisher's
+    /// `daemon install` re-registers the jobs, and that is what retires this copy.
     private func performAvailableUpdate() {
-        guard case let .available(update) = inputs.update, !isConfirmingUpdate else { return }
-        guard let enclosingBundle else {
-            showAlert(title: "Update Unavailable", message: "This menu is not inside an Axon.app, so there is nothing for it to update.")
-            return
-        }
+        guard case let .available(update) = inputs.update, !isConfirmingUpdate,
+              let enclosingBundle, let command = updateCommand
+        else { return }
         isConfirmingUpdate = true
+        // The dialog runs after the menu item's action returns, so whoever pressed it, an agent
+        // included, is not held until the dialog is answered.
         Task { @MainActor in
-            defer { isConfirmingUpdate = false }
-            let route = await UpdateRoute.confirmed(
-                resolve: { await self.resolveUpdateRoute(for: enclosingBundle) },
-                confirm: { self.confirmUpdate(update, replacing: enclosingBundle, by: $0) }
-            )
-            guard let route else { return }
-            install(update, replacing: enclosingBundle, by: route)
+            let confirmed = confirmUpdate(update, replacing: enclosingBundle)
+            isConfirmingUpdate = false
+            if confirmed { install(update, with: command) }
         }
     }
 
-    private func resolveUpdateRoute(for enclosingBundle: URL) async -> UpdateRoute {
-        guard let installer = homebrewInstaller else { return .direct }
-        return await Task.detached(priority: .userInitiated) {
-            let owned = (try? installer.caskOwns(bundle: enclosingBundle, cask: Self.homebrewCaskName)) ?? false
-            return owned ? .homebrew : .direct
-        }.value
-    }
-
-    private func confirmUpdate(_ update: ReleaseUpdate, replacing enclosingBundle: URL, by route: UpdateRoute) -> Bool {
+    private func confirmUpdate(_ update: UpdateCheck, replacing enclosingBundle: URL) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Update Axon to \(update.latestVersion)?"
-        switch route {
+        switch update.route {
         case .homebrew:
             alert.informativeText = "Axon will install the update via Homebrew and restart."
         case .direct:
@@ -387,52 +382,58 @@ final class MenuShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    private func install(_ update: ReleaseUpdate, replacing enclosingBundle: URL, by route: UpdateRoute) {
-        let socketPath = socketPath
-        if route == .homebrew, let installer = homebrewInstaller {
-            setUpdate(.installing(version: update.latestVersion))
-            Task.detached(priority: .userInitiated) {
-                let outcome = Result {
-                    try installer.upgradeCask(
-                        name: Self.homebrewCaskName,
-                        bundle: enclosingBundle,
-                        to: update.latestVersion
-                    )
-                    // The cask re-registers nothing on upgrade, so the finisher does it, from the
-                    // bundle Homebrew just replaced in place.
-                    try UpdateFinisher.arm(enclosingBundle: enclosingBundle, socketPath: socketPath)
-                }
-                await MainActor.run { [weak self] in
-                    switch outcome {
-                    case .success:
-                        self?.setUpdate(.restarting(version: update.latestVersion))
-                    case let .failure(error):
-                        self?.setUpdate(.available(update))
-                        self?.showAlert(title: "Update Failed", message: String(describing: error))
-                    }
-                }
-            }
-            return
-        }
-
-        setUpdate(.downloading(version: update.latestVersion, progress: 0))
+    private func install(_ update: UpdateCheck, with command: UpdateCommand) {
         let version = update.latestVersion
-        Task { @MainActor in
-            do {
-                let installed = try await ReleaseInstaller().install(update: update, replacing: enclosingBundle) { fraction in
-                    Task { @MainActor [weak self] in
-                        guard let self, case .downloading = self.inputs.update else { return }
-                        self.setUpdate(.downloading(version: version, progress: min(max(fraction, 0), 1)))
-                    }
+        switch update.route {
+        case .homebrew: setUpdate(.installing(version: version))
+        case .direct: setUpdate(.downloading(version: version, progress: 0))
+        }
+        let socketPath = socketPath
+        Task.detached(priority: .userInitiated) {
+            let result = Result {
+                let outcome = try command.install(update) { event in
+                    Task { @MainActor [weak self] in self?.show(event, installing: version) }
                 }
-                setUpdate(.installing(version: installed.version))
-                try UpdateFinisher.arm(enclosingBundle: installed.bundleURL, socketPath: socketPath)
-                setUpdate(.restarting(version: installed.version))
-            } catch {
-                let reason = String(describing: error)
-                setUpdate(.failed(reason: reason, update: update))
-                showAlert(title: "Update Failed", message: reason)
+                // Homebrew registers nothing on upgrade either, so both routes end in the finisher.
+                if case let .installed(_, bundle) = outcome {
+                    try UpdateFinisher.arm(enclosingBundle: bundle, socketPath: socketPath)
+                }
+                return outcome
             }
+            await MainActor.run { [weak self] in self?.finish(update, with: result) }
+        }
+    }
+
+    /// Progress arrives in order but after the fact, so it never moves a finished update back.
+    private func show(_ event: UpdateEvent, installing version: String) {
+        guard case .downloading = inputs.update else { return }
+        switch event {
+        case let .downloading(fraction):
+            setUpdate(.downloading(version: version, progress: min(max(fraction, 0), 1)))
+        case .installing:
+            setUpdate(.installing(version: version))
+        default:
+            break
+        }
+    }
+
+    private func finish(_ update: UpdateCheck, with result: Result<UpdateCommand.Outcome, Error>) {
+        switch result {
+        case let .success(.installed(version, _)):
+            setUpdate(.restarting(version: version))
+        case let .success(.routeChanged(route)):
+            // Nothing ran. The user agreed to the other route, so they are asked about this one.
+            var changed = update
+            changed.route = route
+            setUpdate(.available(changed))
+            performAvailableUpdate()
+        case let .failure(error):
+            let reason = String(describing: error)
+            switch update.route {
+            case .homebrew: setUpdate(.available(update))
+            case .direct: setUpdate(.failed(reason: reason, update: update))
+            }
+            showAlert(title: "Update Failed", message: reason)
         }
     }
 

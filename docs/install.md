@@ -34,7 +34,16 @@ On macOS, `Axon.app` and the menu nested inside it are one versioned unit. If th
 
 ### Updating
 
-The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across without a new prompt. If any check fails, nothing is replaced and the menu offers both another attempt and the release page.
+The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across without a new prompt. If any check fails, nothing is replaced and the menu offers both another attempt and the release page. A copy in a folder you cannot write to, such as `/Applications` for a user who is not an administrator, is not updated either: the menu says so before downloading anything, and an administrator has to install the update.
+
+The same updater runs from a terminal on macOS:
+
+```sh
+axon update check     # say whether a newer release is out
+axon update install   # download it, verify it, and put it where this Axon.app is
+```
+
+`axon update install` only puts the release in place. The daemon and menu keep running the version before it until you run the `daemon install` command it prints at the end, and until then `axon status` shows the new version as **Not yet running**. Only one update runs at a time: a second one, from the menu or a terminal, stops without changing anything. Downloads use the HTTPS proxy set in System Settings, but not an automatic proxy configuration file; behind one of those, set `https_proxy` and use the terminal, or use the install command above. Windows and Linux have no `update` command: run their installer again.
 
 Versions before 0.4.1 cannot update themselves to 0.5.0 or later. Their **Check for Updates** reports that the archive "has no matching nested Axon Editor.app" and changes nothing, because they still look for an editor that Axon no longer includes. Run the install command above again instead, or replace `Axon.app` with the one from the release page and run `axon daemon restart`. The approvals carry across either way.
 
@@ -157,6 +166,9 @@ costs screenshots and screen text and nothing else.
 saying whether launchd has it loaded and running and which program its plist names. A daemon that
 is registered but not loaded is what `axon shutdown` leaves behind; `axon start` loads it again.
 
+`Not yet running:` names a newer Axon that is on this Mac while the daemon still runs an older one,
+which is what `axon update install` leaves. Run the command on the next line to switch to it.
+
 `Orphaned:` lists install directories under `~/.local/lib/axon` that nothing points at. They are
 harmless until an MCP client launches one by its absolute path, at which point that client is
 talking to whatever release the directory holds. Remove the ones you recognize as old.
@@ -246,7 +258,7 @@ security delete-generic-password -s com.bleugreen.axon.active-credential-index -
 
 ### Going back to 0.3.6
 
-0.3.6 is the last release whose daemon is the Swift app. It knows nothing about the menu login
+0.3.6 is the last release before the menu had a login item of its own. It knows nothing about the menu login
 item, so remove that first, then register the 0.3.6 bundle with its own CLI:
 
 ```sh

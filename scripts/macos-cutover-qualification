@@ -80,7 +80,7 @@ CLI_RELATIVE = "Contents/Resources/bin/axon"
 BENCH = HOME / "AxonBench/axn125"
 ROLLBACK = BENCH / "rollback/Axon.app"
 HAND = HOME / "AxonBench/hand"
-# The layout site/public/install.sh writes and Sources/AxonClient/ReleaseInstaller.swift detects:
+# The layout site/public/install.sh writes and rust/axon-cli/src/macos/update.rs detects:
 # <root>/<version>/Axon.app beside a marker holding the version.
 INSTALL_ROOT = HOME / ".local/lib/axon"
 INSTALL_MARKER = ".axon-install-complete"

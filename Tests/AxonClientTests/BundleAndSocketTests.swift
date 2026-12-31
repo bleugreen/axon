@@ -20,48 +20,13 @@ import Testing
     }
 }
 
-@Test func pairedMenuRequiresTheShippedIdentityVersionAndExecutable() throws {
-    let root = FileManager.default.temporaryDirectory
-        .appendingPathComponent("axon-paired-menu-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let daemonURL = root.appendingPathComponent("Axon.app")
-    let menuURL = daemonURL.appendingPathComponent(AppBundle.nestedMenuRelativePath)
-
-    try makeAppBundle(at: daemonURL, identifier: AppBundle.axonDaemonIdentifier, version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL)?.path == menuURL.path)
-
-    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.1.7", executable: "AxonMenu")
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
-
-    try makeAppBundle(at: daemonURL, identifier: "com.example.daemon", version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
-
-    try makeAppBundle(at: daemonURL, identifier: AppBundle.axonDaemonIdentifier, version: "0.3.4", executable: "Axon")
-    try makeAppBundle(at: menuURL, identifier: "com.example.menu", version: "0.3.4", executable: "AxonMenu")
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
-
-    try makeAppBundle(at: menuURL, identifier: AppBundle.axonMenuIdentifier, version: "0.3.4", executable: "AxonMenu")
-    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: menuURL.appendingPathComponent("Contents/MacOS/AxonMenu").path)
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
-
-    try FileManager.default.removeItem(at: menuURL)
-    #expect(AppBundle.pairedMenuURL(beside: daemonURL) == nil)
-}
-
-private func makeAppBundle(at url: URL, identifier: String, version: String, executable: String) throws {
-    let executableURL = url.appendingPathComponent("Contents/MacOS/\(executable)")
-    try FileManager.default.createDirectory(at: executableURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let info: [String: Any] = [
-        "CFBundleIdentifier": identifier,
-        "CFBundleShortVersionString": version,
-        "CFBundleExecutable": executable
-    ]
-    let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-    try data.write(to: url.appendingPathComponent("Contents/Info.plist"))
-    FileManager.default.createFile(atPath: executableURL.path, contents: Data())
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executableURL.path)
+@Test func anExecutableMayBeALinkToARegularFileButNotToADirectory() throws {
+    let link = FileManager.default.temporaryDirectory.appendingPathComponent("axon-link-\(UUID().uuidString)").path
+    for (destination, accepted) in [("/bin/sh", true), ("/bin", false), ("/nonexistent-axon", false)] {
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: destination)
+        defer { try? FileManager.default.removeItem(atPath: link) }
+        #expect(AppBundle.isExecutableRegularFile(atPath: link) == accepted, "\(destination)")
+    }
 }
 
 @Test func socketLineReadRejectsOversizedMessages() throws {

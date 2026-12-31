@@ -76,22 +76,6 @@ public struct JSONRPCError: Codable, Equatable, Error, Sendable {
         self.message = message
         self.data = data
     }
-
-    public static func methodNotFound(_ method: String) -> JSONRPCError {
-        JSONRPCError(code: -32601, message: "Method not found: \(method)")
-    }
-
-    public static func parseError(_ message: String) -> JSONRPCError {
-        JSONRPCError(code: -32700, message: message)
-    }
-
-    public static func invalidParams(_ message: String) -> JSONRPCError {
-        JSONRPCError(code: -32602, message: message)
-    }
-
-    public static func internalError(_ message: String, data: JSONValue? = nil) -> JSONRPCError {
-        JSONRPCError(code: -32603, message: message, data: data)
-    }
 }
 
 public enum JSONValue: Codable, Equatable, Sendable {
@@ -160,25 +144,10 @@ public extension JSONValue {
         return value
     }
 
-    /// The object this value holds, or nil for every other JSON type.
-    var objectValue: [String: JSONValue]? {
-        guard case let .object(value) = self else {
-            return nil
-        }
-        return value
-    }
-
     subscript(key: String) -> JSONValue? {
         guard case let .object(values) = self else {
             return nil
         }
         return values[key]
-    }
-
-    subscript(index: Int) -> JSONValue? {
-        guard case let .array(values) = self, values.indices.contains(index) else {
-            return nil
-        }
-        return values[index]
     }
 }

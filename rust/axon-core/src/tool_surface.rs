@@ -898,7 +898,7 @@ mod tests {
             .remove("linux");
         cases.push(incomplete);
         let mut unknown_backend = valid.clone();
-        unknown_backend["tools"][0]["availability"]["swift"] = json!(true);
+        unknown_backend["tools"][0]["availability"]["amiga"] = json!(true);
         cases.push(unknown_backend);
         let mut non_boolean = valid.clone();
         non_boolean["tools"][0]["availability"]["linux"] = json!("false");

@@ -92,8 +92,7 @@ public struct DaemonReport: Codable, Equatable, Sendable {
     public var ready: Bool
     public var processId: Int
     public var endpoint: String
-    /// Which implementation owns the endpoint, from a daemon that says. The Rust daemons do; the
-    /// Swift daemon does not.
+    /// Which program owns the endpoint, from a daemon that says. Those before 0.4.0 do not.
     public var provenance: DaemonProvenance?
     /// The daemon-to-menu-shell contract version (`ShellContract.version`), from a daemon that
     /// serves the menu shell.
@@ -124,13 +123,5 @@ public struct DaemonReport: Codable, Equatable, Sendable {
         self.session = session
         self.permissions = permissions
         self.capabilities = capabilities
-    }
-}
-
-public extension DaemonReport {
-    /// Reads a report back out of a JSON-RPC result object.
-    init(jsonObject: [String: JSONValue]) throws {
-        let encoded = try JSONEncoder().encode(JSONValue.object(jsonObject))
-        self = try JSONDecoder().decode(DaemonReport.self, from: encoded)
     }
 }
