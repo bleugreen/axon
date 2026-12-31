@@ -56,13 +56,16 @@ the latest.
 through the restore. Start it so that losing the ssh connection does not end it, for example with `nohup`.
 
 The restore puts nothing back until launchd says that it has none of the daemon, the menu and the updater, and none of
-their processes runs. After a minute without that, the bench ends with `NOTHING WAS RESTORED` and what to do by hand,
-and leaves the backup as it is.
+their processes runs. If it does not get that within about a minute, the bench ends with `NOTHING WAS RESTORED` and the
+commands to restore by hand, and leaves the backup as it is.
+
+It takes an app away from `~/Applications/Axon.app` only if it is one of the three builds, byte for byte. Anything else
+there stays, and `9-nothing-left-behind` fails.
 
 Nor is anything restored while an `install.sh` that the bench started may still be running. If one hangs, the bench stops it
 after five minutes. If it cannot, it repeats `INSTALLER-STILL-RUNNING` with the process ids and waits. End those
-processes, and the restore follows. Interrupting the wait instead leaves the Mac as it is, with the backup in
-`~/AxonBench/u335/backup`.
+processes, and the restore follows. Interrupting the wait instead leaves the Mac as it is and prints the
+same commands.
 
 ## The screen-capture alert
 

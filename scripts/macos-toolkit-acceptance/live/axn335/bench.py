@@ -393,13 +393,15 @@ def quit_terminal(facts):
         b.sh("/usr/bin/pkill", "-x", "Terminal")
 
 
-def no_installer_left():
+def no_installer_left(link):
     """The restore depends on this. It fails only if someone interrupts the wait, and then nothing is restored."""
     try:
         for installer in Installer.every:
             installer.stop()
     except BaseException:
-        print(f"NOTHING WAS RESTORED: an install.sh may still be running. What was there is in {BENCH / 'backup'}", flush=True)
+        locks = " ".join(shlex.quote(str(installer.folder / "lock")) for installer in Installer.every)
+        print(f"NOTHING WAS RESTORED: an install.sh may still be running. First end what this lists, until it lists nothing:\n"
+              f"     lsof {locks}\n{t.by_hand(link)}", flush=True)
         raise
 
 
@@ -425,7 +427,7 @@ def go(files, facts, released, older, newer):
     except Exception as error:
         b.verdict("run-error", False, error=repr(error))
     finally:
-        no_installer_left()
+        no_installer_left(link)
         for client in clients:
             u.attempt(client.close)
         u.attempt(quit_terminal, facts)

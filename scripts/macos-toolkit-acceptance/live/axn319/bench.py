@@ -14,7 +14,7 @@ temporary dev.axon.bench302.probe job, Calculator, and ~/AxonBench/u319. Everyth
 before it is changed and compared after it is put back. The privacy database and log are read, never written;
 their rows stay in ~/AxonBench/u319/private.
 """
-import importlib.util, os, pathlib, re, shutil, sys, time
+import importlib.util, os, pathlib, re, shlex, shutil, sys, time
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 spec = importlib.util.spec_from_file_location("axn318", REPO / "scripts/macos-toolkit-acceptance/live/axn318/bench.py")
@@ -26,7 +26,7 @@ ROOT, LINK = b.HOME / ".local/lib/axon", b.HOME / ".local/bin/axon"
 MARKER = ".axon-install-complete"
 OLDEST = ROOT / "0.0.1"  # a finished install the bench adds, so that there is one for the update to prune
 JOBS = (b.DAEMON, b.MENU)
-GONE_WITHIN = 60  # seconds for launchd to end them before a restore
+GONE_WITHIN = 60  # seconds after which a restore stops asking launchd to end them; a question already asked can take longer
 
 
 def plist_of(label):
@@ -155,10 +155,41 @@ def none_loaded(labels):
     return [label for label in labels if b.sh("/bin/launchctl", "print", f"{b.DOMAIN}/{label}")[0] != 113]
 
 
+# The daemons, menus and commands that can change an install. An `axon mcp` cannot.
+PROCESSES = r"/Axon\.app/Contents/(MacOS/Axon$|Resources/bin/axon (daemon|update))|/MacOS/AxonMenu$"
+
+
 def axon_processes():
-    """The daemons, menus and commands that can change an install, or why they could not be listed. An `axon mcp` cannot."""
-    code, out = b.sh("/usr/bin/pgrep", "-fl", r"/Axon\.app/Contents/(MacOS/Axon$|Resources/bin/axon (daemon|update))|/MacOS/AxonMenu$")
+    """Those that run, or why they could not be listed."""
+    code, out = b.sh("/usr/bin/pgrep", "-fl", PROCESSES)
     return [] if code == 1 and not out else out.splitlines() or [f"pgrep ended with {code}"]
+
+
+def by_hand(link):
+    """The restore as commands, for a person, when the bench could not be sure that it was safe."""
+    backup, aside, place = BENCH / "backup", BENCH / f"removed/by-hand-{int(time.time())}", b.HOME / "Applications/Axon.app"
+    q = lambda path: shlex.quote(str(path))
+    plists = [(backup / plist_of(label).name, plist_of(label)) for label in JOBS]
+    return "\n".join([
+        "To restore by hand:",
+        "1. Repeat both of these until, one right after the other, the first says three times that it could not find the service",
+        "   and the second prints nothing. Until then change nothing else, because Axon can still be changing the install.",
+        f"     for job in {b.MENU} {b.UPDATER} {b.DAEMON}; do launchctl bootout {b.DOMAIN}/$job; launchctl print {b.DOMAIN}/$job; done",
+        f"     pgrep -fl {shlex.quote(PROCESSES)}",
+        "   A process that stays has to be ended with `kill` and the number in front of it.",
+        "2. Set the test's folders aside. Copying the backup over them would leave them there.",
+        f"     mkdir -p {q(aside)}",
+        f"     mv {q(ROOT)} {q(aside)}/",
+        f"3. If there is a {place}, move it only if the first of these prints nothing for one of the bench's builds.",
+        f"   Otherwise it is not the bench's.",
+        f"     for build in {q(BENCH)}/candidate*/Axon.app {q(BENCH)}/candidates/*/Axon.app; do echo $build; diff -rq $build {q(place)}; done",
+        f"     mv {q(place)} {q(aside)}/",
+        "4. Put the backup in place.",
+        f"     ditto {q(backup / 'root')} {q(ROOT)}",
+        *(f"     cp -p {q(saved)} {q(plist)}" for saved, plist in plists),
+        f"     ln -sfn {q(link)} {q(LINK)}" if link else f"     rm -f {q(LINK)}",
+        "5. Start it.",
+        *(f"     launchctl bootstrap {b.DOMAIN} {q(plist)}" for _, plist in plists)])
 
 
 def stop_axon(link):
@@ -177,10 +208,7 @@ def stop_axon(link):
         time.sleep(0.5)
     b.verdict("9-axon-stopped", False, stillLoaded=loaded, stillRunning=running)
     b.finish()
-    sys.exit(f"NOTHING WAS RESTORED, because Axon could not be shown to have stopped (loaded: {loaded}, running: {running}). By hand: "
-             f"run `launchctl bootout {b.DOMAIN}/<label>` for {', '.join(labels[1:])} until `launchctl print` finds none of them, "
-             f"move {b.HOME / 'Applications/Axon.app'} away if the run put it there, copy {BENCH / 'backup/root'} over {ROOT} and the "
-             f"backup's two plists to {b.AGENTS}, lead {LINK} to {link}, and run `launchctl bootstrap {b.DOMAIN}` on each plist.")
+    sys.exit(f"NOTHING WAS RESTORED, because Axon could not be shown to have stopped (loaded: {loaded}, running: {running}).\n{by_hand(link)}")
 
 
 def restore(facts, link):

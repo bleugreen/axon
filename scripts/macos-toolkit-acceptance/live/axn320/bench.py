@@ -31,6 +31,7 @@ NESTED_MENU = "Contents/Library/Applications/Axon Menu.app"
 MENU_MAIN = f"{NESTED_MENU}/Contents/MacOS/AxonMenu"
 LAUNCHCTL = "dev.axon.bench320.launchctl"  # the job that runs launchctl inside the desktop session
 LOGS = b.HOME / "Library/Logs/Axon"
+OURS = []  # the unpacked builds: the only bundles this bench puts at IN_PLACE, so the only ones it may take away
 
 
 # ------------------------------------------------------------------------------------- the release feed
@@ -132,6 +133,7 @@ def builds(files, count=2):
         checks[f"{version} notarized"] = (code == 0 and "Notarized Developer ID" in assessed) or assessed
         checks[f"{version} higher than 0.4.1"] = number(version) > [0, 4, 1]
     found.sort(key=lambda build: number(build["version"]))
+    OURS[:] = [build["app"] for build in found]
     checks[f"{count} versions"] = len({build["version"] for build in found}) == len(found) == count
     ok = b.verdict("0-builds", all(value is True for value in checks.values()), checks=checks,
                    builds=[{k: str(v) for k, v in build.items()} for build in found])
@@ -317,26 +319,49 @@ def not_ours():
             "besideInPlace": sorted(path.name for path in IN_PLACE.parent.iterdir()) if IN_PLACE.parent.exists() else None}
 
 
+def is_ours(app):
+    """Whether it is one of the bench's builds, byte for byte. Everything that places one there does it in one step, so an
+    unfinished copy is never at that path."""
+    return not app.is_symlink() and any(same(build, app) is True for build in OURS)
+
+
 def remove_in_place():
-    """The one way this bench takes that bundle away again, proven before anything depends on it."""
-    if not IN_PLACE.exists():
+    """The one way this bench takes that bundle away again, proven before anything depends on it. Whatever else is there
+    belongs to someone, and stays."""
+    if not os.path.lexists(IN_PLACE):
         return True
     aside = BENCH / "removed" / f"in-place-{time.time_ns()}"
     aside.parent.mkdir(exist_ok=True)
+    if not is_ours(IN_PLACE):
+        b.say("in-place-left-alone", why="it is not one of this bench's builds", path=str(IN_PLACE))
+        return False
     try:
-        shutil.move(str(IN_PLACE), str(aside))
+        IN_PLACE.rename(aside)
+        # What was moved is what had to be ours. It can have been exchanged since it was looked at.
+        if not is_ours(aside):
+            aside.rename(IN_PLACE)
+            b.say("in-place-put-back", why="it is not one of this bench's builds", path=str(IN_PLACE))
     except OSError as error:
-        b.say("in-place-removal-error", error=repr(error), removed=not IN_PLACE.exists())
-    return not IN_PLACE.exists()
+        b.say("in-place-removal-error", error=repr(error), removed=not os.path.lexists(IN_PLACE), aside=str(aside))
+    return not os.path.lexists(IN_PLACE)
 
 
 def put_in_place(build):
+    """In one step, and never over something."""
     IN_PLACE.parent.mkdir(exist_ok=True)
-    return b.sh("/usr/bin/ditto", build["app"], IN_PLACE)
+    staging = IN_PLACE.parent / f".axon-bench-{time.time_ns()}"
+    staging.mkdir()
+    copied = b.sh("/usr/bin/ditto", build["app"], staging / "Axon.app")
+    if copied[0] == 0 and not os.path.lexists(IN_PLACE):
+        (staging / "Axon.app").rename(IN_PLACE)
+        staging.rmdir()
+        return copied
+    shutil.rmtree(staging)
+    return copied if copied[0] else (1, f"something is at {IN_PLACE}")
 
 
 def still_free():
-    """Asked last before the restore becomes certain, because the restore takes away whatever is there."""
+    """Asked last before the first change, because the checks were minutes ago."""
     return b.verdict("0-still-nothing-in-place", not os.path.lexists(IN_PLACE), path=str(IN_PLACE))
 
 
@@ -355,6 +380,9 @@ def can_remove(old, new):
     feed, made_folder = Feed(), not IN_PLACE.parent.exists()
     feed.offer(new["version"], new["zip"])
     placed = put_in_place(old)
+    if placed[0]:
+        feed.server.shutdown()
+        return b.verdict("1-can-remove-what-the-updater-placed", False, placed=placed)
     code, out = b.sh(b.cli_of(IN_PLACE), "update", "install", env={**os.environ, FEED: feed.url})
     feed.server.shutdown()
     updated = same(new["app"], IN_PLACE)
@@ -564,8 +592,7 @@ def versioned_leg(feed, old, new, before_rows):
 
 def in_place_leg(feed, old, new, before_rows):
     link = os.readlink(LINK)
-    put_in_place(old)
-    if not register("6-old", IN_PLACE, old, before_rows):
+    if not b.verdict("6-put-in-place", (placed := put_in_place(old))[0] == 0, placed=placed) or not register("6-old", IN_PLACE, old, before_rows):
         return
     menu_updates("7", feed, IN_PLACE, IN_PLACE, new, before_rows)
     b.verdict("7-link-left-alone", os.readlink(LINK) == link, link=os.readlink(LINK))
