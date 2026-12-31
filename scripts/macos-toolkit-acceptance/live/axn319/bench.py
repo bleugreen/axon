@@ -170,6 +170,7 @@ def by_hand(link):
     backup, aside, place = BENCH / "backup", BENCH / f"removed/by-hand-{int(time.time())}", b.HOME / "Applications/Axon.app"
     q = lambda path: shlex.quote(str(path))
     plists = [(backup / plist_of(label).name, plist_of(label)) for label in JOBS]
+    builds = sorted([*BENCH.glob("candidate/Axon.app"), *BENCH.glob("candidates/*/Axon.app")])
     return "\n".join([
         "To restore by hand:",
         "1. Repeat both of these until, one right after the other, the first says three times that it could not find the service",
@@ -180,9 +181,9 @@ def by_hand(link):
         "2. Set the test's folders aside. Copying the backup over them would leave them there.",
         f"     mkdir -p {q(aside)}",
         f"     mv {q(ROOT)} {q(aside)}/",
-        f"3. If there is a {place}, move it only if the first of these prints nothing for one of the bench's builds.",
-        f"   Otherwise it is not the bench's.",
-        f"     for build in {q(BENCH)}/candidate*/Axon.app {q(BENCH)}/candidates/*/Axon.app; do echo $build; diff -rq $build {q(place)}; done",
+        f"3. If there is a {place}, compare it with the bench's builds. Move it only if one of these prints nothing;",
+        "   otherwise it is someone else's and stays.",
+        *(f"     diff -rq {q(build)} {q(place)}" for build in builds),
         f"     mv {q(place)} {q(aside)}/",
         "4. Put the backup in place.",
         f"     ditto {q(backup / 'root')} {q(ROOT)}",
