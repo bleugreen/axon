@@ -1607,10 +1607,7 @@ pub(super) mod tests {
         let app = fixture.app();
         make_bundle(&app, "0.3.6");
         let failure = fixture.install(&app).unwrap_err();
-        assert!(
-            failure.message.contains("already at 0.3.6"),
-            "{failure:?}"
-        );
+        assert!(failure.message.contains("already at 0.3.6"), "{failure:?}");
         assert!(!fixture.requests.lock().unwrap().contains(&"/zip".into()));
 
         // Replaced by something else while the archive was on its way.
@@ -1624,10 +1621,7 @@ pub(super) mod tests {
                 Ok(())
             })
             .unwrap_err();
-        assert!(
-            failure.message.contains("already at 0.3.6"),
-            "{failure:?}"
-        );
+        assert!(failure.message.contains("already at 0.3.6"), "{failure:?}");
         assert_eq!(version_of(&app).as_deref(), Some("0.3.6"));
         assert_eq!(names(app.parent().unwrap()), ["Axon.app"]);
 
