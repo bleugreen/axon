@@ -214,15 +214,30 @@ esac
 class Family:
     """A process and everything it has started, also what outlived its parent."""
 
-    def __init__(self, root):
-        self.known = {root}
+    def __init__(self, root, child=None):
+        """`child` is the Popen of `root` if this process started it, which has to collect it for it to be gone."""
+        self.known, self.child = {root}, child
 
     def running(self):
-        table = [line.split() for line in b.sh("/bin/ps", "-axo", "pid=,ppid=,stat=")[1].splitlines()]
-        parents = {int(pid): int(parent) for pid, parent, state in table if not state.startswith("Z")}
-        while more := {pid for pid, parent in parents.items() if parent in self.known} - self.known:
+        while more := self.children() - self.known:
             self.known |= more
-        return self.known & set(parents)
+        if self.child:
+            self.child.poll()
+        return {pid for pid in self.known if self.exists(pid)}
+
+    def children(self):
+        code, out = b.sh("/usr/bin/pgrep", "-P", ",".join(map(str, self.known)))
+        if code not in (0, 1):  # 1 is none
+            raise RuntimeError(f"could not list the installer's processes: {out}")
+        return {int(pid) for pid in out.split()}
+
+    @staticmethod
+    def exists(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
 
     def signal(self, number):
         for pid in self.running():
@@ -278,9 +293,7 @@ def install_sh(files, latest, version=None, terminal=False):
         try:
             (out / "claim").mkdir()
         except FileExistsError:
-            Family(int((out / "pid").read_text())).stop()
-        if shell:
-            shell.wait()
+            Family(int((out / "pid").read_text()), shell).stop()
     said = (out / "printed").read_text() if (out / "printed").exists() else "the script did not start"
     return int((out / "code").read_text()) if ended else None, said.strip()
 
