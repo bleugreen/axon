@@ -112,6 +112,7 @@ on. Any other dialog fails the run and stays on screen.
 - **`codesign --deep` does not sign everything.** It leaves `Contents/Resources/bin/axon` and the nested menu as they
   were, and `axon update` takes the team from the running command. The bench signs each piece by name.
 - **`~/Applications`, not `/Applications`.** That Mac has a 0.3.6 Axon.app in `/Applications`, and its console user is
-  not an administrator, so nothing there can be replaced. The same code replaces a bundle in either place. The 0.3.6 copy and the other apps in `~/Applications` are compared before and after.
+  not an administrator, so nothing there can be replaced. The same code replaces a bundle in either place. The 0.3.6
+  copy and the other apps in `~/Applications` are compared before and after.
 - **0.4.1 is pruned during the run.** An install keeps two versions, so the backup is the whole of `~/.local/lib/axon`.
 - **The finished update job does not last.** If the bench misses launchd's record of it, step 5 or 7 fails: run it again.
