@@ -418,3 +418,4 @@ outside `~/.local/lib/axon`, is replaced in place. 0.5.0 and earlier in a versio
 in a folder beside their own, and the release's `daemon install` moves it to `~/Applications/Axon.app`.
 So qualify an update from both: the first raises macOS's screen-capture alert once on a Mac that has no
 recent capture from that path, and the second must not.
+`scripts/macos-toolkit-acceptance/live/axn335/bench.py` does both, and runs `install.sh` too.
