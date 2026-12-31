@@ -9,13 +9,13 @@ whether a tampered archive is refused with nothing changed.
 | File | What it is |
 | --- | --- |
 | `bench.py` | The bench |
-| `transcript-run3.jsonl` | The complete run that passed, one JSON object per step |
+| `transcript-run3.jsonl`, `transcript-run4.jsonl` | Each complete run that passed, one JSON object per step |
 | `transcript-refusals.jsonl` | `refusals` with the corrected `bench.py`, at `8006543c` |
 
-## Results of run 3
+## Results of runs 3 and 4
 
-All 67 steps passed on bgsrv-mac on 2026-12-30, and the Mac was put back exactly. Both builds were main `2dcd47fb` plus
-a version commit:
+All 67 steps passed on bgsrv-mac on 2026-12-30 and again on 2026-12-31, and the Mac was put back exactly each time. Both
+runs used the same two builds, main `2dcd47fb` plus a version commit:
 
 | Build | Release dry run | sha256 of the zip |
 | --- | --- | --- |
@@ -28,10 +28,9 @@ a version commit:
 - **Permissions:** both grants held, the same 121 privacy rows were there at every stage, and nothing prompted but the
   screen-capture reminder below.
 
-The script that ran was `2dcd47fb`'s with three corrections patched in on that Mac (sha256 `14b56885...`). `bench.py`
-here makes the same corrections in a tidier form, so its text differs from the one behind that transcript. Its `refusals`
-passed all 15 steps with the same two archives on another Mac on 2026-12-31, at `8006543c`. Only
-how the feed is named and cleared, and the restore, changed after that.
+Run 3 used `2dcd47fb`'s script with three corrections patched in on that Mac (sha256 `14b56885...`). Run 4 used
+`bench.py` as it is here, at `b23df683`, which makes the same corrections in another form. `refusals` alone also passed
+all 15 steps on another Mac, at `8006543c`.
 
 ## What went wrong before that
 
@@ -101,8 +100,8 @@ macOS shows "Axon is requesting to bypass the system private window picker" at t
 | 6 | one | First capture from `~/Applications/Axon.app` |
 | 7 | none | 0.4.3 replaced 0.4.2 at the path of step 6 |
 
-Nobody answered them, so the transcript's `open` count is 1 at step 5 and stays at 2 from step 6 to the end. macOS now
-knows all three paths, so a rerun on that Mac may show none. The bench records the reminder as informational and goes
+Nobody answered them, so the transcript's `open` count is 1 at step 5 and stays at 2 from step 6 to the end. macOS then
+knew all three paths, and run 4 raised none. The bench records the reminder as informational and goes
 on. Any other dialog fails the run and stays on screen.
 
 ## Things that are easy to get wrong
