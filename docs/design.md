@@ -87,7 +87,7 @@ The daemon answers `look` as JSON, already redacted and cut to the requested dep
 
 Full app observations request a screenshot by default. App lists, `look(since:)` change checks, and semantic-target child pages do not, because those shapes either precede an observation or refine one the caller already holds. `screenshot: false` and `--no-screenshot` opt a full observation out. Every backend applies the shared axon-core image budget before transport: PNG, lossless, with the long edge bounded to 1280 pixels and no upscaling. Capture unavailability does not discard an accessibility observation; the image field stays absent and `screenshotUnavailable` carries a stable machine-readable code plus the backend reason.
 
-Ambiguous semantic-name results may eventually carry cropped thumbnails for individual candidates, especially when labels alone cannot distinguish a large repeated set. That belongs in the shared ambiguity result after the Swift and Rust facade shapes converge: each candidate should reference a bounded crop derived from the observation image, not initiate a second capture. This stage deliberately adds no candidate thumbnails.
+Ambiguous semantic-name results may eventually carry cropped thumbnails for individual candidates, especially when labels alone cannot distinguish a large repeated set. That belongs in the shared ambiguity result: each candidate should reference a bounded crop derived from the observation image, not initiate a second capture. This stage deliberately adds no candidate thumbnails.
 
 Bounded readiness waits reuse the command router's clock and interval seams. `wait_for_value` repeatedly resolves one locator and evaluates readable AX fields. `wait_for_stability` instead compares complete app observation signatures, including the accessibility tree and focused element, so navigation readiness is not forced into a value-only predicate. Stability means the signature has remained unchanged for a caller-bounded window; change means it differs from the initial signature. Every timeout returns the final captured observation.
 
@@ -231,7 +231,7 @@ The implementation path was Swift first:
 - good fit for a long-running macOS service
 - simpler permission and app lifecycle integration than Python
 
-Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, observation formatting, and the delivery contract are implemented once. Swift remains the language of the macOS clients: the CLI and the menu bar app.
+Since 0.4.0 the macOS daemon is Rust (`rust/axon-mac` over the platform-neutral `rust/axon-core`), the same shape the Windows and Linux daemons have, so locator scoring, observation formatting, and the delivery contract are implemented once. Since 0.5.0 the `axon` command line on macOS is Rust too (`rust/axon-cli`). Swift remains only in the menu bar app and the small client library it links.
 
 The daemon uses `ApplicationServices` directly. Direct `ApplicationServices` is more verbose than AXSwift, but the extra work is bounded: the hardest parts are still tree modeling, locator resolution, daemon lifecycle, screenshots, and action verification.
 

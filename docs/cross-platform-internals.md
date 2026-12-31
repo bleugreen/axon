@@ -1664,7 +1664,7 @@ consent service), and decoded and re-encoded by the shell's models
 
 To update, and for Use This Copy, the shell arms the one-shot `dev.axon.updater` job with exactly
 `<enclosing Axon.app>/Contents/Resources/bin/axon daemon install`. That is a path and two words, which
-is how the Rust CLI could take that path in 0.5.0 without the shell changing. Menus already installed
+is how the Rust CLI took over that path in 0.5.0 without the shell changing. Menus already installed
 call it too, so the path and the words have to keep working. That job is the only one the shell knows how
 to write (`Sources/AxonMenuApp/UpdateFinisher.swift`).
 

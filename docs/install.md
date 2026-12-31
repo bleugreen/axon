@@ -28,13 +28,15 @@ irm https://axn.dev/install.ps1 | iex
 
 The installer registers a per-user Task Scheduler entry and both steady-state install and uninstall run without Administrator access. The archive contains the `axon-win.exe` command-line interface and its sibling `axon-win-daemon.exe`, which runs without opening a console window. Both executables must be present and validly signed before the installer changes the registration.
 
-The installers verify the release checksum, install into a permanent versioned directory, register the daemon from that immutable location, and put a stable CLI entry point on `PATH`. Linux maintains `~/.local/lib/axon/current`; Windows maintains `%LOCALAPPDATA%\Axon\current` and the stable command name `axon.exe`. Upgrades repoint these aliases, so external MCP configurations do not retain an older bridge. Pin a release with `AXON_VERSION=0.3.1` on macOS or Linux. In PowerShell, set `$env:AXON_VERSION = '0.3.1'` before running the installer.
+The installers verify the release checksum, install into a permanent versioned directory, register the daemon from that immutable location, and put a stable CLI entry point on `PATH`. Linux maintains `~/.local/lib/axon/current`; Windows maintains `%LOCALAPPDATA%\Axon\current` and the stable command name `axon.exe`. Upgrades repoint these aliases, so external MCP configurations do not retain an older bridge. Pin a release with `AXON_VERSION=0.5.0` on macOS or Linux. In PowerShell, set `$env:AXON_VERSION = '0.5.0'` before running the installer.
 
 On macOS, `Axon.app` and the menu nested inside it are one versioned unit. If the nested menu is missing or mismatched, reinstall Axon rather than copying applications around by hand.
 
 ### Updating
 
-The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across without a new prompt. If any check fails, nothing is replaced and the menu offers both another attempt and the release page. A copy in a folder you cannot write to, such as `/Applications` for a user who is not an administrator, is not updated either: the menu says so before downloading anything, and an administrator has to install the update.
+The menu bar's **Check for Updates** performs the update itself unless the copy it is running from is the one Homebrew installed. It resolves the newest release from GitHub, downloads the archive, verifies its published checksum, that it is signed by the same developer identity as the copy asking, and that it carries the daemon, the CLI, and the nested menu at the release's version, and then replaces the install in place: a bundle at a fixed path such as `/Applications/Axon.app` is swapped where it stands, and an `install.sh` install gets a new version directory beside the current one. It finishes by re-registering the daemon and the menu from the new bundle, which is what carries the Accessibility and Screen Recording approvals across. If any check fails, nothing is replaced and the menu offers both another attempt and the release page. A copy in a folder you cannot write to, such as `/Applications` for a user who is not an administrator, is not updated either: the menu says so before downloading anything, and an administrator has to install the update.
+
+At the first screenshot from a folder that Axon has not run from before, macOS shows an alert that Axon "is requesting to bypass the system private window picker". An `install.sh` install gets a new folder with each version, so expect the alert once after each update. Axon keeps working while it is open; choose **Allow** to close it.
 
 The same updater runs from a terminal on macOS:
 
@@ -45,7 +47,7 @@ axon update install   # download it, verify it, and put it where this Axon.app i
 
 `axon update install` only puts the release in place. The daemon and menu keep running the version before it until you run the `daemon install` command it prints at the end, and until then `axon status` shows the new version as **Not yet running**. Only one update runs at a time: a second one, from the menu or a terminal, stops without changing anything. Downloads use the HTTPS proxy set in System Settings, but not an automatic proxy configuration file; behind one of those, set `https_proxy` and use the terminal, or use the install command above. Windows and Linux have no `update` command: run their installer again.
 
-Versions before 0.4.1 cannot update themselves to 0.5.0 or later. Their **Check for Updates** reports that the archive "has no matching nested Axon Editor.app" and changes nothing, because they still look for an editor that Axon no longer includes. Run the install command above again instead, or replace `Axon.app` with the one from the release page and run `axon daemon restart`. The approvals carry across either way.
+Unless Homebrew installed them, versions before 0.4.1 cannot update themselves to 0.5.0 or later. Their **Check for Updates** reports that the archive "has no matching nested Axon Editor.app" and changes nothing, because they still look for an editor that Axon no longer includes. Run the install command above again instead, or replace `Axon.app` with the one from the release page and run the new copy's `Contents/Resources/bin/axon daemon install`. The approvals carry across either way.
 
 The copy Homebrew installed still updates through `brew upgrade --cask bleugreen/tap/axon`, which the menu item runs for you. If Homebrew finishes without installing the offered version, the menu reports that instead of restarting. An Axon cask installed elsewhere on the machine does not change how another copy updates, and that update leaves the cask's copy alone.
 
@@ -91,7 +93,7 @@ brew install --cask bleugreen/tap/axon
 axon
 ```
 
-The direct installer refuses to create a second installation when the Homebrew cask is already installed. Upgrade a Homebrew-managed machine with `brew upgrade --cask bleugreen/tap/axon`.
+The direct installer refuses to create a second installation when the Homebrew cask is already installed. Upgrade a Homebrew-managed machine with `brew upgrade --cask bleugreen/tap/axon`, then run `axon daemon install` to restart Axon on the new version.
 
 Running `axon` with no arguments starts Axon, checks its local connection, and requests Accessibility permission only when it is missing. Once setup is healthy, continue to [Connect your agent](connect.md).
 
@@ -107,7 +109,7 @@ Opening `Axon.app` from Finder, Spotlight, or `open` never starts a second daemo
 
 A copy running from a temporary location, such as an app opened straight from Downloads that macOS runs from a translocated path, is not registered: move `Axon.app` to Applications first.
 
-After dragging 0.4.0 over a running 0.3.x, or after `brew upgrade`, run `axon start` from a terminal. Opening `Axon.app` while the 0.3.x app is still running may only bring that running app forward instead of starting the new bundle; `axon start` does not depend on Launch Services.
+After replacing `Axon.app` while Axon is running, by dragging a new copy over it or with `brew upgrade`, run the new copy's `Contents/Resources/bin/axon daemon install` from a terminal. With Homebrew, `axon daemon install` is enough. It restarts the daemon and the menu on the new version. `axon start` and opening `Axon.app` can leave the older daemon running.
 
 **Quit Axon Menu** quits only the menu bar app. The daemon keeps serving agents, and the menu stays quit until you open `Axon.app` again or run `axon start`. Nothing in the menu stops the daemon; `axon shutdown` does.
 
