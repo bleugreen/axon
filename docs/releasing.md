@@ -395,7 +395,8 @@ must be newer, the checksum must match, the archive must hold what an install ne
 the bundle must be signed by the team that signed the running copy and pass Gatekeeper. So a feed can only
 ever offer builds that this team signed. The command names the address on stderr whenever it is used.
 
-A menu that launchd started sees the variable only if launchd has it:
+A menu that launchd started sees the variable only if launchd has it for the desktop session. Run this in a
+terminal on that Mac's desktop, not over ssh:
 
 ```sh
 launchctl setenv AXON_UPDATE_RELEASE_URL http://127.0.0.1:8000/latest
@@ -405,4 +406,9 @@ launchctl unsetenv AXON_UPDATE_RELEASE_URL
 launchctl kickstart -k gui/$(id -u)/dev.axon.menu
 ```
 
-`scripts/macos-toolkit-acceptance/live/axn320/bench.py` does all of this on the bench.
+Over ssh, `launchctl setenv` succeeds but sets the variable for `user/<uid>`, which the menu, a job in
+`gui/<uid>`, does not inherit, so the menu goes on asking GitHub. `launchctl getenv` over ssh reads that same wrong
+domain. What the menu will get is in the `environment` block of `launchctl print gui/$(id -u)`.
+
+`scripts/macos-toolkit-acceptance/live/axn320/bench.py` does all of this on the bench, and works over ssh because
+it has a one-shot job in `gui/<uid>` run `launchctl setenv`.
