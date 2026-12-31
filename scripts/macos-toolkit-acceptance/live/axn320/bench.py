@@ -461,9 +461,11 @@ def menu_updates(step, feed, app, target, new, before_rows, finisher=None):
     printed = printed_since(log, logged)
     percents = {found[1] for item in shown if (found := re.match(rf"Downloading {re.escape(new['version'])}\.\.\. (\d+)%", item))}
     b.verdict(f"{step}-menu-shows-progress", len(percents) > 1, shown=shown, pressed=pressed)
+    # The finished record has to name the command. The sightings of it running can be missed, so they only corroborate.
+    told = str(b.cli_of(finisher or target))
     b.verdict(f"{step}-launchd-finished-it", finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1"
-              and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed)
-              and all(s["launchdProgram"] == str(b.cli_of(finisher or target)) for s in sightings),
+              and finished.get("program") == told and all(s["launchdProgram"] == told for s in sightings)
+              and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed),
               sightings=sightings, jobAsItEnded=finished, plistLeft=plist.exists(), log=printed)
     now, placed = t.plists(), same(new["app"], target)
     b.verdict(f"{step}-the-new-bytes-are-there", placed is True and not quarantined(target) and not leftovers(target.parent)

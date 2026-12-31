@@ -13,7 +13,7 @@ window, and quits Terminal only if it started it.
 Touches: what ../axn320/bench.py touches, with ~/AxonBench/u335 in place of its folder, and Terminal. macOS's record of
 screen-capture approvals is the user's consent: it is read, never written. So are the privacy database and log.
 """
-import datetime, importlib.util, json, os, pathlib, plistlib, queue, shlex, shutil, subprocess, sys, threading, time, urllib.parse
+import datetime, importlib.util, json, os, pathlib, plistlib, queue, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 spec = importlib.util.spec_from_file_location("axn320", REPO / "scripts/macos-toolkit-acceptance/live/axn320/bench.py")
@@ -28,6 +28,7 @@ RELEASED = "0.5.0"
 RELEASED_ZIP = "6b50e30041621046b1189d9efa39203318563dc37083eaa139ebdcfb24c6efb9"
 APPROVALS = b.HOME / "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
 FORGOTTEN = datetime.timedelta(days=30)  # without a capture, after which macOS asks about a path again
+PATIENCE, GRACE = 300, 60  # seconds for install.sh to end, and then to put back what it replaced once it is asked to stop
 
 
 # ------------------------------------------------------------------------------------- macOS's record of approvals
@@ -210,9 +211,45 @@ esac
 """
 
 
+class Family:
+    """A process and everything it has started, also what outlived its parent."""
+
+    def __init__(self, root):
+        self.known = {root}
+
+    def running(self):
+        table = [line.split() for line in b.sh("/bin/ps", "-axo", "pid=,ppid=,stat=")[1].splitlines()]
+        parents = {int(pid): int(parent) for pid, parent, state in table if not state.startswith("Z")}
+        while more := {pid for pid, parent in parents.items() if parent in self.known} - self.known:
+            self.known |= more
+        return self.known & set(parents)
+
+    def signal(self, number):
+        for pid in self.running():
+            try:
+                os.kill(pid, number)
+            except ProcessLookupError:
+                pass
+
+    def stop(self):
+        """Returns once none of it runs, however long that takes: the restore must not have company."""
+        if not b.wait_for(lambda: not self.running(), 5):
+            # Asked first, because install.sh then puts back what it replaced.
+            self.signal(signal.SIGTERM)
+            b.wait_for(lambda: not self.running(), GRACE)
+        while self.running():
+            # Held still before it is killed, so that nothing new is started and lost sight of in between.
+            held = None
+            while held != (held := self.running()):
+                self.signal(signal.SIGSTOP)
+            self.signal(signal.SIGKILL)
+            if not b.wait_for(lambda: not self.running(), 10):
+                u.attempt(b.say, "INSTALLER-CANNOT-BE-STOPPED", processes=sorted(self.running()), waiting="nothing is restored until it ends")
+
+
 def install_sh(files, latest, version=None, terminal=False):
     """This checkout's install.sh, as a person runs it with `latest` published, over ssh or in Terminal. Returns its exit
-    code, or None if it did not end, and what it printed."""
+    code, or None if it had to be stopped, and what it printed. However this is left, the installer is not running."""
     stub, published = BENCH / "stub/curl", BENCH / "latest"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text(CURL.format(latest=shlex.quote(str(published)), files=shlex.quote(str(files))))
@@ -221,18 +258,30 @@ def install_sh(files, latest, version=None, terminal=False):
     # No Homebrew on this PATH: a stale cask receipt would make the installer stop before it starts.
     env = {"HOME": str(b.HOME), "PATH": f"{stub.parent}:/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
            **({"AXON_VERSION": version} if version else {})}
-    if not terminal:
-        return b.sh("/bin/sh", INSTALLER, timeout=300, env=env)
-    out = BENCH / f"terminal-{time.time_ns()}"
+    out = BENCH / f"install-{time.time_ns()}"
     out.mkdir()
     script = out / "install.command"
     command = shlex.join(["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), "/bin/sh", str(INSTALLER)])
-    printed, code = shlex.quote(str(out / "printed")), shlex.quote(str(out / "code"))
-    script.write_text(f"#!/bin/zsh\n{command} > {printed} 2>&1\nprint $? > {code}.part && mv {code}.part {code}\n")
+    pid, claim, printed, code = (shlex.quote(str(out / name)) for name in ("pid", "claim", "printed", "code"))
+    # Whichever makes the `claim` folder first decides whether this runs: a Terminal that comes to it late finds it taken.
+    script.write_text(f"#!/bin/zsh\nprint $$ > {pid}\nmkdir {claim} || exit\n{command} > {printed} 2>&1\n"
+                      f"print $? > {code}.part && mv {code}.part {code}\n")
     script.chmod(0o755)
-    b.sh("/usr/bin/open", "-a", "Terminal", script)
-    ended = b.wait_for((out / "code").exists, 180)
-    said = (out / "printed").read_text() if (out / "printed").exists() else "Terminal did not start the script"
+    shell = None
+    try:
+        if terminal:
+            b.sh("/usr/bin/open", "-a", "Terminal", script)
+        else:
+            shell = subprocess.Popen(["/bin/zsh", str(script)], stdin=subprocess.DEVNULL, start_new_session=True)
+        ended = b.wait_for((out / "code").exists, PATIENCE)
+    finally:
+        try:
+            (out / "claim").mkdir()
+        except FileExistsError:
+            Family(int((out / "pid").read_text())).stop()
+        if shell:
+            shell.wait()
+    said = (out / "printed").read_text() if (out / "printed").exists() else "the script did not start"
     return int((out / "code").read_text()) if ended else None, said.strip()
 
 
