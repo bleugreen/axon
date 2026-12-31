@@ -80,8 +80,6 @@ as a credential, financial detail, or personal data with a marker such as
 
 - `wait_for_value` returns the text that matched and the element's last observed text.
 - `type` returns the text it read back from the field.
-- `wait_for_value` and action results carry the title of the element they resolved, and
-  of any other candidates.
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
@@ -167,6 +165,18 @@ deliberately not the observation's `⟨N unreadable nodes⟩` marker: the marker
 reports children the observation dropped for any reason, including readable ones
 folded into a parent's label, so the two answer different questions and can
 disagree in both directions.
+
+A text location never matches text that `look` withholds. Such a request answers that the text is
+missing, as it does for text that is not there, so it cannot be used to test a guess at a secret.
+Target the element by its semantic name instead, or by another text of its own that `look` shows.
+The same rule applies to screen text, which is judged by the patterns alone: a value withheld in
+the tree only for what its field or an element around it is called can still be matched on screen,
+where `screenText` shows it too.
+
+The `resolution` in an action or `wait_for_value` answer, and the candidates in an
+ambiguous-name error, carry the `<redacted: ...>` marker in place of any text that `look`
+withholds. Resolving a name still compares the original text.
+
 App observations also report `focus`. `available` includes the focused element's
 role and label plus its semantic name when that element belongs to the captured
 tree. `none` means the app reported no focused UI element. `inaccessible` means

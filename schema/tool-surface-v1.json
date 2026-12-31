@@ -520,7 +520,7 @@
               },
               {
                 "additionalProperties" : false,
-                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
+                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
                 "properties" : {
                   "location" : {
                     "additionalProperties" : false,
@@ -894,7 +894,7 @@
               },
               {
                 "additionalProperties" : false,
-                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
+                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
                 "properties" : {
                   "location" : {
                     "additionalProperties" : false,
@@ -1147,7 +1147,7 @@
               },
               {
                 "additionalProperties" : false,
-                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
+                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
                 "properties" : {
                   "location" : {
                     "additionalProperties" : false,
@@ -1370,7 +1370,7 @@
               },
               {
                 "additionalProperties" : false,
-                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
+                "description" : "Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS.",
                 "properties" : {
                   "location" : {
                     "additionalProperties" : false,

@@ -90,7 +90,12 @@ impl TextLocationResolver {
         snapshot: &Snapshot,
         recognized: &[RecognizedText],
     ) -> TextLocationResolution {
-        let ax = ax_candidates(&target.text, snapshot);
+        let ax = match target.source {
+            TextLocationSource::Screenshot => Vec::new(),
+            TextLocationSource::Ax | TextLocationSource::Auto => {
+                ax_candidates(&target.text, snapshot)
+            }
+        };
         // An empty AX result is the only case worth explaining, so the opaque-node walk
         // is confined to it and the common path pays nothing for the diagnostic.
         let opaque_node_count = match target.source {
@@ -157,30 +162,39 @@ fn opaque_node_count(snapshot: &Snapshot) -> usize {
         .count()
 }
 
+/// Elements with a matching text that a full look shows.
+///
+/// Withheld text is not matched, rather than matched and hidden: a match would tell the caller that
+/// the element contains the text it guessed.
 fn ax_candidates(text: &TextMatcher, snapshot: &Snapshot) -> Vec<TextLocationCandidate> {
-    let mut nodes = Vec::new();
+    let redacted = crate::redact_snapshot(snapshot);
+    let (mut nodes, mut shown) = (Vec::new(), Vec::new());
     for window in &snapshot.app.windows {
         flatten(&window.root, &mut nodes);
     }
+    for window in &redacted.app.windows {
+        flatten(&window.root, &mut shown);
+    }
     nodes
         .into_iter()
+        .zip(shown)
         .enumerate()
-        .filter_map(|(index, node)| {
+        .filter_map(|(index, (node, shown))| {
             let frame = node
                 .frame
                 .filter(|frame| frame.width > 0.0 && frame.height > 0.0)?;
-            let (field, matched_text) =
-                readable_attributes(node)
-                    .into_iter()
-                    .find_map(|(field, value)| {
-                        value
-                            .filter(|value| text.matches(Some(value)))
-                            .map(|value| (field, value))
-                    })?;
+            let (field, matched_text) = readable_attributes(node)
+                .into_iter()
+                .zip(readable_attributes(shown))
+                .find_map(|((field, value), (_, shown))| {
+                    value
+                        .filter(|value| shown == Some(value) && text.matches(Some(value)))
+                        .map(|value| (field, value))
+                })?;
             Some(TextLocationCandidate {
                 index,
                 handle: Some(snapshot.handle(index)),
-                role: node.role.clone(),
+                role: shown.role.clone(),
                 matched_text: matched_text.to_owned(),
                 source: TextLocationSource::Ax,
                 frame,
@@ -191,11 +205,14 @@ fn ax_candidates(text: &TextMatcher, snapshot: &Snapshot) -> Vec<TextLocationCan
         .collect()
 }
 
+/// Recognized items with a matching text that `look` shows as screen text.
 fn ocr_candidates(text: &TextMatcher, recognized: &[RecognizedText]) -> Vec<TextLocationCandidate> {
     recognized
         .iter()
         .enumerate()
-        .filter(|(_, item)| text.matches(Some(&item.text)))
+        .filter(|(_, item)| {
+            text.matches(Some(&item.text)) && crate::shown_text(&item.text) == item.text
+        })
         .map(|(index, item)| {
             let mut reasons = vec![format!("ocr {}", text.reason())];
             if let Some(confidence) = item.confidence {

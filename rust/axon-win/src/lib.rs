@@ -2244,6 +2244,90 @@ mod tests {
         page["children"]["children"].clone()
     }
 
+    const CARD: &str = "Card: 4111 1111 1111 1111";
+
+    /// [`code_router`] with a password field and a card number beside the code.
+    fn withheld_router() -> Router<FakeBackend> {
+        let mut router = code_router("Main", "Recovery code");
+        let secure = Node {
+            subrole: Some("IsPassword".into()),
+            value: Some("hunter2".into()),
+            ..node("Vault")
+        };
+        let card = Node {
+            value: Some(CARD.into()),
+            ..node("Billing")
+        };
+        let root = &mut router.backend.snapshot.app.windows[0].root;
+        root.children.extend([secure, card]);
+        root.child_count = Some(root.children.len());
+        router.backend.recognized = vec![recognized(CARD, 100.0), recognized("Backlog", 200.0)];
+        router.backend.ocr_hit_target = Some(node("Backlog"));
+        router
+    }
+
+    #[test]
+    fn a_text_location_never_matches_what_a_plain_look_withholds() {
+        let mut router = withheld_router();
+        let clicks = router.backend.clicks.clone();
+        let mut click = |text: &str, source: &str| {
+            router
+                .request(request(
+                    "click",
+                    json!({
+                        "target": {"location": {
+                            "app": "App", "text": {"contains": text}, "source": source
+                        }},
+                        "deliveryPolicy": "foregroundPermitted"
+                    }),
+                ))
+                .unwrap()
+        };
+        for source in ["ax", "auto", "screenshot"] {
+            for guess in ["hunt", "4111", "Card:", "alph"] {
+                let JsonRpcResponse::Failure(failure) = click(guess, source) else {
+                    panic!("{guess} matched withheld text through {source}")
+                };
+                assert_eq!(
+                    failure.error.message,
+                    "text location resolution was Missing"
+                );
+                assert_eq!(failure.error.data, None);
+            }
+        }
+        assert_eq!(*clicks.borrow(), 0);
+
+        // Text a look shows still finds the element that holds withheld text, and screen text.
+        for (shown, source) in [("vaul", "auto"), ("backl", "screenshot")] {
+            let JsonRpcResponse::Success(success) = click(shown, source) else {
+                panic!("{shown} is shown and must match")
+            };
+            assert_eq!(success.result["dispatchSuccess"], true);
+            assert!(!success.result.to_string().contains("hunter2"));
+        }
+    }
+
+    #[test]
+    fn acting_by_name_never_returns_what_a_plain_look_withholds() {
+        let mut router = withheld_router();
+        let full = coverage_request(&mut router, "look", json!({"app":"App","screenshot":false}));
+        let children = &full["app"]["windows"][0]["root"]["children"];
+        let code = &children[0]["children"][0]["children"][0];
+        assert_eq!(code["value"], WITHHELD);
+        for element in [code, &children[1], &children[2]] {
+            let result = coverage_request(
+                &mut router,
+                "invoke",
+                json!({"target":{"app":"App","name":element["name"]},"name":"Invoke"}),
+            );
+            assert_eq!(result["resolution"]["status"], "unique");
+            let text = result.to_string();
+            for secret in ["alpha", "hunter2", "4111"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+    }
+
     #[test]
     fn a_child_page_withholds_what_a_full_look_withholds() {
         for (window_title, panel_description) in

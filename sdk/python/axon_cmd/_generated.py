@@ -287,7 +287,7 @@ class ClickParamsTarget4Location(TypedDict, total=False):
 
 
 class ClickParamsTarget4(TypedDict, total=False):
-    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
     location: Required[ClickParamsTarget4Location]
 
@@ -437,7 +437,7 @@ class ScrollParamsTargetTarget4Location(TypedDict, total=False):
 
 
 class ScrollParamsTargetTarget4(TypedDict, total=False):
-    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
     location: Required[ScrollParamsTargetTarget4Location]
 
@@ -543,7 +543,7 @@ class ScrollParamsAppTarget4Location(TypedDict, total=False):
 
 
 class ScrollParamsAppTarget4(TypedDict, total=False):
-    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
     location: Required[ScrollParamsAppTarget4Location]
 
@@ -653,7 +653,7 @@ class DragParamsFrom4Location(TypedDict, total=False):
 
 
 class DragParamsFrom4(TypedDict, total=False):
-    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
     location: Required[DragParamsFrom4Location]
 
@@ -744,7 +744,7 @@ class DragParamsTo4Location(TypedDict, total=False):
 
 
 class DragParamsTo4(TypedDict, total=False):
-    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
+    """Text location target object: { location: { app, text, source? } }. Resolves visible text to a click/drag/scroll point using AX text or screenshot OCR without callers providing coordinates. Text that look withholds as <redacted: ...> is never matched; target that element by its semantic name instead. Rendered web content frequently exposes no accessibility text at all, so auto or screenshot is the reliable path for web links on macOS."""
 
     location: Required[DragParamsTo4Location]
 

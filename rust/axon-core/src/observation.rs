@@ -398,6 +398,17 @@ fn contains_luhn_card(value: &str) -> bool {
         })
 }
 
+/// A text as `look` shows it, or the marker that replaces it, where only the patterns decide: screen
+/// text, roles and action names. An element's value also depends on what stands around it.
+pub(crate) fn shown_text(text: &str) -> String {
+    let mut value = Value::String(text.to_owned());
+    redact_observation(&mut value);
+    match value {
+        Value::String(shown) => shown,
+        _ => unreachable!("redaction only replaces strings with strings"),
+    }
+}
+
 /// Formats platform OCR results for the public observation contract.
 ///
 /// Geometry remains on RecognizedText for text-location resolution even when frames is false;
@@ -428,7 +439,7 @@ pub fn format_screen_text(recognized: &[RecognizedText], frames: bool) -> Value 
             .take(OBSERVATION_SCREEN_TEXT_MAX_ITEMS)
             .map(|item| {
                 let mut object = Map::new();
-                object.insert("text".into(), Value::String(item.text.clone()));
+                object.insert("text".into(), Value::String(shown_text(&item.text)));
                 if let Some(confidence) = item.confidence.filter(|value| value.is_finite()) {
                     object.insert("confidence".into(), Value::from(confidence));
                 }
@@ -439,9 +450,7 @@ pub fn format_screen_text(recognized: &[RecognizedText], frames: bool) -> Value 
                             .expect("recognized text frame serialization cannot fail"),
                     );
                 }
-                let mut value = Value::Object(object);
-                redact_observation(&mut value);
-                value
+                Value::Object(object)
             })
             .collect(),
     )
