@@ -54,7 +54,7 @@ updates can delete. Register it from your shell so the home-directory variable i
 absolute executable path stored by the client:
 
 ```sh
-claude mcp add axon -- "$HOME/.local/bin/axon" mcp                      # macOS
+claude mcp add axon -- "$HOME/.local/bin/axon" mcp                      # macOS (install.sh)
 claude mcp add axon -- "$HOME/.local/lib/axon/current/axon-linux" mcp   # Linux
 ```
 
@@ -63,6 +63,11 @@ claude mcp add axon -- "$HOME/.local/lib/axon/current/axon-linux" mcp   # Linux
 $axon = Join-Path $env:LOCALAPPDATA 'Axon\current\axon.exe'
 claude mcp add axon -- $axon mcp
 ```
+
+Only `install.sh` makes the `~/.local/bin/axon` link. For other macOS installs, register the path of
+that copy instead: `/opt/homebrew/bin/axon` for Homebrew, or
+`/Applications/Axon.app/Contents/Resources/bin/axon` for an `Axon.app` you dragged into Applications.
+Both stay the same across updates.
 
 The installer prints the corresponding Claude and Codex commands with the resolved path. Before
 0.5.0, the macOS installer printed the versioned path instead. If your client's Axon command contains
