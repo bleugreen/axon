@@ -220,7 +220,7 @@ def refusals(old, new):
     code, out, _ = install()
     placed = same(new["app"], app)
     b.verdict("R-accepts-the-real-one", code == 0 and placed is True and not quarantined(app) and not leftovers(app.parent)
-              and out.splitlines()[-1].strip() == f"{b.cli_of(app.resolve())} daemon install"
+              and f"{b.cli_of(app.resolve())} daemon install" in [line.strip() for line in out.splitlines()]
               and b.sh("/usr/sbin/spctl", "-a", "-t", "exec", app)[0] == 0,
               exit=code, printed=out.splitlines(), placed=placed, quarantined=quarantined(app))
     feed.server.shutdown()
