@@ -654,8 +654,7 @@ impl SemanticResolutionContext {
                 reason: MissingReason::ProcessChanged,
             };
         }
-        let (resolution, locators) =
-            LocatorResolver::resolve_with_locators(&self.locator, live);
+        let (resolution, locators) = LocatorResolver::resolve_with_locators(&self.locator, live);
         if self.recorded_snapshot_id.as_deref() == Some(&live.id)
             && resolution.status == ResolutionStatus::Unique
             && self.recorded_handle.as_ref().is_some_and(|handle| {

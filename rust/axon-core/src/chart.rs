@@ -2,7 +2,7 @@ use crate::{
     AncestorLocator, Locator, LocatorResolver, MissingReason, ResolutionStatus,
     RetainedSemanticSelection, SemanticCandidate, SemanticElementName, SemanticLookup,
     SemanticNameDeriver, SemanticNameRegistry, Snapshot, TextMatcher, WireElementTarget,
-    locator as runtime_locator, live_candidates, lookup_from_resolution, walk_context,
+    live_candidates, locator as runtime_locator, lookup_from_resolution, walk_context,
 };
 use serde::{Deserialize, Serialize};
 use std::{

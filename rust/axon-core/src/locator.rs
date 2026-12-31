@@ -398,9 +398,7 @@ pub(crate) fn quoted_locator(
         label: quote(&locator.label, |n| n.label.as_deref()),
         value: quote(&locator.value, |n| n.value.as_deref()),
         description: match description_source(locator, node.raw) {
-            Some(DescriptionSource::Label) => {
-                quote(&locator.description, |n| n.label.as_deref())
-            }
+            Some(DescriptionSource::Label) => quote(&locator.description, |n| n.label.as_deref()),
             _ => quote(&locator.description, |n| n.description.as_deref()),
         },
         identifier: quote(&locator.identifier, |n| n.identifier.as_deref()),
@@ -528,11 +526,7 @@ fn candidate(
             shown: window_title(shown),
         };
         reasons.push("window scope".into());
-        add_scoped_match_reasons(
-            "window",
-            &quoted_scope(expected, root, title),
-            &mut reasons,
-        );
+        add_scoped_match_reasons("window", &quoted_scope(expected, root, title), &mut reasons);
         window = Some((root, title));
     }
     let mut start = 0;
