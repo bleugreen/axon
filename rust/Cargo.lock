@@ -259,7 +259,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axon-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axon-core",
  "axon-tool-surface",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "axon-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "regex",
  "serde",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "axon-linux"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ashpd",
  "atspi",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "axon-mac"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axon-core",
  "base64 0.22.1",
@@ -336,14 +336,14 @@ dependencies = [
 
 [[package]]
 name = "axon-tool-surface"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "axon-win"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axon-cli",
  "axon-core",
