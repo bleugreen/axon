@@ -2,18 +2,22 @@
 """Runs site/public/install.sh end to end against fixture releases.
 
 The script under test is the published file, run by /bin/sh. `uname`, `curl` and `brew` are stubs on
-PATH, HOME is a temporary directory, and the CLI in each fixture archive only records how it was
-called, so nothing here reaches the network, launchd or systemd. Both platforms' version and archive
-checks run on any host; only a completed Linux install needs GNU `mv`, and so a Linux host.
+PATH, `plutil` is too where there is none, HOME is a temporary directory, and the CLI in each fixture
+archive only records how it was called, so nothing here reaches the network, launchd or systemd. Both
+platforms' version and archive checks run on any host; only a completed Linux install needs GNU `mv`,
+and so a Linux host.
 """
 
 import hashlib
 import io
+import itertools
 import os
 import platform
+import plistlib
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -23,6 +27,10 @@ from pathlib import Path
 INSTALLER = Path(__file__).resolve().parent.parent / "site/public/install.sh"
 
 CLI = "Axon.app/Contents/Resources/bin/axon"
+MAIN = "Axon.app/Contents/MacOS/Axon"
+INFO = "Axon.app/Contents/Info.plist"
+MENU = "Axon.app/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu"
+AXON = "com.bleugreen.axon"
 # Releases before 0.5.0 carried an editor app: nested in Axon.app, or before that beside it in a
 # version-named directory. The script installs those releases without looking at it.
 NESTED = "Axon.app/Contents/Library/Applications/Axon Editor.app"
@@ -36,6 +44,8 @@ DAMAGE = (DIRECTORY, DELETED, NOT_EXECUTABLE)
 STUBS = {
     "uname": 'case "$1" in -s) echo "$STUB_OS" ;; -m) echo "$STUB_ARCH" ;; esac\n',
     "brew": "exit 1\n",
+    # Whether the daemon's job is loaded. The real one would answer for this machine's own Axon.
+    "launchctl": '[ -n "$STUB_LOADED" ]\n',
     "curl": """\
 output=
 url=
@@ -49,17 +59,39 @@ done
 printf '%s\\n' "$url" >> "$STUB_REQUESTS"
 file="$STUB_RELEASES/${url##*/}"
 [ -f "$file" ] || exit 22
+case "$url" in *.sha256) eval "$STUB_MEANWHILE" ;; esac
 if [ -n "$output" ]; then cp "$file" "$output"; else cat "$file"; fi
 """,
 }
 
-RECORDING_CLI = b'#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_CLI_CALLS"\n'
+# `plutil -extract <key> raw -o - <file>`, as the script calls it.
+PLUTIL = f"""\
+#!{sys.executable}
+import plistlib, sys
+with open(sys.argv[6], "rb") as file:
+    value = plistlib.load(file)
+for key in sys.argv[2].split("."):
+    value = value[int(key) if key.isdigit() else key]
+print(value)
+"""
+
+
+def recording_cli(version):
+    """Records its version and arguments, and fails if STUB_FAILS is its version."""
+    return (f'#!/bin/sh\nprintf "%s\\n" "{version} $*" >> "$STUB_CLI_CALLS"\n'
+            f'[ "${{STUB_FAILS:-}}" != {version} ]\n').encode()
+
+
+def info(version, identifier=AXON):
+    return plistlib.dumps({"CFBundleIdentifier": identifier, "CFBundleShortVersionString": version})
 
 
 def macos_tree(version, editor=None):
     """The archive of a macOS release as {path: mode}. A path ending in / is a directory."""
     root = f"Axon-{version}/" if editor == SIBLING else ""
-    tree = {f"{root}Axon.app/Contents/Info.plist": 0o644, f"{root}{CLI}": 0o755}
+    tree = {f"{root}{INFO}": 0o644, f"{root}{MAIN}": 0o755, f"{root}{CLI}": 0o755}
+    if editor != SIBLING:
+        tree[MENU] = 0o755  # since 0.4.0
     if editor:
         tree[f"{root}{editor}/Contents/Info.plist"] = 0o644
         tree[f"{root}{editor}/Contents/MacOS/AxonEditor"] = 0o755
@@ -96,6 +128,10 @@ class InstallScript(unittest.TestCase):
             stub = stubs / name
             stub.write_text("#!/bin/sh\n" + body)
             stub.chmod(0o755)
+        if not shutil.which("plutil"):
+            (stubs / "plutil").write_text(PLUTIL)
+            (stubs / "plutil").chmod(0o755)
+        self.app = self.home / "Applications/Axon.app"
         self.path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
 
     def publish(self, name, data):
@@ -111,7 +147,8 @@ class InstallScript(unittest.TestCase):
                 entry.create_system = 3  # Unix, so unzip restores the mode.
                 kind = stat.S_IFDIR if path.endswith("/") else stat.S_IFREG
                 entry.external_attr = (kind | mode) << 16
-                archive.writestr(entry, b"" if path.endswith("/") else RECORDING_CLI)
+                data = b"" if path.endswith("/") else info(version) if path.endswith(INFO) else recording_cli(version)
+                archive.writestr(entry, data)
         self.publish(f"Axon-{version}-macos-aarch64.zip", buffer.getvalue())
 
     def publish_linux(self, version, damage=None):
@@ -124,11 +161,12 @@ class InstallScript(unittest.TestCase):
                 entry.type = tarfile.DIRTYPE
                 archive.addfile(entry)
             else:
-                entry.size = len(RECORDING_CLI)
-                archive.addfile(entry, io.BytesIO(RECORDING_CLI))
+                data = recording_cli(version)
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
         self.publish(f"{name}.tar.gz", buffer.getvalue())
 
-    def install(self, version=None, system=("Darwin", "arm64")):
+    def install(self, version=None, system=("Darwin", "arm64"), fails="", umask=0o022, meanwhile="", loaded=""):
         for log in (self.requests, self.cli_calls):
             log.write_text("")
         environment = {
@@ -140,30 +178,48 @@ class InstallScript(unittest.TestCase):
             "STUB_RELEASES": str(self.releases),
             "STUB_REQUESTS": str(self.requests),
             "STUB_CLI_CALLS": str(self.cli_calls),
+            "STUB_FAILS": fails,
+            "STUB_MEANWHILE": meanwhile,
+            "STUB_LOADED": loaded,
         }
         if version is not None:
             environment["AXON_VERSION"] = version
         return subprocess.run(
-            ["/bin/sh", str(INSTALLER)], env=environment, capture_output=True, text=True, timeout=60
+            ["/bin/sh", str(INSTALLER)], env=environment, capture_output=True, text=True, timeout=60,
+            umask=umask,
         )
 
-    def installed(self, version):
-        return self.home / ".local/lib/axon" / version
+    def tree(self):
+        """Everything under HOME: each path with its mode, and its contents or where it leads."""
+        return {
+            str(path.relative_to(self.home)): (
+                stat.S_IMODE(path.lstat().st_mode),
+                os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None,
+            )
+            for path in self.home.rglob("*")
+        }
+
+    def version(self):
+        return plistlib.loads((self.app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
 
     def assert_installed(self, result, version):
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.installed(version) / ".axon-install-complete").read_text(), f"{version}\n")
-        self.assertEqual(self.cli_calls.read_text(), "daemon install\n")
+        self.assertEqual(self.cli_calls.read_text(), f"{version} daemon install\n")
+        self.assertEqual(self.version(), version)
+        self.assertEqual([path.name for path in self.app.parent.iterdir()], ["Axon.app"])
+        self.assertFalse((self.home / ".local/lib").exists(), "a version folder was made")
+        link = self.home / ".local/bin/axon"
+        self.assertEqual(os.readlink(link), str(self.app.parent / CLI))
 
     def assert_registers(self, result, cli):
         """The MCP registration commands printed are exactly these two, for `cli`."""
         printed = [line.strip() for line in result.stdout.splitlines() if " mcp add " in line]
         self.assertEqual(printed, [f"{client} mcp add axon -- '{cli}' mcp" for client in ("claude", "codex")])
 
-    def assert_refused(self, result, message):
+    def assert_refused(self, result, message, before=None):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(message, result.stderr)
-        self.assertFalse((self.home / ".local").exists(), "a refused install touched HOME")
+        self.assertEqual(self.tree(), before or {}, "a refused install touched HOME")
         self.assertEqual(self.cli_calls.read_text(), "")
 
     def test_unsupported_versions_are_refused_before_any_request(self):
@@ -205,24 +261,147 @@ class InstallScript(unittest.TestCase):
                 self.reset()
                 self.publish_macos(version, macos_tree(version, editor))
                 self.assert_installed(self.install(version), version)
-                link = self.home / ".local/bin/axon"
-                self.assertEqual(os.readlink(link), str(self.installed(version) / CLI))
-
                 self.assert_installed(self.install(version), version)
                 self.assertEqual(self.requests.read_text(), "")
 
     def test_the_registered_macos_path_outlives_the_version_that_printed_it(self):
         link = self.home / ".local/bin/axon"
-        for version in ("0.4.1", "0.5.0"):
+        for version in ("0.5.0", "0.5.1"):
             self.publish_macos(version, macos_tree(version))
             result = self.install(version)
             self.assert_installed(result, version)
             self.assert_registers(result, link)
 
-        shutil.rmtree(self.installed("0.4.1"))  # as `axon daemon install` prunes it, in time
         self.cli_calls.write_text("")
         subprocess.run([link, "mcp"], env={"STUB_CLI_CALLS": str(self.cli_calls)}, check=True, timeout=60)
-        self.assertEqual(self.cli_calls.read_text(), "mcp\n")
+        self.assertEqual(self.cli_calls.read_text(), "0.5.1 mcp\n")
+
+    def test_a_missing_applications_folder_is_made_and_an_existing_one_keeps_its_mode(self):
+        self.publish_macos("0.5.1", macos_tree("0.5.1"))
+        self.assert_installed(self.install("0.5.1", umask=0o077), "0.5.1")
+        self.assertEqual(stat.S_IMODE(self.app.parent.stat().st_mode), 0o755)
+        shutil.rmtree(self.app)
+        self.app.parent.chmod(0o700)
+        self.assert_installed(self.install("0.5.1"), "0.5.1")
+        self.assertEqual(stat.S_IMODE(self.app.parent.stat().st_mode), 0o700)
+
+    def test_a_newer_release_replaces_an_older_one_whole(self):
+        for old, new in (("0.5.0", "0.5.1"), ("0.5.9", "0.5.10"), ("0.5.1-rc.2", "0.5.1-rc.10"), ("0.5.1-rc.1", "0.5.1")):
+            for pinned in (False, True):
+                with self.subTest(old=old, new=new, pinned=pinned):
+                    self.reset()
+                    (self.releases / "latest").write_text(f'{{"tag_name": "v{new}"}}\n')
+                    for version in (old, new):
+                        self.publish_macos(version, macos_tree(version))
+                    self.assert_installed(self.install(old), old)
+                    (self.app / "Contents/old").write_text("")
+                    result = self.install(new if pinned else None)
+                    self.assert_installed(result, new)
+                    self.assertNotIn("Going back", result.stdout)
+                    self.assertFalse((self.app / "Contents/old").exists())
+
+    def test_going_back_takes_a_named_version(self):
+        for old, new in (("0.5.0", "0.5.1"), ("0.5.9", "0.5.10"), ("0.5.1-rc.1", "0.5.1")):
+            with self.subTest(old=old, new=new):
+                self.reset()
+                (self.releases / "latest").write_text(f'{{"tag_name": "v{old}"}}\n')
+                for version in (old, new):
+                    self.publish_macos(version, macos_tree(version))
+                self.assert_installed(self.install(new), new)
+                before = self.tree()
+                self.assert_refused(self.install(), f"set AXON_VERSION={old}", before)
+                result = self.install(old)
+                self.assert_installed(result, old)
+                self.assertIn(f"Going back from Axon {new} to {old}", result.stdout)
+
+    def test_what_is_not_axon_is_refused_before_the_download(self):
+        def other_app():
+            (self.app / "Contents").mkdir(parents=True)
+            (self.app / "Contents/Info.plist").write_bytes(info("0.1.0", "com.example"))
+
+        def file():
+            self.app.parent.mkdir()
+            self.app.write_text("")
+
+        def link():
+            self.app.parent.mkdir()
+            self.app.symlink_to(self.root / "nowhere")
+
+        def folder_is_a_file():
+            self.app.parent.write_text("")
+
+        def read_only():
+            self.app.parent.mkdir()
+            self.app.parent.chmod(0o555)
+            self.addCleanup(lambda: self.app.parent.exists() and self.app.parent.chmod(0o755))
+
+        self.publish_macos("0.5.1", macos_tree("0.5.1"))
+        cases = [(other_app, "is not Axon"), (file, "is not Axon"), (link, "is a link"),
+                 (folder_is_a_file, "is not a folder this user can write")]
+        if os.getuid() != 0:
+            cases.append((read_only, "is not a folder this user can write"))
+        for put, message in cases:
+            with self.subTest(put=put.__name__):
+                self.reset()
+                self.publish_macos("0.5.1", macos_tree("0.5.1"))
+                put()
+                self.assert_refused(self.install("0.5.1"), message, self.tree())
+                self.assertEqual(self.requests.read_text(), "")
+                if put is read_only:
+                    self.app.parent.chmod(0o755)
+
+    def register(self, app):
+        agents = self.home / "Library/LaunchAgents"
+        agents.mkdir(parents=True, exist_ok=True)
+        program = plistlib.dumps({"ProgramArguments": [f"{app}/Contents/MacOS/Axon"]})
+        (agents / "dev.axon.daemon.plist").write_bytes(program)
+
+    def test_a_release_that_cannot_be_registered_gives_the_place_back(self):
+        elsewhere = self.home / ".local/lib/axon/0.4.1/Axon.app"
+        # The daemon is restarted only if it ran out of the bundle that was put back, and never registered anew.
+        for registered, loaded, restarted in ((self.app, "1", True), (self.app, "", False),
+                                              (elsewhere, "1", False), (None, "", False)):
+            with self.subTest(registered=registered, loaded=loaded):
+                self.reset()
+                for version in ("0.5.0", "0.5.1"):
+                    self.publish_macos(version, macos_tree(version))
+                self.assert_installed(self.install("0.5.0"), "0.5.0")
+                if registered:
+                    self.register(registered)
+                before = self.tree()
+                result = self.install("0.5.1", fails="0.5.1", loaded=loaded)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("daemon registration failed", result.stderr)
+                self.assertIn("was put back", result.stderr)
+                self.assertEqual(self.cli_calls.read_text(),
+                                 "0.5.1 daemon install\n" + ("0.5.0 daemon restart\n" if restarted else ""))
+                self.assertEqual(self.tree(), before)
+
+    def test_what_takes_the_place_during_the_download_is_kept(self):
+        self.publish_macos("0.5.0", macos_tree("0.5.0"))
+        self.publish_macos("0.5.1", macos_tree("0.5.1"))
+        (self.root / "other.plist").write_bytes(info("0.1.0", "com.example"))
+        (self.root / "newer.plist").write_bytes(info("0.6.0"))
+        (self.releases / "latest").write_text('{"tag_name": "v0.5.1"}\n')
+        app = f"'{self.app}'"
+        bundle = f"rm -rf {app}; mkdir -p {app}/Contents; echo mine > {app}/Contents/data; cp '{self.root}/%s.plist' {app}/Contents/Info.plist"
+        for meanwhile, message in ((bundle % "other", "is not Axon"), (bundle % "newer", "is newer than"),
+                                   (f"rm -rf {app}; mkdir -p '{self.app.parent}'; ln -s /nowhere {app}", "is a link")):
+            for old in (False, True):
+                with self.subTest(message=message, old=old):
+                    shutil.rmtree(self.home)
+                    self.home.mkdir()
+                    if old:
+                        self.assert_installed(self.install("0.5.0"), "0.5.0")
+                    result = self.install(meanwhile=meanwhile)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual([path.name for path in self.app.parent.iterdir()], ["Axon.app"])
+                    if self.app.is_symlink():
+                        self.assertEqual(os.readlink(self.app), "/nowhere")
+                    else:
+                        self.assertEqual((self.app / "Contents/data").read_text(), "mine\n")
+                    self.assertEqual(self.cli_calls.read_text(), "")
 
     def test_an_archive_with_a_damaged_cli_is_refused(self):
         for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
@@ -233,14 +412,15 @@ class InstallScript(unittest.TestCase):
                     self.publish_macos(version, damaged(macos_tree(version, editor), f"{root}{CLI}", damage))
                     self.assert_refused(self.install(version), "did not contain the expected executable")
 
-    def test_rerunning_repairs_a_marked_install_with_a_damaged_cli(self):
+    def test_rerunning_repairs_an_install_with_a_damaged_program(self):
         for version, editor in (("0.3.1", SIBLING), ("0.4.0", NESTED), ("0.5.0", None)):
-            for damage in DAMAGE:
-                with self.subTest(version=version, damage=damage):
+            programs = [CLI, MAIN] + [MENU] * (editor != SIBLING)
+            for damage, program in itertools.product(DAMAGE, programs):
+                with self.subTest(version=version, damage=damage, program=program):
                     self.reset()
                     self.publish_macos(version, macos_tree(version, editor))
                     self.assert_installed(self.install(version), version)
-                    binary = self.installed(version) / CLI
+                    binary = self.app.parent / program
                     if damage == NOT_EXECUTABLE:
                         binary.chmod(0o644)
                     else:
@@ -261,9 +441,17 @@ class InstallScript(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Linux", "the Linux install uses GNU mv")
     def test_a_linux_release_installs(self):
         self.publish_linux("0.4.0")
-        result = self.install("v0.4.0", ("Linux", "x86_64"))
-        self.assert_installed(result, "0.4.0")
-        self.assert_registers(result, self.home / ".local/lib/axon/current/axon-linux")
+        for _ in range(2):
+            result = self.install("v0.4.0", ("Linux", "x86_64"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.cli_calls.read_text(), "0.4.0 daemon install\n")
+            self.assert_registers(result, self.home / ".local/lib/axon/current/axon-linux")
+        versions = self.home / ".local/lib/axon"
+        self.assertEqual((versions / "0.4.0/.axon-install-complete").read_text(), "0.4.0\n")
+        self.assertEqual(os.readlink(versions / "current"), str(versions / "0.4.0"))
+        self.assertEqual(os.readlink(self.home / ".local/bin/axon"), str(versions / "current/axon-linux"))
+        self.assertEqual(self.requests.read_text(), "", "the second run downloaded it again")
+        self.assertFalse((self.home / "Applications").exists())
 
 
 if __name__ == "__main__":
