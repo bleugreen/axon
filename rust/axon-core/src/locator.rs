@@ -382,7 +382,7 @@ fn ancestor_matches(l: &AncestorLocator, n: &Node) -> bool {
             .is_none_or(|x| x.matches(n.label.as_deref()))
 }
 /// The locator as an answer may quote it: every matcher whose element text a look withholds
-/// carries the marker instead. `scopes` are the elements its ancestors matched, and `window` is the
+/// carries the marker instead, and so do roles and actions. `scopes` are the elements its ancestors matched, and `window` is the
 /// root of its window with the title the window goes by.
 pub(crate) fn quoted_locator(
     locator: &Locator,
@@ -394,6 +394,13 @@ pub(crate) fn quoted_locator(
         matcher.as_ref().map(|m| node.text(read).quote(m))
     };
     Locator {
+        role: locator.role.as_deref().map(crate::shown_text),
+        subrole: locator.subrole.as_deref().map(crate::shown_text),
+        actions: locator
+            .actions
+            .iter()
+            .map(|action| crate::shown_text(action))
+            .collect(),
         title: quote(&locator.title, |n| n.title.as_deref()),
         label: quote(&locator.label, |n| n.label.as_deref()),
         value: quote(&locator.value, |n| n.value.as_deref()),
@@ -412,12 +419,15 @@ pub(crate) fn quoted_locator(
             (Some(scope), Some((root, title))) => Some(quoted_scope(scope, root, title)),
             (scope, _) => scope.clone(),
         },
-        ..locator.clone()
+        nearby_text: locator.nearby_text.clone(),
+        frame: locator.frame,
     }
 }
 
 fn quoted_scope(scope: &AncestorLocator, node: Seen, title: SeenText) -> AncestorLocator {
     AncestorLocator {
+        role: scope.role.as_deref().map(crate::shown_text),
+        subrole: scope.subrole.as_deref().map(crate::shown_text),
         identifier: scope
             .identifier
             .as_ref()
@@ -427,7 +437,6 @@ fn quoted_scope(scope: &AncestorLocator, node: Seen, title: SeenText) -> Ancesto
             .label
             .as_ref()
             .map(|m| node.text(|n| n.label.as_deref()).quote(m)),
-        ..scope.clone()
     }
 }
 
@@ -480,13 +489,13 @@ fn candidate(
         if role != &node.role {
             return None;
         }
-        reasons.push(format!("role {role}"));
+        reasons.push(format!("role {}", seen.shown.role));
     }
     if let Some(subrole) = &locator.subrole {
         if node.subrole.as_ref() != Some(subrole) {
             return None;
         }
-        reasons.push(format!("subrole {subrole}"));
+        reasons.push(format!("subrole {}", crate::shown_text(subrole)));
     }
     if !add_match(
         &locator.title,
@@ -546,7 +555,7 @@ fn candidate(
     }
     for action in &locator.actions {
         if node.actions.contains(action) {
-            reasons.push(format!("action {action}"))
+            reasons.push(format!("action {}", crate::shown_text(action)))
         }
     }
     let mut quoted = quoted_locator(locator, seen, &scopes, window);
@@ -580,7 +589,7 @@ fn candidate(
     let candidate = Candidate {
         index,
         handle: snapshot.handle(index),
-        role: node.role.clone(),
+        role: seen.shown.role.clone(),
         title: seen.shown.title.clone(),
         frame: node.frame,
         score: base * 1000 + geometry,

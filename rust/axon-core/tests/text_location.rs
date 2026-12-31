@@ -197,3 +197,13 @@ fn screen_text_that_look_withholds_is_never_matched() {
     assert_eq!(shown.candidates.len(), 1);
     assert_eq!(shown.best.unwrap().matched_text, "Card: none");
 }
+
+#[test]
+fn a_match_reports_its_role_as_look_shows_it() {
+    let mut snapshot = opaque_link_snapshot();
+    let link = &mut snapshot.app.windows[0].root.children[0];
+    link.role = "ada@example.com".into();
+    link.title = Some("719 comments".into());
+    let resolution = TextLocationResolver::resolve(&target(TextLocationSource::Ax), &snapshot, &[]);
+    assert_eq!(resolution.best.unwrap().role, "<redacted: pii-identifier>");
+}

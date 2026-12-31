@@ -398,8 +398,9 @@ fn contains_luhn_card(value: &str) -> bool {
         })
 }
 
-/// Recognized screen text as `look` shows it: the text, or the marker that replaces it.
-pub(crate) fn shown_screen_text(text: &str) -> String {
+/// A text as `look` shows it, or the marker that replaces it, where only the patterns decide: screen
+/// text, roles and action names. An element's value also depends on what stands around it.
+pub(crate) fn shown_text(text: &str) -> String {
     let mut value = Value::String(text.to_owned());
     redact_observation(&mut value);
     match value {
@@ -438,7 +439,7 @@ pub fn format_screen_text(recognized: &[RecognizedText], frames: bool) -> Value 
             .take(OBSERVATION_SCREEN_TEXT_MAX_ITEMS)
             .map(|item| {
                 let mut object = Map::new();
-                object.insert("text".into(), Value::String(shown_screen_text(&item.text)));
+                object.insert("text".into(), Value::String(shown_text(&item.text)));
                 if let Some(confidence) = item.confidence.filter(|value| value.is_finite()) {
                     object.insert("confidence".into(), Value::from(confidence));
                 }

@@ -1955,6 +1955,66 @@ mod tests {
     }
 
     #[test]
+    fn resolution_answers_withhold_roles_and_actions_an_application_wrote() {
+        // AT-SPI hands over role and action names as the application spells them.
+        let odd = |node: Node| Node {
+            role: "ada@example.com".into(),
+            subrole: Some("bob@example.com".into()),
+            actions: vec!["carol@example.com".into(), "click".into()],
+            ..node
+        };
+        let share = odd(button("Share", None));
+        let observed = snapshot(
+            "odd",
+            vec![
+                odd(group(None, vec![odd(button("Save", None))])),
+                share.clone(),
+                share,
+            ],
+        );
+        let names = SemanticNameDeriver::derive(&observed);
+        let mut registry = SemanticNameRegistry::default();
+        registry.register(&observed, SemanticRegistrationCoverage::Complete);
+        let mut doubled = observed.clone();
+        let children = &mut doubled.app.windows[0].root.children[0].children;
+        children.extend(children.clone());
+        let resolve = |label: &str, live: &Snapshot| {
+            let name = names.iter().find(|name| name.label == label).unwrap();
+            registry
+                .resolve(&target("App", name.name.clone()), live)
+                .into_rpc_result()
+        };
+
+        let (_, resolution) = resolve("Save", &observed).unwrap();
+        let best = resolution.best.as_ref().unwrap();
+        for reason in [
+            "role <redacted: pii-identifier>",
+            "subrole <redacted: pii-identifier>",
+            "action <redacted: pii-identifier>",
+            "action click",
+            "ancestor role <redacted: pii-identifier>",
+        ] {
+            assert!(
+                best.reasons.iter().any(|r| r == reason),
+                "{:?}",
+                best.reasons
+            );
+        }
+        let recorded = resolve("Share", &observed).unwrap_err().data.unwrap();
+        let live = resolve("Save", &doubled).unwrap_err().data.unwrap();
+        for answer in [
+            serde_json::to_string(&resolution).unwrap(),
+            recorded.to_string(),
+            live.to_string(),
+        ] {
+            assert!(!answer.contains("example.com"), "{answer}");
+        }
+        for ambiguous in [recorded, live] {
+            assert_eq!(ambiguous["candidates"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
     fn candidates_recorded_under_one_name_quote_only_shown_text() {
         let share = |value: &str| Node {
             value: Some(value.into()),

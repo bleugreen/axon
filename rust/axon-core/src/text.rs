@@ -194,7 +194,7 @@ fn ax_candidates(text: &TextMatcher, snapshot: &Snapshot) -> Vec<TextLocationCan
             Some(TextLocationCandidate {
                 index,
                 handle: Some(snapshot.handle(index)),
-                role: node.role.clone(),
+                role: shown.role.clone(),
                 matched_text: matched_text.to_owned(),
                 source: TextLocationSource::Ax,
                 frame,
@@ -211,7 +211,7 @@ fn ocr_candidates(text: &TextMatcher, recognized: &[RecognizedText]) -> Vec<Text
         .iter()
         .enumerate()
         .filter(|(_, item)| {
-            text.matches(Some(&item.text)) && crate::shown_screen_text(&item.text) == item.text
+            text.matches(Some(&item.text)) && crate::shown_text(&item.text) == item.text
         })
         .map(|(index, item)| {
             let mut reasons = vec![format!("ocr {}", text.reason())];
