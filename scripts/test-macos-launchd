@@ -16,6 +16,9 @@ HOME = pathlib.Path.home()
 REPO = pathlib.Path(__file__).resolve().parents[1]
 AGENTS = HOME / "Library/LaunchAgents"
 INSTALLS = HOME / ".local/lib/axon"
+FIXED = HOME / "Applications/Axon.app"
+LINK = HOME / ".local/bin/axon"
+CLI = "Contents/Resources/bin/axon"
 DOMAIN = f"gui/{os.getuid()}"
 DAEMON, MENU, UPDATER = "dev.axon.daemon", "dev.axon.menu", "dev.axon.updater"
 
@@ -53,11 +56,14 @@ def check(what, ok, detail=""):
 
 
 def place(app, version):
-    """A finished install, as install.sh and the updater leave one."""
+    """A finished version folder with the link moved into it, as install.sh and the updater left one up to 0.5.0."""
     directory = INSTALLS / version
     directory.mkdir(parents=True)
     run("/usr/bin/ditto", app, directory / "Axon.app")
     (directory / ".axon-install-complete").write_text(version + "\n")
+    LINK.parent.mkdir(parents=True, exist_ok=True)
+    LINK.unlink(missing_ok=True)
+    LINK.symlink_to(directory / "Axon.app" / CLI)
     return directory / "Axon.app"
 
 
@@ -100,33 +106,40 @@ def refuses_unsigned_updates(app, packaged):
         {"name": f"{archive.name}.sha256", "browser_download_url": f"{base}/sum"}]}).encode()
     os.environ["AXON_UPDATE_RELEASE_URL"] = f"{base}/latest"
     try:
-        before = sorted(path.name for path in INSTALLS.iterdir())
+        before = sorted(path.name for path in app.parent.iterdir())
         out = run(app / "Contents/Resources/bin/axon", "update", "install", "--current", "0.0.3", "--json", expect=1)
     finally:
         del os.environ["AXON_UPDATE_RELEASE_URL"]
         server.shutdown()
     last = json.loads(out.splitlines()[-1])
     check("an ad hoc copy refuses to update itself", last["event"] == "failed" and "Developer ID" in last["message"], last)
-    check("the refused update left nothing behind", before == sorted(path.name for path in INSTALLS.iterdir()))
+    check("the refused update left nothing behind", before == sorted(path.name for path in app.parent.iterdir()))
 
 
 def main(packaged):
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         sys.exit("this replaces the Axon installed for this user; it runs only on a GitHub-hosted runner")
-    if any(AGENTS.glob("dev.axon.*")) or INSTALLS.exists():
+    if any(AGENTS.glob("dev.axon.*")) or INSTALLS.exists() or FIXED.exists() or LINK.is_symlink():
         sys.exit("this machine already has an Axon")
 
-    old, older = place(packaged, "0.0.2"), place(packaged, "0.0.1")
-    run(old / "Contents/Resources/bin/axon", "daemon", "install")
-    serving(old, "install registers and starts both jobs")
+    # Something else in the fixed place: the install stays in its folder, and only that folder stays.
+    older, old = place(packaged, "0.0.1"), place(packaged, "0.0.2")
+    made_folder = not FIXED.parent.exists()
+    FIXED.mkdir(parents=True)
+    run(old / CLI, "daemon", "install")
+    serving(old, "install registers and starts both jobs, from its folder when it cannot move")
+    check("the folder before it went", old.exists() and not older.parent.exists() and not any(FIXED.iterdir()))
     before = {label: (AGENTS / f"{label}.plist").read_text() for label in (DAEMON, MENU)}
+    FIXED.rmdir()
+    if made_folder:
+        FIXED.parent.rmdir()
 
-    # An update as the menu hands it over: the new bundle in place, and the job 0.4.1 writes to finish it.
-    app = place(packaged, "0.0.3")
-    cli = app / "Contents/Resources/bin/axon"
+    # An update as 0.5.0's menu hands it over: the new version folder, the link already moved into it, and the
+    # job that finishes it. Tests/AxonMenuAppTests/ShellLifecycleTests.swift holds that menu to this plist.
+    new = place(packaged, "0.0.3")
     plist = AGENTS / f"{UPDATER}.plist"
     fixture = (REPO / "schema/fixtures/launchd/updater.plist").read_text()
-    plist.write_text(fixture.replace("/Users/axon/.local/lib/axon/0.4.1/Axon.app", str(app)).replace("/Users/axon/", f"{HOME}/"))
+    plist.write_text(fixture.replace("/Users/axon/.local/lib/axon/0.4.1/Axon.app", str(new)).replace("/Users/axon/", f"{HOME}/"))
     run("/bin/launchctl", "bootstrap", DOMAIN, plist)
     deadline = time.time() + 60
     while ((job(UPDATER) or {}).get("pid") or plist.exists()) and time.time() < deadline:
@@ -138,11 +151,14 @@ def main(packaged):
     check("the updater job succeeded and removed its own plist",
           "daemon ready (pid " in log and not plist.exists()
           and (finished is None or finished.get("last exit code") == "0"), finished)
-    serving(app, "the update moved both jobs to the new bundle")
+    app, cli = FIXED, FIXED / CLI
+    serving(app, "the update moved both jobs to the fixed place")
     for label, text in before.items():
         now = (AGENTS / f"{label}.plist").read_text()
         check(f"only the path changed in {label}", now == text.replace(str(old), str(app)))
-    check("the version before the last one was pruned", old.exists() and not older.parent.exists())
+    check("no version folder is left", not any(INSTALLS.iterdir()), list(INSTALLS.iterdir()))
+    check("the link leads to the fixed place", LINK.resolve() == cli.resolve(), os.readlink(LINK))
+    check("the folder made for it can be read by everyone", not made_folder or FIXED.parent.stat().st_mode & 0o777 == 0o755)
     refuses_unsigned_updates(app, packaged)
 
     was = pids()
@@ -165,6 +181,8 @@ def main(packaged):
     serving(app, "install after uninstall")
     run(cli, "daemon", "uninstall")
     shutil.rmtree(INSTALLS)
+    shutil.rmtree(FIXED)
+    LINK.unlink()
 
 
 if __name__ == "__main__":
