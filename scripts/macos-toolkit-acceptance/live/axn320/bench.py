@@ -213,10 +213,8 @@ def refusals(old, new):
     feed, work = Feed(), BENCH / "refusals"
     shutil.rmtree(work, ignore_errors=True)
     app = work / "installed/Axon.app"
-    env = {**os.environ, FEED: feed.url}
-    if "AXON_BENCH_DIR" in os.environ:
-        # The one file the command writes outside the bundle is its lock, in the user's Library.
-        env["CFFIXED_USER_HOME"] = str(BENCH / "home")
+    # The one file the command writes outside the bundle is its lock, in the user's Library.
+    env = {**os.environ, FEED: feed.url, "CFFIXED_USER_HOME": str(BENCH / "home")}
 
     def fresh():
         shutil.rmtree(app.parent, ignore_errors=True)
@@ -337,10 +335,21 @@ def put_in_place(build):
     return b.sh("/usr/bin/ditto", build["app"], IN_PLACE)
 
 
+def clear_staging(beside):
+    """An updater or installer that was killed leaves its staging folder. `beside` names what was there before the run."""
+    (BENCH / "removed").mkdir(exist_ok=True)
+    for path in IN_PLACE.parent.glob(".axon-*"):
+        if path.name not in (beside or []):
+            shutil.move(str(path), str(BENCH / "removed" / f"{path.name}-{time.time_ns()}"))
+
+
 def can_remove(old, new):
     """macOS can refuse to let a program change an app bundle it did not create. So the updater places one here, with
-    nothing registered from it, and the restore's own removal has to work on that."""
-    feed = Feed()
+    nothing registered from it, and the restore's own removal has to work on that. Called when the backup is made and the
+    restore is certain to follow, because this is the first change to the Mac."""
+    if os.path.lexists(IN_PLACE):
+        return b.verdict("1-can-remove-what-the-updater-placed", False, why="something is there that was not at the start")
+    feed, made_folder = Feed(), not IN_PLACE.parent.exists()
     feed.offer(new["version"], new["zip"])
     placed = put_in_place(old)
     code, out = b.sh(b.cli_of(IN_PLACE), "update", "install", env={**os.environ, FEED: feed.url})
@@ -350,6 +359,8 @@ def can_remove(old, new):
     b.verdict("1-status-names-what-is-not-running", f"Not yet running:  {new['version']} at {IN_PLACE}" in status
               and f"{b.cli_of(IN_PLACE)} daemon install" in status, status=status.splitlines()[:4])
     gone = remove_in_place()
+    if made_folder and gone:
+        IN_PLACE.parent.rmdir()  # so that what comes next finds the Mac as it was
     return b.verdict("1-can-remove-what-the-updater-placed", placed[0] == code == 0 and updated is True and gone,
                      placed=placed, exit=code, printed=out.splitlines(), updated=updated, gone=gone)
 
@@ -576,12 +587,13 @@ def app_management(start, end):
     return asked
 
 
-def restore(facts, link, made_folder):
+def restore(facts, link, made_folder, beside):
     forget_feed()
     attempt(note_open_dialog)
     t.restore(facts, link)
     # Last, when nothing is registered from it any more.
     gone = remove_in_place()
+    attempt(clear_staging, beside)
     if made_folder and gone:
         try:
             IN_PLACE.parent.rmdir()
@@ -596,9 +608,6 @@ def go(facts, old, new):
     if not b.can_load_jobs():
         return
     made_folder, others = not IN_PLACE.parent.exists(), not_ours()
-    if not can_remove(old, new):
-        b.say("stopped", why="nothing is registered from there, but look at whether it is still there", path=str(IN_PLACE), present=IN_PLACE.exists())
-        return
     saved, link = t.save()
     if not saved:
         print("the backup is not identical; nothing was changed", flush=True)
@@ -606,14 +615,14 @@ def go(facts, old, new):
     before, feed = b.tcc("tcc-before"), Feed()
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
-        if serve_updates(feed) and versioned_leg(feed, old, new, before):
+        if can_remove(old, new) and serve_updates(feed) and versioned_leg(feed, old, new, before):
             in_place_leg(feed, old, new, before)
         time.sleep(3)
         app_management(start, time.strftime("%Y-%m-%d %H:%M:%S"))
     except Exception as error:
         b.verdict("run-error", False, error=repr(error))
     finally:
-        restore(facts, link, made_folder)
+        restore(facts, link, made_folder, others["besideInPlace"])
         b.verdict("9-other-copies-and-apps-untouched", not_ours() == others, before=others, after=not_ours())
     t.settled(facts["app"], b.PUBLISHED_MAIN, "9", before, "tcc-after")
 

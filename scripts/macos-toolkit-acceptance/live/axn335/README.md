@@ -52,7 +52,14 @@ deleted the folder it runs from? A second one, started after step 4, is asked ag
 `install.sh` is this checkout's, unchanged. A stand-in for `curl` gives it the bench's archives and says which release is
 the latest.
 
-Nothing is restored while an `install.sh` that the bench started may still be running. If one hangs, the bench stops it
+`go` changes no install, job or link of Axon's before the backup is made and compared. From then on it always goes
+through the restore. Start it so that losing the ssh connection does not end it, for example with `nohup`.
+
+The restore puts nothing back until launchd says that it has none of the daemon, the menu and the updater, and none of
+their processes runs. After a minute without that, the bench ends with `NOTHING WAS RESTORED` and what to do by hand,
+and leaves the backup as it is.
+
+Nor is anything restored while an `install.sh` that the bench started may still be running. If one hangs, the bench stops it
 after five minutes. If it cannot, it repeats `INSTALLER-STILL-RUNNING` with the process ids and waits. End those
 processes, and the restore follows. Interrupting the wait instead leaves the Mac as it is, with the backup in
 `~/AxonBench/u335/backup`.

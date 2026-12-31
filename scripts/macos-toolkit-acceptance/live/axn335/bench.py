@@ -393,14 +393,6 @@ def quit_terminal(facts):
         b.sh("/usr/bin/pkill", "-x", "Terminal")
 
 
-def clear_staging(others):
-    """An installer that had to be killed leaves its staging folder beside the app."""
-    (BENCH / "removed").mkdir(exist_ok=True)
-    for path in FIXED.parent.glob(".axon-*"):
-        if path.name not in (others["besideInPlace"] or []):
-            shutil.move(str(path), str(BENCH / "removed" / f"{path.name}-{time.time_ns()}"))
-
-
 def no_installer_left():
     """The restore depends on this. It fails only if someone interrupts the wait, and then nothing is restored."""
     try:
@@ -415,9 +407,6 @@ def go(files, facts, released, older, newer):
     if not b.can_load_jobs():
         return
     made_folder, others = not FIXED.parent.exists(), u.not_ours()
-    if not u.can_remove(older, newer):
-        b.say("stopped", why="nothing is registered from there, but look at whether it is still there", path=str(FIXED), present=FIXED.exists())
-        return
     saved, link = t.save()
     if not saved:
         print("the backup is not identical; nothing was changed", flush=True)
@@ -425,7 +414,8 @@ def go(files, facts, released, older, newer):
     rows, feed, clients = b.tcc("tcc-before"), u.Feed(), []
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
-        run(files, feed, released, older, newer, facts, rows, made_folder, clients)
+        if u.can_remove(older, newer):
+            run(files, feed, released, older, newer, facts, rows, made_folder, clients)
         time.sleep(3)
         asked = u.app_management(start, time.strftime("%Y-%m-%d %H:%M:%S"))
         # Who replaced the app is in here: the updater, this script's shell, and Terminal.
@@ -437,8 +427,7 @@ def go(files, facts, released, older, newer):
         for client in clients:
             u.attempt(client.close)
         u.attempt(quit_terminal, facts)
-        u.attempt(clear_staging, others)
-        u.restore(facts, link, made_folder)
+        u.restore(facts, link, made_folder, others["besideInPlace"])
         b.verdict("9-other-copies-and-apps-untouched", u.not_ours() == others, before=others, after=u.not_ours())
     t.settled(facts["app"], facts["main"], "9", rows, "tcc-after")
 
