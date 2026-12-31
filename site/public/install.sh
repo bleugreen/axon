@@ -127,6 +127,34 @@ newer() {
     }'
 }
 
+# Stops unless $1, which is at $APP or was a moment ago, may be replaced by $VERSION. Sets INSTALLED.
+check_replaceable() {
+  INSTALLED=""
+  [ ! -L "$1" ] || fail "$APP is a link, not Axon itself; move it away and run this installer again. Nothing was changed"
+  [ -e "$1" ] || return 0
+  IDENTIFIER="$(bundle_value "$1" CFBundleIdentifier)" || IDENTIFIER=""
+  [ "$IDENTIFIER" = com.bleugreen.axon ] || fail "$APP is not Axon; move it away and run this installer again. Nothing was changed"
+  INSTALLED="$(bundle_value "$1" CFBundleShortVersionString)" || INSTALLED=""
+  if [ -z "${AXON_VERSION:-}" ] && [ -n "$INSTALLED" ] && newer "$INSTALLED" "$VERSION"; then
+    fail "Axon $INSTALLED at $APP is newer than the latest release, $VERSION. Nothing was changed; to go back to it, set AXON_VERSION=$VERSION"
+  fi
+}
+
+# Whether $APP has every program its registration needs. The menu has been one of them since 0.4.0.
+complete_app() {
+  executable_file "$CLI" && executable_file "$APP/Contents/MacOS/Axon" || return 1
+  newer 0.4.0 "$VERSION" ||
+    executable_file "$APP/Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu"
+}
+
+# Whether launchd runs the daemon out of $APP. It can be registered from another copy.
+runs_from_app() {
+  REGISTERED="$(plutil -extract ProgramArguments.0 raw -o - "$HOME/Library/LaunchAgents/dev.axon.daemon.plist" 2>/dev/null)" || return 1
+  # shellcheck disable=SC3013 # every macOS sh has -ef
+  [ "${REGISTERED%%/Contents/*}" -ef "$APP" ] &&
+    launchctl print "gui/$(id -u)/dev.axon.daemon" >/dev/null 2>&1
+}
+
 ALREADY_INSTALLED=0
 if [ "$OS" = macos ]; then
   # One place for every version, replaced in place: macOS asks again about screen capture for an app at
@@ -134,20 +162,11 @@ if [ "$OS" = macos ]; then
   INSTALL_DIR="$HOME/Applications"
   APP="$INSTALL_DIR/Axon.app"
   CLI="$INSTALL_DIR/$RELATIVE_CLI"
-  INSTALLED=""
-  [ ! -L "$APP" ] || fail "$APP is a link, not Axon itself; move it away and run this installer again. Nothing was changed"
-  if [ -e "$APP" ]; then
-    IDENTIFIER="$(bundle_value "$APP" CFBundleIdentifier)" || IDENTIFIER=""
-    [ "$IDENTIFIER" = com.bleugreen.axon ] || fail "$APP is not Axon; move it away and run this installer again. Nothing was changed"
-    INSTALLED="$(bundle_value "$APP" CFBundleShortVersionString)" || INSTALLED=""
-    if [ "$INSTALLED" = "$VERSION" ]; then
-      if executable_file "$CLI" && executable_file "$APP/Contents/MacOS/Axon"; then
-        ALREADY_INSTALLED=1
-      fi
-    elif [ -n "$INSTALLED" ] && newer "$INSTALLED" "$VERSION"; then
-      [ -n "${AXON_VERSION:-}" ] || fail "Axon $INSTALLED at $APP is newer than the latest release, $VERSION. Nothing was changed; to go back to it, set AXON_VERSION=$VERSION"
-      printf 'Going back from Axon %s to %s, which AXON_VERSION asks for.\n' "$INSTALLED" "$VERSION"
-    fi
+  check_replaceable "$APP"
+  if [ "$INSTALLED" = "$VERSION" ]; then
+    ! complete_app || ALREADY_INSTALLED=1
+  elif [ -n "$INSTALLED" ] && newer "$INSTALLED" "$VERSION"; then
+    printf 'Going back from Axon %s to %s, which AXON_VERSION asks for.\n' "$INSTALLED" "$VERSION"
   fi
   if [ "$ALREADY_INSTALLED" -eq 0 ]; then
     WRITTEN_DIR="$INSTALL_DIR"
@@ -182,25 +201,30 @@ TMP_DIR=""
 STAGING=""
 PREVIOUS=""
 MADE_INSTALL_DIR=0
-REGISTERING=0
+PLACED=0
+RESTART=0
 
-# macOS only: the replaced Axon takes its place again, unless the new one was registered.
+# macOS only: the replaced app takes its place again, unless the new one was registered. A failed
+# `daemon install` puts the registration back itself, whichever copy that names. If it names this one,
+# the daemon has to be restarted out of the bundle that is back.
 put_back() {
-  if [ -e "$APP" ]; then
+  if [ -e "$APP" ] || [ -L "$APP" ]; then
+    # Only this installer's own copy is moved out of the way.
+    [ "$PLACED" -eq 1 ] || return 1
     mv "$APP" "$STAGING/refused" || return 1
   fi
   mv "$PREVIOUS" "$APP" || return 1
   PREVIOUS=""
-  printf 'Axon %s was put back at %s.\n' "$INSTALLED" "$APP" >&2
-  if [ "$REGISTERING" -eq 1 ]; then
-    "$CLI" daemon install || printf 'It could not be registered; run: %s daemon install\n' "$CLI" >&2
+  printf 'What was at %s was put back.\n' "$APP" >&2
+  if [ "$PLACED" -eq 1 ] && [ "$RESTART" -eq 1 ]; then
+    "$CLI" daemon restart || printf 'It could not be restarted; run: %s daemon install\n' "$CLI" >&2
   fi
 }
 
 cleanup() {
   [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
   if [ -n "$PREVIOUS" ] && ! put_back; then
-    printf 'The Axon that was at %s could not be put back. It is safe at %s; move it there.\n' "$APP" "$PREVIOUS" >&2
+    printf 'What was at %s could not be put back. It is safe at %s; move it there.\n' "$APP" "$PREVIOUS" >&2
     return
   fi
   if [ -n "$STAGING" ] && ! rm -rf "$STAGING"; then
@@ -268,12 +292,21 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
     STAGING="$(mktemp -d "$INSTALL_DIR/.axon-install.XXXXXX")" || fail "could not create a staging directory in $INSTALL_DIR"
     cp -R "$SOURCE_DIR/Axon.app" "$STAGING/Axon.app" || fail "could not stage Axon beside $APP"
     executable_file "$STAGING/$RELATIVE_CLI" || fail "the staged CLI is not executable"
+    # Again, because something else can take the place while the release is downloaded.
+    check_replaceable "$APP"
     if [ -e "$APP" ]; then
+      ! runs_from_app || RESTART=1
       mv "$APP" "$STAGING/previous" ||
         fail "could not move the old Axon at $APP aside, so nothing was changed. If macOS says your terminal was prevented from modifying apps, allow it in System Settings -> Privacy & Security -> App Management and run this installer again"
       PREVIOUS="$STAGING/previous"
+      # What was moved is what will be deleted, so that is what has to be Axon.
+      check_replaceable "$PREVIOUS"
+    fi
+    if [ -e "$APP" ] || [ -L "$APP" ]; then
+      fail "something else was put at $APP during the install; it was left alone"
     fi
     mv "$STAGING/Axon.app" "$APP" || fail "could not move the verified Axon to $APP"
+    PLACED=1
   else
     STAGED_INSTALL="$INSTALL_DIR.installing"
     rm -rf "$STAGED_INSTALL" || fail "could not clear incomplete staging directory $STAGED_INSTALL"
@@ -308,7 +341,6 @@ else
 fi
 
 printf 'Registering the daemon from permanent path %s...\n' "$CLI"
-REGISTERING=1
 if ! "$CLI" daemon install; then
   [ "$OS" != linux ] || rm -f "$STAGED_CURRENT"
   fail "daemon registration failed; the stable client path was not changed"
