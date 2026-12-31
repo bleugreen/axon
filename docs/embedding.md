@@ -318,14 +318,15 @@ alone, because the install starts the new menu before it finishes.
 The release installers keep external client paths separate from that registration truth. Windows
 maintains `%LOCALAPPDATA%\Axon\current` as a junction to the active versioned directory and includes
 an `axon.exe` hard link to the signed `axon-win.exe`; Linux maintains
-`~/.local/lib/axon/current` as a symlink. On macOS `install.sh` makes the
-`~/.local/bin/axon` symlink, and both it and `axon update` move that link to each new version. MCP configurations must use the resolved
-absolute form of those stable paths; `%LOCALAPPDATA%` and `~` are shell notation, not portable process-launch
-expansion. An upgrade
-repoints the alias while launchd, Task Scheduler or systemd continues to record the immutable versioned
-daemon path, so clients and daemon advance together without making registration mutable.
+`~/.local/lib/axon/current` as a symlink. On macOS `install.sh` makes the `~/.local/bin/axon` symlink,
+which leads into `~/Applications/Axon.app`. MCP configurations must use the resolved absolute form of
+those stable paths; `%LOCALAPPDATA%` and `~` are shell notation, not portable process-launch expansion.
+On Windows and Linux an upgrade repoints the alias while Task Scheduler or systemd continues to record
+the immutable versioned daemon path, so clients and daemon advance together without making registration
+mutable. On macOS an upgrade replaces the app in place, so neither the link nor the path launchd records
+changes.
 
-The installer owns this alias because it owns the versioned directories the alias selects. The
+The installer owns the `current` alias because it owns the versioned directories the alias selects. The
 `daemon install` command deliberately does not move it: that command only registers the immutable
 install it was invoked from. A consumer that provisions release archives without Axon's installers
 must therefore create or atomically repoint `current` itself after daemon readiness succeeds. The

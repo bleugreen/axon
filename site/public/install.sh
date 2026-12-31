@@ -336,7 +336,7 @@ if [ "$OS" = linux ]; then
   CLIENT_CLI="$LINK_TARGET"
 else
   LINK_TARGET="$CLI"
-  # Not $CLI: later updates delete this version's folder, and `axon update` moves the link.
+  # The link, because it has led to the current Axon in every release, wherever the app was kept.
   CLIENT_CLI="$LINK_PATH"
 fi
 
