@@ -231,13 +231,18 @@ class Installer:
         path.chmod(0o755)
         return path
 
+    def call_off(self):
+        """From here on the script does nothing if it has not started. It takes the lock and then looks for this, so whoever
+        writes this and then finds the lock free knows that it neither runs nor will."""
+        (self.folder / "over").touch()
+
     def ended(self):
         if not self.over:
+            self.call_off()
             try:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return False
-            (self.folder / "over").touch()
             self.over = True
         return True
 
@@ -399,9 +404,12 @@ def no_installer_left(link):
         for installer in Installer.every:
             installer.stop()
     except BaseException:
-        locks = " ".join(shlex.quote(str(installer.folder / "lock")) for installer in Installer.every)
-        print(f"NOTHING WAS RESTORED: an install.sh may still be running. First end what this lists, until it lists nothing:\n"
-              f"     lsof {locks}\n{t.by_hand(link)}", flush=True)
+        for installer in Installer.every:
+            u.attempt(installer.call_off)
+        overs, locks = (shlex.join(str(installer.folder / name) for installer in Installer.every) for name in ("over", "lock"))
+        print("NOTHING WAS RESTORED: an install.sh may still be running, or be about to start in Terminal. First run these, in this\n"
+              "order. The first keeps one that has not started from doing anything. End what the second lists, until it lists nothing.\n"
+              f"     touch {overs}\n     lsof {locks}\n{t.by_hand(link)}", flush=True)
         raise
 
 
