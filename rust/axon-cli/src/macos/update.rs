@@ -322,6 +322,7 @@ impl Updater<'_> {
                 "The latest release, {version}, is not newer than {current}. Nothing was installed."
             )));
         }
+        self.refuse_to_go_back(&version)?;
         let placed = match (route, &self.brew) {
             (Route::Homebrew, Some(brew)) => {
                 emit(Event::Installing {
@@ -336,6 +337,21 @@ impl Updater<'_> {
             version,
             bundle_path: placed.display().to_string(),
         })
+    }
+
+    /// `current` is what the caller runs, and a menu can go on running after its bundle was replaced.
+    /// So the bundle itself is asked too. The same version is let through: installing it again is how
+    /// such a menu gets the jobs moved to it.
+    fn refuse_to_go_back(&self, version: &str) -> Result<(), Failure> {
+        match version_of(self.app).filter(|installed| is_newer(installed, version)) {
+            Some(installed) => Err(Failure::failed(format!(
+                "{} is already at {installed}, which is newer than {version}. Nothing was installed. \
+                 To switch to it, run: {} daemon install",
+                self.app.display(),
+                shell_quoted(&self.app.join(CLI).display().to_string())
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn replace(&self, release: &Release, emit: Emit) -> Result<PathBuf, Failure> {
@@ -443,15 +459,9 @@ impl Updater<'_> {
                 (staged, self.app.to_path_buf(), self.app.to_path_buf())
             }
         };
-        exchange(&staged, &target).map_err(failed)?;
-        // It now holds whatever the update replaced.
-        let leftover = staging.path().to_path_buf();
-        if let Err(error) = staging.close() {
-            eprintln!(
-                "axon: could not remove the replaced copy at {}: {error}",
-                leftover.display()
-            );
-        }
+        // Again, because the download can take long enough for something else to replace the bundle.
+        self.refuse_to_go_back(version)?;
+        swap_in(staging, &staged, &target, exchange)?;
         if let Some(root) = root {
             self.repoint_link(root, &placed.join(CLI));
         }
@@ -496,7 +506,43 @@ fn is_writable(directory: &Path) -> bool {
     })
 }
 
-/// Puts `new` at `target` in one step and leaves what was at `target` at `new`.
+/// Exchanges `staged` for `target` and deletes `staging`, which then holds what was replaced. If the
+/// replaced copy could not be put back after a failure, `staging` has the only one, and is kept.
+fn swap_in(
+    staging: tempfile::TempDir,
+    staged: &Path,
+    target: &Path,
+    exchange: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<(), Failure> {
+    let directory = staging.path().to_path_buf();
+    if let Err(error) = exchange(staged, target) {
+        let saved = set_aside(staged);
+        let mut message = format!("The update could not be placed: {error}.");
+        if fs::symlink_metadata(&saved).is_ok() {
+            let _ = staging.keep();
+            message += &format!(
+                " The previous copy could not be put back either. It is safe at {}; move it to {}.",
+                saved.display(),
+                target.display()
+            );
+        }
+        return Err(Failure::failed(message));
+    }
+    if let Err(error) = staging.close() {
+        eprintln!(
+            "axon: could not remove the replaced copy at {}: {error}",
+            directory.display()
+        );
+    }
+    Ok(())
+}
+
+/// Where the old copy waits while the new one takes its place, on volumes that cannot swap.
+fn set_aside(new: &Path) -> PathBuf {
+    new.with_file_name("previous")
+}
+
+/// Puts `new` at `target` in one step. What was at `target` is left beside or in place of `new`.
 fn exchange(new: &Path, target: &Path) -> io::Result<()> {
     if fs::symlink_metadata(target).is_err() {
         return fs::rename(new, target);
@@ -517,13 +563,12 @@ fn exchange(new: &Path, target: &Path) -> io::Result<()> {
 /// For volumes that cannot swap, such as HFS+. The old copy goes back if the new one cannot take its
 /// place.
 fn exchange_by_renaming(new: &Path, target: &Path) -> io::Result<()> {
-    let aside = new.with_extension("previous");
+    let aside = set_aside(new);
     fs::rename(target, &aside)?;
-    if let Err(error) = fs::rename(new, target) {
-        fs::rename(&aside, target)?;
-        return Err(error);
-    }
-    fs::rename(&aside, new)
+    fs::rename(new, target).inspect_err(|_| {
+        // When this fails too, `aside` still being there is what says so.
+        let _ = fs::rename(&aside, target);
+    })
 }
 
 // MARK: Releases
@@ -1505,7 +1550,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_exchange_leaves_the_old_copy_where_the_new_one_was() {
+    fn an_exchange_keeps_the_old_copy_and_puts_it_back_on_failure() {
         for exchange in [exchange, exchange_by_renaming] {
             let root = tempfile::tempdir().unwrap();
             let [new, target] = ["new", "target"].map(|name| root.path().join(name));
@@ -1515,12 +1560,80 @@ pub(super) mod tests {
             }
             exchange(&new, &target).unwrap();
             assert_eq!(fs::read_to_string(target.join("is")).unwrap(), "new");
-            assert_eq!(fs::read_to_string(new.join("is")).unwrap(), "target");
+            let old = [new.clone(), set_aside(&new)]
+                .into_iter()
+                .find(|path| path.exists())
+                .unwrap();
+            assert_eq!(fs::read_to_string(old.join("is")).unwrap(), "target");
 
-            fs::remove_dir_all(&new).unwrap();
+            fs::remove_dir_all(&old).unwrap();
             assert!(exchange(&new, &target).is_err());
             assert_eq!(fs::read_to_string(target.join("is")).unwrap(), "new");
+            assert!(!set_aside(&new).exists());
         }
+    }
+
+    #[test]
+    fn an_old_copy_that_cannot_be_put_back_is_kept_and_its_place_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("Axon.app");
+        make_bundle(&target, "0.3.4");
+        let staging = tempfile::tempdir_in(root.path()).unwrap();
+        let staged = staging.path().join("Axon.app");
+        make_bundle(&staged, "0.3.5");
+        // Another installer takes the place while it is empty, so neither copy can have it.
+        let failure = swap_in(staging, &staged, &target, |new, target| {
+            fs::rename(target, set_aside(new))?;
+            fs::create_dir(target)?;
+            fs::write(target.join("theirs"), "")?;
+            fs::rename(new, target).inspect_err(|_| {
+                assert!(fs::rename(set_aside(new), target).is_err());
+            })
+        })
+        .unwrap_err();
+        let saved = set_aside(&staged);
+        assert_eq!(version_of(&saved).as_deref(), Some("0.3.4"));
+        assert!(
+            failure.message.contains(&saved.display().to_string()),
+            "{failure:?}"
+        );
+        assert!(target.join("theirs").exists());
+    }
+
+    #[test]
+    fn a_menu_older_than_its_own_bundle_cannot_take_it_back() {
+        let fixture = Fixture::new();
+        fixture.publish("0.3.5");
+        let app = fixture.app();
+        make_bundle(&app, "0.3.6");
+        let failure = fixture.install(&app).unwrap_err();
+        assert!(
+            failure.message.contains("already at 0.3.6"),
+            "{failure:?}"
+        );
+        assert!(!fixture.requests.lock().unwrap().contains(&"/zip".into()));
+
+        // Replaced by something else while the archive was on its way.
+        make_bundle(&app, "0.3.4");
+        let failure = fixture
+            .updater(&app)
+            .install(&Request::default(), "0.3.4", &mut |event| {
+                if matches!(event, Event::Installing { .. }) {
+                    make_bundle(&app, "0.3.6");
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(
+            failure.message.contains("already at 0.3.6"),
+            "{failure:?}"
+        );
+        assert_eq!(version_of(&app).as_deref(), Some("0.3.6"));
+        assert_eq!(names(app.parent().unwrap()), ["Axon.app"]);
+
+        // The same version is installed again, so that its menu can move the jobs to it.
+        make_bundle(&app, "0.3.5");
+        fixture.install(&app).unwrap();
     }
 
     // MARK: Homebrew
