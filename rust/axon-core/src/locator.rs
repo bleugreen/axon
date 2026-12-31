@@ -35,6 +35,20 @@ impl TextMatcher {
             actual == expected
         }
     }
+    /// The same kind of matcher for `value`.
+    fn with_value(&self, value: &str) -> Self {
+        let value = value.to_owned();
+        match *self {
+            Self::Exact { case_sensitive, .. } => Self::Exact {
+                value,
+                case_sensitive,
+            },
+            Self::Contains { case_sensitive, .. } => Self::Contains {
+                value,
+                case_sensitive,
+            },
+        }
+    }
     pub fn reason(&self) -> String {
         match self {
             Self::Exact { value, .. } => format!("exact {value}"),
@@ -193,17 +207,28 @@ pub struct Resolution {
 
 pub struct LocatorResolver;
 impl LocatorResolver {
+    /// Matches the original text, and reports each candidate with the text a full look shows.
     pub fn resolve(locator: &Locator, snapshot: &Snapshot) -> Resolution {
+        Self::resolve_with_locators(locator, snapshot).0
+    }
+
+    /// The resolution, and for each of its candidates the locator as that element shows it.
+    pub(crate) fn resolve_with_locators(
+        locator: &Locator,
+        snapshot: &Snapshot,
+    ) -> (Resolution, Vec<Locator>) {
+        let redacted = crate::redact_snapshot(snapshot);
         let mut indexed = Vec::new();
         let mut index = 0;
-        for (root, _) in snapshot.app.roots() {
-            walk(root, &[], &[], &mut index, &mut indexed);
+        for ((raw, _), (shown, _)) in snapshot.app.roots().zip(redacted.app.roots()) {
+            walk(Seen { raw, shown }, &[], &[], &mut index, &mut indexed);
         }
-        let mut candidates: Vec<_> = indexed
+        let mut found: Vec<_> = indexed
             .into_iter()
-            .filter_map(|(i, n, a, s)| candidate(locator, snapshot, i, n, &a, &s))
+            .filter_map(|(i, n, a, s)| candidate(locator, snapshot, &redacted, i, n, &a, &s))
             .collect();
-        candidates.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+        found.sort_by(|(a, _), (b, _)| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+        let (candidates, locators): (Vec<_>, Vec<_>) = found.into_iter().unzip();
         let status = if candidates.is_empty() {
             ResolutionStatus::Missing
         } else if candidates.len() == 1 || candidates[0].score > candidates[1].score {
@@ -228,36 +253,81 @@ impl LocatorResolver {
         } else {
             Confidence::None
         };
-        Resolution {
+        let resolution = Resolution {
             status,
             snapshot_id: snapshot.id.clone(),
             confidence,
             best,
             candidates,
+        };
+        (resolution, locators)
+    }
+}
+
+/// An element as captured, and as a full look shows it.
+#[derive(Clone, Copy)]
+pub(crate) struct Seen<'a> {
+    pub(crate) raw: &'a Node,
+    pub(crate) shown: &'a Node,
+}
+
+impl<'a> Seen<'a> {
+    fn text(self, read: fn(&Node) -> Option<&str>) -> SeenText<'a> {
+        SeenText {
+            raw: read(self.raw),
+            shown: read(self.shown),
+        }
+    }
+
+    fn children(self) -> Vec<Self> {
+        self.raw
+            .children
+            .iter()
+            .zip(&self.shown.children)
+            .map(|(raw, shown)| Self { raw, shown })
+            .collect()
+    }
+}
+
+/// One text of an element, as captured and as a full look shows it.
+#[derive(Clone, Copy)]
+pub(crate) struct SeenText<'a> {
+    pub(crate) raw: Option<&'a str>,
+    pub(crate) shown: Option<&'a str>,
+}
+
+impl SeenText<'_> {
+    /// The matcher as an answer may quote it: with the marker when a look withholds this text.
+    fn quote(self, matcher: &TextMatcher) -> TextMatcher {
+        match self.shown {
+            Some(marker) if self.raw != self.shown => matcher.with_value(marker),
+            _ => matcher.clone(),
         }
     }
 }
 
+type IndexedNode<'a> = (usize, Seen<'a>, Vec<Seen<'a>>, Vec<Seen<'a>>);
+
 fn walk<'a>(
-    node: &'a Node,
-    ancestors: &[&'a Node],
-    siblings: &[&'a Node],
+    node: Seen<'a>,
+    ancestors: &[Seen<'a>],
+    siblings: &[Seen<'a>],
     index: &mut usize,
-    out: &mut Vec<(usize, &'a Node, Vec<&'a Node>, Vec<&'a Node>)>,
+    out: &mut Vec<IndexedNode<'a>>,
 ) {
     let current = *index;
     *index += 1;
     out.push((current, node, ancestors.to_vec(), siblings.to_vec()));
     let mut next = ancestors.to_vec();
     next.push(node);
-    for (i, child) in node.children.iter().enumerate() {
-        let peers = node
-            .children
+    let children = node.children();
+    for (i, child) in children.iter().enumerate() {
+        let peers = children
             .iter()
             .enumerate()
-            .filter_map(|(j, n)| (i != j).then_some(n))
+            .filter_map(|(j, n)| (i != j).then_some(*n))
             .collect::<Vec<_>>();
-        walk(child, &next, &peers, index, out)
+        walk(*child, &next, &peers, index, out)
     }
 }
 fn node_label(n: &Node) -> Option<&str> {
@@ -311,32 +381,86 @@ fn ancestor_matches(l: &AncestorLocator, n: &Node) -> bool {
             .as_ref()
             .is_none_or(|x| x.matches(n.label.as_deref()))
 }
+/// The locator as an answer may quote it: every matcher whose element text a look withholds
+/// carries the marker instead. `scopes` are the elements its ancestors matched, and `window` is the
+/// root of its window with the title the window goes by.
+pub(crate) fn quoted_locator(
+    locator: &Locator,
+    node: Seen,
+    scopes: &[Seen],
+    window: Option<(Seen, SeenText)>,
+) -> Locator {
+    let quote = |matcher: &Option<TextMatcher>, read: fn(&Node) -> Option<&str>| {
+        matcher.as_ref().map(|m| node.text(read).quote(m))
+    };
+    Locator {
+        title: quote(&locator.title, |n| n.title.as_deref()),
+        label: quote(&locator.label, |n| n.label.as_deref()),
+        value: quote(&locator.value, |n| n.value.as_deref()),
+        description: match description_source(locator, node.raw) {
+            Some(DescriptionSource::Label) => {
+                quote(&locator.description, |n| n.label.as_deref())
+            }
+            _ => quote(&locator.description, |n| n.description.as_deref()),
+        },
+        identifier: quote(&locator.identifier, |n| n.identifier.as_deref()),
+        ancestors: locator
+            .ancestors
+            .iter()
+            .zip(scopes)
+            .map(|(scope, node)| quoted_scope(scope, *node, node.text(|n| n.title.as_deref())))
+            .collect(),
+        window: match (&locator.window, window) {
+            (Some(scope), Some((root, title))) => Some(quoted_scope(scope, root, title)),
+            (scope, _) => scope.clone(),
+        },
+        ..locator.clone()
+    }
+}
+
+fn quoted_scope(scope: &AncestorLocator, node: Seen, title: SeenText) -> AncestorLocator {
+    AncestorLocator {
+        identifier: scope
+            .identifier
+            .as_ref()
+            .map(|m| node.text(|n| n.identifier.as_deref()).quote(m)),
+        title: scope.title.as_ref().map(|m| title.quote(m)),
+        label: scope
+            .label
+            .as_ref()
+            .map(|m| node.text(|n| n.label.as_deref()).quote(m)),
+        ..scope.clone()
+    }
+}
+
 fn add_match(
     m: &Option<TextMatcher>,
-    actual: Option<&str>,
+    actual: SeenText,
     label: &str,
     reasons: &mut Vec<String>,
 ) -> bool {
     match m {
         None => true,
-        Some(m) if m.matches(actual) => {
-            reasons.push(format!("{label} {}", m.reason()));
+        Some(m) if m.matches(actual.raw) => {
+            reasons.push(format!("{label} {}", actual.quote(m).reason()));
             true
         }
         Some(_) => false,
     }
 }
-fn description_match(locator: &Locator, node: &Node, reasons: &mut Vec<String>) -> bool {
+fn description_match(locator: &Locator, node: Seen, reasons: &mut Vec<String>) -> bool {
     let Some(matcher) = &locator.description else {
         return true;
     };
-    match description_source(locator, node) {
+    match description_source(locator, node.raw) {
         Some(DescriptionSource::Description) => {
-            reasons.push(format!("description {}", matcher.reason()));
+            let quoted = node.text(|n| n.description.as_deref()).quote(matcher);
+            reasons.push(format!("description {}", quoted.reason()));
             true
         }
         Some(DescriptionSource::Label) => {
-            reasons.push(format!("description {} (label)", matcher.reason()));
+            let quoted = node.text(|n| n.label.as_deref()).quote(matcher);
+            reasons.push(format!("description {} (label)", quoted.reason()));
             true
         }
         None => false,
@@ -345,11 +469,14 @@ fn description_match(locator: &Locator, node: &Node, reasons: &mut Vec<String>) 
 fn candidate(
     locator: &Locator,
     snapshot: &Snapshot,
+    redacted: &Snapshot,
     index: usize,
-    node: &Node,
-    ancestors: &[&Node],
-    siblings: &[&Node],
-) -> Option<Candidate> {
+    seen: Seen,
+    ancestors: &[Seen],
+    siblings: &[Seen],
+) -> Option<(Candidate, Locator)> {
+    let node = seen.raw;
+    let value = seen.text(|n| n.value.as_deref());
     let mut reasons = Vec::new();
     if let Some(role) = &locator.role {
         if role != &node.role {
@@ -363,65 +490,85 @@ fn candidate(
         }
         reasons.push(format!("subrole {subrole}"));
     }
-    if !add_match(&locator.title, node.title.as_deref(), "title", &mut reasons)
-        || !add_match(&locator.label, node.label.as_deref(), "label", &mut reasons)
-        || !description_match(locator, node, &mut reasons)
+    if !add_match(
+        &locator.title,
+        seen.text(|n| n.title.as_deref()),
+        "title",
+        &mut reasons,
+    ) || !add_match(
+        &locator.label,
+        seen.text(|n| n.label.as_deref()),
+        "label",
+        &mut reasons,
+    ) || !description_match(locator, seen, &mut reasons)
         || !add_match(
             &locator.identifier,
-            node.identifier.as_deref(),
+            seen.text(|n| n.identifier.as_deref()),
             "identifier",
             &mut reasons,
         )
+        || (!add_match(&locator.value, value, "value", &mut reasons) && !node.editable)
     {
         return None;
     }
-    if let Some(value) = &locator.value {
-        if value.matches(node.value.as_deref()) {
-            reasons.push(format!("value {}", value.reason()))
-        } else if !node.editable {
-            return None;
-        }
-    }
+    let mut window = None;
     if let Some(expected) = &locator.window {
-        let actual = snapshot.app.windows.iter().find(|window| {
-            std::iter::once(node)
-                .chain(ancestors.iter().copied())
-                .any(|candidate| std::ptr::eq(&window.root, candidate))
-        })?;
+        let root = ancestors.first().copied().unwrap_or(seen);
+        let (actual, shown) = snapshot
+            .app
+            .windows
+            .iter()
+            .zip(&redacted.app.windows)
+            .find(|(window, _)| std::ptr::eq(&window.root, root.raw))?;
         if !window_matches(expected, actual) {
             return None;
         }
+        let title = SeenText {
+            raw: window_title(actual),
+            shown: window_title(shown),
+        };
         reasons.push("window scope".into());
-        add_scoped_match_reasons("window", expected, &mut reasons);
+        add_scoped_match_reasons(
+            "window",
+            &quoted_scope(expected, root, title),
+            &mut reasons,
+        );
+        window = Some((root, title));
     }
     let mut start = 0;
+    let mut scopes = Vec::new();
     for expected in &locator.ancestors {
         let offset = ancestors[start..]
             .iter()
-            .position(|n| ancestor_matches(expected, n))?;
+            .position(|n| ancestor_matches(expected, n.raw))?;
+        let scope = ancestors[start + offset];
         start += offset + 1;
-        add_scoped_match_reasons("ancestor", expected, &mut reasons);
+        add_scoped_match_reasons(
+            "ancestor",
+            &quoted_scope(expected, scope, scope.text(|n| n.title.as_deref())),
+            &mut reasons,
+        );
+        scopes.push(scope);
     }
     for action in &locator.actions {
         if node.actions.contains(action) {
             reasons.push(format!("action {action}"))
         }
     }
-    for matcher in &locator.nearby_text {
-        if siblings
+    let mut quoted = quoted_locator(locator, seen, &scopes, window);
+    for matcher in &mut quoted.nearby_text {
+        if let Some(near) = siblings
             .iter()
             .chain(ancestors.iter())
-            .any(|n| matcher.matches(node_label(n)))
+            .map(|n| n.text(node_label))
+            .find(|text| matcher.matches(text.raw))
         {
+            *matcher = near.quote(matcher);
             reasons.push(format!("nearby text {}", matcher.reason()))
         }
     }
     let mut base = reasons.len() as i64;
-    if locator
-        .value
-        .as_ref()
-        .is_some_and(|m| m.matches(node.value.as_deref()))
-    {
+    if locator.value.as_ref().is_some_and(|m| m.matches(value.raw)) {
         base += 2
     }
     let geometry = match (locator.frame, node.frame) {
@@ -436,15 +583,16 @@ fn candidate(
     if geometry > 0 {
         reasons.push(format!("frame proximity {geometry}"))
     }
-    Some(Candidate {
+    let candidate = Candidate {
         index,
         handle: snapshot.handle(index),
         role: node.role.clone(),
-        title: node.title.clone(),
+        title: seen.shown.title.clone(),
         frame: node.frame,
         score: base * 1000 + geometry,
         reasons,
-    })
+    };
+    Some((candidate, quoted))
 }
 
 fn add_scoped_match_reasons(prefix: &str, locator: &AncestorLocator, reasons: &mut Vec<String>) {
@@ -467,6 +615,11 @@ fn add_scoped_match_reasons(prefix: &str, locator: &AncestorLocator, reasons: &m
     }
 }
 
+/// The title a window goes by.
+fn window_title(window: &crate::Window) -> Option<&str> {
+    window.title.as_deref().or(window.root.title.as_deref())
+}
+
 fn window_matches(locator: &AncestorLocator, window: &crate::Window) -> bool {
     locator
         .role
@@ -480,9 +633,10 @@ fn window_matches(locator: &AncestorLocator, window: &crate::Window) -> bool {
             .identifier
             .as_ref()
             .is_none_or(|matcher| matcher.matches(window.root.identifier.as_deref()))
-        && locator.title.as_ref().is_none_or(|matcher| {
-            matcher.matches(window.title.as_deref().or(window.root.title.as_deref()))
-        })
+        && locator
+            .title
+            .as_ref()
+            .is_none_or(|matcher| matcher.matches(window_title(window)))
         && locator
             .label
             .as_ref()

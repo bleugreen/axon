@@ -2,7 +2,7 @@ use crate::{
     AncestorLocator, Locator, LocatorResolver, MissingReason, ResolutionStatus,
     RetainedSemanticSelection, SemanticCandidate, SemanticElementName, SemanticLookup,
     SemanticNameDeriver, SemanticNameRegistry, Snapshot, TextMatcher, WireElementTarget,
-    locator as runtime_locator, lookup_from_resolution, walk_context,
+    locator as runtime_locator, live_candidates, lookup_from_resolution, walk_context,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -377,32 +377,21 @@ impl<'a> ChartSeededResolver<'a> {
         if seeds.len() == 1 {
             let seed = &seeds[0];
             let locator = seed.locator.to_locator();
-            let resolution = LocatorResolver::resolve(&locator, live);
+            let (resolution, locators) = LocatorResolver::resolve_with_locators(&locator, live);
             if resolution.status == ResolutionStatus::Unique {
                 self.charts.record_success(app_identity, &seed.key, now);
             } else {
                 self.charts.record_failure(app_identity, &seed.key, now);
             }
-            return lookup_from_resolution(target, resolution, &locator);
+            return lookup_from_resolution(target, resolution, locators);
         }
 
         let mut candidates = Vec::new();
         for seed in &seeds {
             let locator = seed.locator.to_locator();
-            let resolution = LocatorResolver::resolve(&locator, live);
+            let (resolution, locators) = LocatorResolver::resolve_with_locators(&locator, live);
             self.charts.record_failure(app_identity, &seed.key, now);
-            candidates.extend(
-                resolution
-                    .candidates
-                    .iter()
-                    .map(|candidate| SemanticCandidate {
-                        name: target.name.clone(),
-                        candidate_label: None,
-                        role: candidate.role.clone(),
-                        label: candidate.title.clone().unwrap_or_default(),
-                        locator: locator.clone(),
-                    }),
-            );
+            candidates.extend(live_candidates(target, resolution, locators));
         }
         if candidates.is_empty() {
             SemanticLookup::Missing {

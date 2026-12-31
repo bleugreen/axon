@@ -1,3 +1,4 @@
+use crate::locator::{Seen, SeenText, quoted_locator};
 use crate::{
     AncestorLocator, ChildPage, Locator, LocatorResolver, RedactionContext, Resolution,
     ResolutionStatus, Snapshot, SnapshotHandle, TextMatcher, WireElementTarget,
@@ -568,6 +569,8 @@ struct Record {
     role: String,
     label: String,
     locator: Locator,
+    /// The locator as an answer may quote it, when it differs from the one that matches.
+    quoted_locator: Option<Box<Locator>>,
     handle: SnapshotHandle,
     above: Arc<RedactionContext>,
 }
@@ -651,7 +654,8 @@ impl SemanticResolutionContext {
                 reason: MissingReason::ProcessChanged,
             };
         }
-        let resolution = LocatorResolver::resolve(&self.locator, live);
+        let (resolution, locators) =
+            LocatorResolver::resolve_with_locators(&self.locator, live);
         if self.recorded_snapshot_id.as_deref() == Some(&live.id)
             && resolution.status == ResolutionStatus::Unique
             && self.recorded_handle.as_ref().is_some_and(|handle| {
@@ -666,7 +670,7 @@ impl SemanticResolutionContext {
                 resolution,
             };
         }
-        lookup_from_resolution(&self.target, resolution, &self.locator)
+        lookup_from_resolution(&self.target, resolution, locators)
     }
 }
 
@@ -911,25 +915,33 @@ impl SemanticNameRegistry {
         }
 
         let names = SemanticNameDeriver::derive_redacted(redacted);
-        let shown = crate::diff::preorder(redacted);
-        let mut contexts = Vec::new();
+        let (mut contexts, mut shown) = (Vec::new(), Vec::new());
         for (root, title) in snapshot.app.roots() {
             walk_context(root, &[], title, &mut contexts)
+        }
+        for (root, title) in redacted.app.roots() {
+            walk_context(root, &[], title, &mut shown)
         }
         let records: Vec<Record> = names
             .iter()
             .filter_map(|name| {
                 contexts
                     .get(name.source_index)
-                    .map(|(node, ancestors, window)| {
+                    .zip(shown.get(name.source_index))
+                    .map(|((node, ancestors, window), shown)| {
                         // `window` is already borrowed from the observation, so nothing here
                         // copies out of the tree.
                         let mut locator = locator(node, ancestors, *window);
                         // An editable value outscores position, so a secret that moved to another
                         // field would take the name with it, and no caller could see that it had.
-                        if node.editable && shown[name.source_index].value != node.value {
+                        if node.editable && shown.0.value != node.value {
                             locator.value = None;
                         }
+                        let quoted = quoted_record_locator(
+                            &locator,
+                            (node, ancestors.as_slice(), *window),
+                            (shown.0, shown.1.as_slice(), shown.2),
+                        );
                         Record {
                             target: WireElementTarget {
                                 app: snapshot.app.name.clone(),
@@ -939,6 +951,7 @@ impl SemanticNameRegistry {
                             candidate_label: name.candidate_label.clone(),
                             role: name.role.clone(),
                             label: name.label.clone(),
+                            quoted_locator: (quoted != locator).then(|| Box::new(quoted)),
                             locator,
                             handle: snapshot.handle(name.source_index),
                             above: above[name.source_index].clone(),
@@ -1061,7 +1074,11 @@ impl SemanticNameRegistry {
                         candidate_label: record.candidate_label.clone(),
                         role: record.role.clone(),
                         label: record.label.clone(),
-                        locator: record.locator.clone(),
+                        locator: record
+                            .quoted_locator
+                            .as_deref()
+                            .unwrap_or(&record.locator)
+                            .clone(),
                     })
                     .collect(),
             });
@@ -1084,7 +1101,7 @@ impl SemanticNameRegistry {
 pub(crate) fn lookup_from_resolution(
     target: &WireElementTarget,
     result: Resolution,
-    locator: &Locator,
+    locators: Vec<Locator>,
 ) -> SemanticLookup {
     match result.status {
         ResolutionStatus::Unique => SemanticLookup::Unique {
@@ -1104,19 +1121,29 @@ pub(crate) fn lookup_from_resolution(
         },
         ResolutionStatus::Ambiguous => SemanticLookup::Ambiguous {
             target: target.clone(),
-            candidates: result
-                .candidates
-                .iter()
-                .map(|candidate| SemanticCandidate {
-                    name: target.name.clone(),
-                    candidate_label: None,
-                    role: candidate.role.clone(),
-                    label: candidate.title.clone().unwrap_or_default(),
-                    locator: locator.clone(),
-                })
-                .collect(),
+            candidates: live_candidates(target, result, locators).collect(),
         },
     }
+}
+
+/// The elements a live resolution left to choose from. `locators` are the ones
+/// [`LocatorResolver::resolve_with_locators`] returned with it.
+pub(crate) fn live_candidates(
+    target: &WireElementTarget,
+    resolution: Resolution,
+    locators: Vec<Locator>,
+) -> impl Iterator<Item = SemanticCandidate> {
+    resolution
+        .candidates
+        .into_iter()
+        .zip(locators)
+        .map(|(candidate, locator)| SemanticCandidate {
+            name: target.name.clone(),
+            candidate_label: None,
+            role: candidate.role,
+            label: candidate.title.unwrap_or_default(),
+            locator,
+        })
 }
 fn parse_process_id(query: &str) -> Option<crate::ProcessId> {
     query.strip_prefix("pid:").unwrap_or(query).parse().ok()
@@ -1174,6 +1201,32 @@ pub(crate) fn locator(n: &crate::Node, a: &[&crate::Node], window: Option<&str>)
         frame: n.frame,
     }
 }
+/// A locator built by [`locator`] from `raw`, as an answer may quote it. `shown` is the same element
+/// as a full look shows it.
+fn quoted_record_locator(
+    built: &Locator,
+    raw: (&crate::Node, &[&crate::Node], Option<&str>),
+    shown: (&crate::Node, &[&crate::Node], Option<&str>),
+) -> Locator {
+    let ancestors: Vec<Seen> = raw
+        .1
+        .iter()
+        .zip(shown.1)
+        .map(|(raw, shown)| Seen { raw, shown })
+        .collect();
+    let node = Seen {
+        raw: raw.0,
+        shown: shown.0,
+    };
+    let title = SeenText {
+        raw: raw.2,
+        shown: shown.2,
+    };
+    let root = ancestors.first().copied().unwrap_or(node);
+    let scopes = &ancestors[ancestors.len() - built.ancestors.len()..];
+    quoted_locator(built, node, scopes, Some((root, title)))
+}
+
 /// One node of an observation with the ancestry and window title a locator is built from.
 ///
 /// Borrowed rather than owned, because a [`crate::Node`] owns its descendants: cloning one copies
