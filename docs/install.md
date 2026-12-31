@@ -109,7 +109,7 @@ Opening `Axon.app` from Finder, Spotlight, or `open` never starts a second daemo
 
 A copy running from a temporary location, such as an app opened straight from Downloads that macOS runs from a translocated path, is not registered: move `Axon.app` to Applications first.
 
-After replacing `Axon.app` while Axon is running, by dragging a new copy over it or with `brew upgrade`, run the new copy's `Contents/Resources/bin/axon daemon install` from a terminal. With Homebrew, `axon daemon install` is enough. It restarts the daemon and the menu on the new version. `axon start` and opening `Axon.app` leave a daemon that is already running in place.
+After replacing `Axon.app` while Axon is running, by dragging a new copy over it or with `brew upgrade`, run the new copy's `Contents/Resources/bin/axon daemon install` from a terminal. With Homebrew, `axon daemon install` is enough. It restarts the daemon and the menu on the new version. `axon start` and opening `Axon.app` can leave the older daemon running.
 
 **Quit Axon Menu** quits only the menu bar app. The daemon keeps serving agents, and the menu stays quit until you open `Axon.app` again or run `axon start`. Nothing in the menu stops the daemon; `axon shutdown` does.
 
