@@ -1865,6 +1865,127 @@ mod tests {
         }
     }
 
+    #[test]
+    fn resolution_answers_quote_only_text_a_full_look_shows() {
+        const CARD: &str = "4111 1111 1111 1111";
+        const PHONE: &str = "415-555-2671";
+        let secrets = [
+            "alpha bravo",
+            CARD,
+            PHONE,
+            "ada@example.com",
+            "bob@example.com",
+        ];
+        let assert_withheld = |answer: String| {
+            for secret in secrets {
+                assert!(!answer.contains(secret), "{secret} in {answer}");
+            }
+        };
+        let mut observed = snapshot(
+            "observed",
+            vec![group(
+                Some("Recovery code"),
+                vec![Node {
+                    title: Some(CARD.into()),
+                    label: Some("ada@example.com".into()),
+                    children: vec![
+                        text("AXStaticText", "alpha bravo"),
+                        Node {
+                            label: Some("ada@example.com".into()),
+                            description: Some("bob@example.com".into()),
+                            identifier: Some(PHONE.into()),
+                            ..button(CARD, None)
+                        },
+                    ],
+                    ..group(None, vec![])
+                }],
+            )],
+        );
+        observed.app.windows[0].title = Some(PHONE.into());
+        let mut registry = SemanticNameRegistry::default();
+        let names = registry.register(&observed, SemanticRegistrationCoverage::Complete);
+        assert_eq!(names.len(), 5);
+        for name in &names[1..] {
+            let target = target("App", name.name.clone());
+            let (handle, resolution) = registry
+                .resolve(&target, &observed)
+                .into_rpc_result()
+                .unwrap_or_else(|error| panic!("{}: {error:?}", name.name));
+            assert_eq!(handle, observed.handle(name.source_index));
+            assert_withheld(serde_json::to_string(&resolution).unwrap());
+        }
+
+        // The reasons still say which texts matched.
+        let button = target("App", names[4].name.clone());
+        let (_, resolution) = registry
+            .resolve(&button, &observed)
+            .into_rpc_result()
+            .unwrap();
+        let best = resolution.best.unwrap();
+        assert_eq!(best.title.as_deref(), Some("<redacted: financial-data>"));
+        for reason in [
+            "title exact <redacted: financial-data>",
+            "label exact <redacted: pii-identifier>",
+            "description exact <redacted: pii-identifier>",
+            "window title exact <redacted: pii-identifier>",
+            "ancestor title exact <redacted: financial-data>",
+        ] {
+            assert!(
+                best.reasons.iter().any(|r| r == reason),
+                "{:?}",
+                best.reasons
+            );
+        }
+
+        // Two live elements now fit the name.
+        let mut doubled = observed.clone();
+        let list = &mut doubled.app.windows[0].root.children[0].children[0].children;
+        list.extend(list.clone());
+        for index in [3, 4] {
+            let target = target("App", names[index].name.clone());
+            let error = registry
+                .resolve(&target, &doubled)
+                .into_rpc_result()
+                .unwrap_err();
+            let data = error.data.unwrap();
+            assert_eq!(data["status"], "ambiguous");
+            assert_eq!(data["candidates"].as_array().unwrap().len(), 2);
+            assert_withheld(data.to_string());
+        }
+    }
+
+    #[test]
+    fn candidates_recorded_under_one_name_quote_only_shown_text() {
+        // Two unlabelled status items of one application both take its name.
+        let mut observed = snapshot("status", vec![]);
+        let item = |value: &str| Node {
+            value: Some(value.into()),
+            subrole: Some("AXMenuExtra".into()),
+            ..text("AXMenuBarItem", value)
+        };
+        observed.app.menu_bars = vec![Node {
+            role: "AXExtrasMenuBar".into(),
+            children: vec![item("ada@example.com"), item("bob@example.com")],
+            ..empty_node()
+        }];
+        let mut registry = SemanticNameRegistry::default();
+        let names = registry.register(&observed, SemanticRegistrationCoverage::Complete);
+        let shared = names
+            .iter()
+            .find(|name| names.iter().filter(|other| other.name == name.name).count() == 2)
+            .expect("two status items share a name");
+        let error = registry
+            .resolve(&target("App", shared.name.clone()), &observed)
+            .into_rpc_result()
+            .unwrap_err();
+        let data = error.data.unwrap();
+        assert_eq!(
+            data["candidates"][0]["locator"]["value"]["exact"],
+            "<redacted: pii-identifier>"
+        );
+        assert!(!data.to_string().contains("example.com"), "{data}");
+    }
+
     fn hierarchical_capture(id: &str) -> Snapshot {
         with_pid(
             snapshot(

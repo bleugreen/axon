@@ -3204,6 +3204,8 @@ mod tests {
 
         struct NativeFake {
             snapshot: Snapshot,
+            /// What text recognition reads off the screen.
+            recognized: Vec<axon_core::RecognizedText>,
             /// What the application shows at the next captures, one each; it keeps the last.
             upcoming: std::collections::VecDeque<Snapshot>,
             apps: Vec<(i32, &'static str, &'static str)>,
@@ -3372,6 +3374,7 @@ mod tests {
                             root: window,
                         }],
                     }),
+                    recognized: Vec::new(),
                     upcoming: Default::default(),
                     apps: vec![
                         (TEXTEDIT, "TextEdit", "com.apple.TextEdit"),
@@ -3774,7 +3777,7 @@ mod tests {
                 &mut self,
                 _: &AppQuery,
             ) -> Result<Vec<axon_core::RecognizedText>, axon_core::BackendError> {
-                Ok(Vec::new())
+                Ok(self.recognized.clone())
             }
         }
         impl VisualObservationProvider for NativeFake {
@@ -4278,6 +4281,100 @@ mod tests {
             );
             assert!(!page.to_string().contains("alpha"), "{page}");
             page["children"]["children"].clone()
+        }
+
+        const CARD: &str = "Card: 4111 1111 1111 1111";
+
+        /// [`code_router`] with a password field and a card number beside the code.
+        fn withheld_router() -> Router<NativeFake> {
+            let mut router = code_router("Recovery code");
+            let mut secure = node(
+                "AXTextField",
+                Some("Vault"),
+                &[],
+                rect(0.0, 20.0, 10.0, 10.0),
+            );
+            secure.subrole = Some("AXSecureTextField".into());
+            secure.value = Some("hunter2".into());
+            let mut card = node("AXStaticText", None, &[], rect(0.0, 40.0, 10.0, 10.0));
+            card.value = Some(CARD.into());
+            let backend = &mut router.backend;
+            backend.snapshot.app.windows[0]
+                .root
+                .children
+                .extend([secure, card]);
+            router
+        }
+
+        #[test]
+        fn a_text_location_never_matches_what_a_plain_look_withholds() {
+            let mut router = withheld_router();
+            router.backend.recognized = [(CARD, 60.0), ("Backlog", 80.0)]
+                .into_iter()
+                .map(|(text, y)| axon_core::RecognizedText {
+                    text: text.into(),
+                    frame: rect(0.0, y, 10.0, 10.0),
+                    confidence: None,
+                })
+                .collect();
+            let locate = |router: &mut Router<NativeFake>, tool: &str, text: &str, source: &str| {
+                call(
+                    router,
+                    tool,
+                    json!({
+                        "target": {"location": {
+                            "app": "TextEdit", "text": {"contains": text}, "source": source
+                        }},
+                        "deliveryPolicy": "foregroundPermitted"
+                    }),
+                )
+            };
+            for tool in ["click", "scroll"] {
+                for source in ["ax", "auto", "screenshot"] {
+                    for guess in ["hunt", "4111", "Card:", "alph"] {
+                        let error = locate(&mut router, tool, guess, source).unwrap_err();
+                        assert_eq!(error.message, "text location resolution was Missing");
+                        assert_eq!(error.data, None);
+                    }
+                }
+                assert!(router.backend.dispatches.is_empty(), "{tool}");
+                assert!(router.backend.activations.is_empty(), "{tool}");
+
+                // Text a look shows still finds the element that holds withheld text.
+                let shown = locate(&mut router, tool, "vaul", "auto").unwrap();
+                assert_eq!(shown["resolution"]["best"]["matchedText"], "Vault");
+                assert_eq!(shown["dispatchSuccess"], true);
+                assert!(!shown.to_string().contains("hunter2"), "{shown}");
+                router.backend.dispatches.clear();
+                router.backend.activations.clear();
+                // Shown screen text is matched too: this fake has nothing to hit at its point.
+                let error = locate(&mut router, tool, "backl", "screenshot").unwrap_err();
+                assert_eq!(error.code, -32003);
+                router.backend.activations.clear();
+            }
+        }
+
+        #[test]
+        fn acting_by_name_never_returns_what_a_plain_look_withholds() {
+            let mut router = withheld_router();
+            let full = look(&mut router);
+            let children = &full["app"]["windows"][0]["root"]["children"];
+            let code = &children[0]["children"][0]["children"][0];
+            assert_eq!(code["value"], WITHHELD);
+            for element in [code, &children[1], &children[2]] {
+                let target = json!({"app":"TextEdit","name":element["name"]});
+                let result = ok(
+                    &mut router,
+                    "click",
+                    json!({"target":target,"deliveryPolicy":"foregroundPermitted"}),
+                );
+                assert_eq!(result["dispatchSuccess"], true, "{result}");
+                assert_eq!(result["resolution"]["status"], "unique");
+                let text = result.to_string();
+                for secret in ["alpha", "hunter2", "4111"] {
+                    assert!(!text.contains(secret), "{secret} in {text}");
+                }
+            }
         }
 
         #[test]
