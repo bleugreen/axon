@@ -388,6 +388,14 @@ def quit_terminal(facts):
         b.sh("/usr/bin/pkill", "-x", "Terminal")
 
 
+def clear_staging(others):
+    """An installer that had to be killed leaves its staging folder beside the app."""
+    (BENCH / "removed").mkdir(exist_ok=True)
+    for path in FIXED.parent.glob(".axon-*"):
+        if path.name not in (others["besideInPlace"] or []):
+            shutil.move(str(path), str(BENCH / "removed" / f"{path.name}-{time.time_ns()}"))
+
+
 def go(files, facts, released, older, newer):
     if not b.can_load_jobs():
         return
@@ -413,6 +421,7 @@ def go(files, facts, released, older, newer):
         for client in clients:
             u.attempt(client.close)
         u.attempt(quit_terminal, facts)
+        u.attempt(clear_staging, others)
         u.restore(facts, link, made_folder)
         b.verdict("9-other-copies-and-apps-untouched", u.not_ours() == others, before=others, after=u.not_ours())
     t.settled(facts["app"], facts["main"], "9", rows, "tcc-after")
