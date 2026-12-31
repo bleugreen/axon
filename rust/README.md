@@ -1,8 +1,7 @@
 # Rust platform work
 
-This directory is a Cargo workspace for the non-macOS Axon platform backends.
-Its placement in the monorepo is a recommendation under evaluation, not a
-settled project structure.
+This directory is the Cargo workspace for Axon's daemons on macOS, Windows and
+Linux, the `axon` command line, and the crates they share.
 
 Every crate inherits the workspace version, which is kept in step with the
 repository-root `VERSION` file by `scripts/check-version`.
@@ -32,14 +31,13 @@ from the logged-in desktop user's session, not a service or SSH session:
 
     cd rust
     cargo build --release -p axon-win
-    target\release\axon-win.exe serve
+    target\release\axon-win-daemon.exe
 
 The daemon owns UI Automation objects on a dedicated multithreaded COM apartment
 and listens on `\\.\pipe\axon-v1`. The pipe rejects remote network clients and
 uses a protected access control list granting access only to the user SID from the
 launching process token. Start `axon-win.exe mcp` as the short-lived JSON-lines MCP facade.
-The facade preserves daemon results under `structuredContent`, including the
-canonical `batch` wrapper returned by `run`.
+The facade preserves daemon results under `structuredContent`.
 Run the live probes from the interactive session before integration:
 
     axon-win.exe probe value Notepad

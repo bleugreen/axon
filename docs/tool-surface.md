@@ -78,8 +78,11 @@ When your agent looks at an app or waits for it to settle, Axon replaces text it
 as a credential, financial detail, or personal data with a marker such as
 `<redacted: auth-credential>`. In 0.5.0 text can still get through in these places:
 
-- `wait_for_value` returns the text that matched and the element's last observed text.
-- `type` returns the text it read back from the field.
+- `wait_for_value` returns the text that matched and the element's last observed text, with no
+  exception for password fields.
+- `type` returns the text it read back from the field, with no exception for password fields.
+- Screen text is checked against the patterns only, so a password that an app shows on screen is
+  returned unless it matches one.
 - `windows`, `tabs`, and `navigate` return page titles and URLs.
 - Screenshots are not masked. They show whatever is on screen.
 
@@ -895,4 +898,4 @@ null, dispatched nothing. With any other `delivery` the action may have had some
 effect, so read `delivery` and `refusal` before trying again.
 
 `permit` exits 0 even when it answers `accessibility: denied`; `axon doctor` exits 1
-when a permission is missing.
+when no daemon is running or Accessibility is not granted.
