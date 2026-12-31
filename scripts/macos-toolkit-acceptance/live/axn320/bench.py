@@ -114,8 +114,9 @@ def number(version):
     return [int(n) for n in version.split(".")]
 
 
-def builds(files):
-    """Both archives, unpacked and checked, older first. None unless both are signed, notarized release bundles."""
+def builds(files, count=2):
+    """The archives, unpacked and checked, oldest first. None unless there are `count`, all signed, notarized release
+    bundles."""
     found, checks = [], {}
     for archive in files.glob("Axon-*-macos-aarch64.zip"):
         unpacked = BENCH / "candidates" / archive.stem
@@ -131,7 +132,7 @@ def builds(files):
         checks[f"{version} notarized"] = (code == 0 and "Notarized Developer ID" in assessed) or assessed
         checks[f"{version} higher than 0.4.1"] = number(version) > [0, 4, 1]
     found.sort(key=lambda build: number(build["version"]))
-    checks["two versions"] = len({build["version"] for build in found}) == len(found) == 2
+    checks[f"{count} versions"] = len({build["version"] for build in found}) == len(found) == count
     ok = b.verdict("0-builds", all(value is True for value in checks.values()), checks=checks,
                    builds=[{k: str(v) for k, v in build.items()} for build in found])
     return found if ok else None
@@ -420,8 +421,9 @@ def menu_refuses(step, app, old, version, expected, may_be_withheld=False):
                      textRead=read, textWithheld=withheld, commandSaid=command_said)
 
 
-def menu_updates(step, feed, app, target, new, before_rows):
-    """The menu of the older build installs the newer one and hands over to launchd."""
+def menu_updates(step, feed, app, target, new, before_rows, finisher=None):
+    """The menu of the older build installs the newer one and hands over to launchd. Axon ends at `target`. launchd is
+    told to run the command in `finisher`, for an older build that places the newer one somewhere else first."""
     feed.offer(new["version"], new["zip"], seconds=6)
     original, was = t.plists(), {label: b.job(label).get("pid") for label in t.JOBS}
     log = LOGS / "updater.out.log"
@@ -461,7 +463,7 @@ def menu_updates(step, feed, app, target, new, before_rows):
     b.verdict(f"{step}-menu-shows-progress", len(percents) > 1, shown=shown, pressed=pressed)
     b.verdict(f"{step}-launchd-finished-it", finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1"
               and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed)
-              and all(s["launchdProgram"] == str(b.cli_of(target)) for s in sightings),
+              and all(s["launchdProgram"] == str(b.cli_of(finisher or target)) for s in sightings),
               sightings=sightings, jobAsItEnded=finished, plistLeft=plist.exists(), log=printed)
     now, placed = t.plists(), same(new["app"], target)
     b.verdict(f"{step}-the-new-bytes-are-there", placed is True and not quarantined(target) and not leftovers(target.parent)
@@ -555,7 +557,7 @@ def in_place_leg(feed, old, new, before_rows):
 
 def app_management(start, end):
     """macOS asks this service whether a program may change another app. Denied, it can show only a passing banner, so the
-    log is asked as well as the screen."""
+    log is asked as well as the screen. Returns every such request, whoever made it."""
     t.privacy_log(start, end)
     groups = {}
     for line in (BENCH / "private/tcc-log-candidate.ndjson").read_text().splitlines():
@@ -569,6 +571,7 @@ def app_management(start, end):
     axons = [text for text in asked if "com.bleugreen.axon" in text or "bin/axon" in text]
     b.verdict("8-app-management-never-refused-axon", not any("authValue=0" in text for text in axons),
               requests=len(asked), aboutAxon=[text[:600] for text in axons[:5]])
+    return asked
 
 
 def restore(facts, link, made_folder):
