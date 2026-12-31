@@ -10,7 +10,7 @@ whether a tampered archive is refused with nothing changed.
 | --- | --- |
 | `bench.py` | The bench |
 | `transcript-run3.jsonl` | The complete run that passed, one JSON object per step |
-| `transcript-refusals.jsonl` | `refusals` with `bench.py` as it is here |
+| `transcript-refusals.jsonl` | `refusals` with the corrected `bench.py`, at `8006543c` |
 
 ## Results of run 3
 
@@ -30,7 +30,8 @@ a version commit:
 
 The script that ran was `2dcd47fb`'s with three corrections patched in on that Mac (sha256 `14b56885...`). `bench.py`
 here makes the same corrections in a tidier form, so its text differs from the one behind that transcript. Its `refusals`
-passed all 15 steps with the same two archives on another Mac on 2026-12-31, at `8006543c`.
+passed all 15 steps with the same two archives on another Mac on 2026-12-31, at `8006543c`. Only
+how the feed is named and cleared, and the restore, changed after that.
 
 ## What went wrong before that
 
