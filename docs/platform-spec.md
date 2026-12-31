@@ -36,7 +36,7 @@ points.
   stale when that window's accessibility content has changed since.
 - A **text location** resolves visible text from accessibility data or screenshot
   text into a pointer location. It represents explicit visual intent rather than
-  a competing element identity.
+  a competing element identity. Text that `look` withholds is never matched.
 
 Tools accept only the target kinds declared by the machine-readable surface.
 Semantic names must be re-resolved and, for pointer dispatch, hit-tested
@@ -104,7 +104,8 @@ summaries and reasons should make the outcome diagnosable; a backend must not
 silently pick the first native element returned by its API. Ambiguity responses
 carry the `{app, name}` query and candidate semantic names, normalized roles,
 human labels, scores, reasons, and locator evidence; public candidate
-summaries never expose internal handles.
+summaries never expose internal handles. Titles, labels, reasons, and locator evidence
+carry the redaction marker in place of any text that `look` withholds.
 
 Candidates are ranked by semantic score before the frame tie-breaker. The frame
 tie-breaker occupies only the sub-semantic part of the score and therefore cannot
