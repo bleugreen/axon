@@ -1,0 +1,522 @@
+"""axn/320 bench: does a signed build's own menu, through the Rust `axon update`, find a newer signed build,
+verify it, put it in place and come back running it with no prompt, and does it refuse a tampered one?
+
+    python3 bench.py refusals <files>   any Mac: signed command line against bad and good archives, in a scratch copy
+    python3 bench.py check <files>      bgsrv-mac: the same, and whether that Mac is ready; changes no install, no job
+    python3 bench.py go <files>         bgsrv-mac: the whole run; always restores what was there
+
+<files> holds two archives of one source, Axon-<version>-macos-aarch64.zip with their .sha256, both versions higher
+than the published 0.4.1. Run from a checkout of the commit under test. `go` runs over ssh as the console user: a
+sandboxed executor cannot load launchd jobs. Calculator must be closed.
+
+Touches: ~/.local/lib/axon, ~/.local/bin/axon, the dev.axon.daemon / .menu / .updater jobs and plists, launchd's
+AXON_UPDATE_RELEASE_URL, IN_PLACE below, a temporary dev.axon.bench302.probe job, Calculator, Axon's update.lock, and
+~/AxonBench/u320. Installs, link and plists are saved first and compared after they are put back. The privacy
+database and log are read, never written; their rows stay in ~/AxonBench/u320/private.
+"""
+import hashlib, http.server, importlib.util, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time
+
+REPO = pathlib.Path(__file__).resolve().parents[4]
+spec = importlib.util.spec_from_file_location("axn319", REPO / "scripts/macos-toolkit-acceptance/live/axn319/bench.py")
+t = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(t)
+b, earlier = t.b, t.earlier
+BENCH = b.BENCH = earlier.BENCH = t.BENCH = pathlib.Path(os.environ.get("AXON_BENCH_DIR") or b.HOME / "AxonBench/u320")
+ROOT, LINK, MARKER = t.ROOT, t.LINK, t.MARKER
+# Where the second leg's bundle lives. Not /Applications: that Mac has an older Axon.app there, and its console user is
+# no administrator. The bundle is replaced where it stands by the same code either way.
+IN_PLACE = b.HOME / "Applications/Axon.app"
+FEED = "AXON_UPDATE_RELEASE_URL"
+MENU_MAIN = "Contents/Library/Applications/Axon Menu.app/Contents/MacOS/AxonMenu"
+
+
+# ------------------------------------------------------------------------------------- the release feed
+
+class Feed:
+    """Answers like GitHub's releases/latest, for whatever is on offer."""
+
+    def __init__(self):
+        self.requests, self.pages, self.seconds = [], {}, 0
+        feed = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                feed.requests.append(self.path)
+                body = feed.pages.get(self.path)
+                self.send_response(200 if body is not None else 404)
+                self.send_header("Content-Length", str(len(body or b"")))
+                self.end_headers()
+                parts = 20 if self.path == "/zip" and feed.seconds else 1
+                size = len(body or b"") // parts + 1
+                try:
+                    for n in range(parts):
+                        self.wfile.write((body or b"")[n * size:(n + 1) * size])
+                        time.sleep(feed.seconds / parts)
+                except OSError:
+                    pass
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        self.url = f"{self.base}/latest"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def offer(self, version, archive, digest=None, seconds=0):
+        """`seconds` is how long the archive takes to arrive, so that progress can be seen."""
+        body = pathlib.Path(archive).read_bytes()
+        name = f"Axon-{version}-macos-aarch64.zip"
+        self.seconds = seconds
+        self.pages = {
+            "/zip": body, "/sum": f"{digest or hashlib.sha256(body).hexdigest()}  {name}\n".encode(),
+            "/latest": json.dumps({"tag_name": f"v{version}", "html_url": f"{self.base}/page", "assets": [
+                {"name": name, "browser_download_url": f"{self.base}/zip", "size": len(body)},
+                {"name": f"{name}.sha256", "browser_download_url": f"{self.base}/sum"}]}).encode()}
+
+
+# ------------------------------------------------------------------------------------- the two builds
+
+def number(version):
+    return [int(n) for n in version.split(".")]
+
+
+def builds(files):
+    """Both archives, unpacked and checked, older first. None unless both are signed, notarized release bundles."""
+    found, checks = [], {}
+    for archive in files.glob("Axon-*-macos-aarch64.zip"):
+        unpacked = BENCH / "candidates" / archive.stem
+        shutil.rmtree(unpacked, ignore_errors=True)
+        b.sh("/usr/bin/ditto", "-x", "-k", archive, unpacked)
+        app = unpacked / "Axon.app"
+        version = b.version_of(app)
+        found.append({"version": version, "zip": archive, "app": app, "main": b.sha(b.main_of(app)), "zipSha256": b.sha(archive)})
+        checks[f"{version} checksum"] = b.sha(archive) == pathlib.Path(f"{archive}.sha256").read_text().split()[0]
+        code, layout = b.sh(REPO / "scripts/check-app-layout", app, version, "--team", earlier.TEAM)
+        checks[f"{version} release layout"] = code == 0 or layout
+        code, assessed = b.sh("/usr/sbin/spctl", "-a", "-t", "exec", "-vv", app)
+        checks[f"{version} notarized"] = (code == 0 and "Notarized Developer ID" in assessed) or assessed
+        checks[f"{version} higher than 0.4.1"] = number(version) > [0, 4, 1]
+    found.sort(key=lambda build: number(build["version"]))
+    checks["two versions"] = len({build["version"] for build in found}) == len(found) == 2
+    ok = b.verdict("0-builds", all(value is True for value in checks.values()), checks=checks,
+                   builds=[{k: str(v) for k, v in build.items()} for build in found])
+    return found if ok else None
+
+
+def quarantined(path):
+    return [line for line in b.sh("/usr/bin/xattr", "-r", path)[1].splitlines() if "com.apple.quarantine" in line]
+
+
+def same(one, other):
+    code, out = b.sh("/usr/bin/diff", "-r", one, other)
+    return code == 0 or out[:300]
+
+
+def leftovers(directory):
+    return sorted(path.name for path in directory.glob(".axon-update-*"))
+
+
+# ------------------------------------------------------------------------------------- refusals
+
+def flip_a_byte(path):
+    content = bytearray(path.read_bytes())
+    content[len(content) // 2] ^= 1
+    path.write_bytes(content)
+
+
+def stand_in(path):
+    path.unlink()
+    path.mkdir()
+
+
+def rename_identity(app):
+    info = app / "Contents/Info.plist"
+    info.write_bytes(plistlib.dumps({**plistlib.loads(info.read_bytes()), "CFBundleIdentifier": "com.example.axon"}))
+
+
+TAMPERED = {
+    "changed-menu": (lambda app: flip_a_byte(app / MENU_MAIN), "signature verification"),
+    "changed-daemon": (lambda app: flip_a_byte(b.main_of(app)), "signature verification"),
+    "signed-ad-hoc": (lambda app: b.sh("/usr/bin/codesign", "--force", "--deep", "--sign", "-", app), "signature verification"),
+    "no-menu": (lambda app: shutil.rmtree(app / "Contents/Library/Applications/Axon Menu.app"), "no matching nested Axon Menu.app"),
+    "folder-for-the-cli": (lambda app: stand_in(b.cli_of(app)), "no executable Contents/Resources/bin/axon"),
+    "folder-for-the-daemon": (lambda app: stand_in(b.main_of(app)), "identity and main executable"),
+    "other-identity": (rename_identity, "identity and main executable"),
+}
+
+
+def pack(app, archive):
+    archive.unlink(missing_ok=True)
+    b.sh("/usr/bin/ditto", "-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, archive)
+    return archive
+
+
+def refusals(old, new):
+    """The signed command line replacing a scratch copy of itself. No install, job or link is involved."""
+    feed, work = Feed(), BENCH / "refusals"
+    shutil.rmtree(work, ignore_errors=True)
+    app = work / "installed/Axon.app"
+    env = {**os.environ, FEED: feed.url}
+
+    def fresh():
+        shutil.rmtree(app.parent, ignore_errors=True)
+        b.sh("/usr/bin/ditto", old["app"], app)
+
+    def install(*argv, program=app):
+        code, out = b.sh(b.cli_of(program), "update", "install", *argv, env=env)
+        lines = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+        return code, out, (lines or [{}])[-1]
+
+    def refused(name, expected):
+        code, _, last = install("--json")
+        untouched = same(old["app"], app)
+        b.verdict(f"R-{name}", code == 1 and last.get("event") == "failed" and expected in last.get("message", "")
+                  and untouched is True and not leftovers(app.parent), exit=code, said=last, untouched=untouched)
+
+    fresh()
+    feed.offer(new["version"], new["zip"], digest="b" * 64)
+    refused("wrong-checksum", "Checksum verification failed")
+    feed.offer("9.9.9", new["zip"])
+    refused("wrong-version", f"reports version {new['version']}, not 9.9.9")
+    for version in (old["version"], "0.4.1"):
+        feed.offer(version, new["zip"])
+        refused(f"not-newer-{version}", "is not newer than")
+    for name, (tamper, expected) in TAMPERED.items():
+        copy = work / "tampered/Axon.app"
+        shutil.rmtree(copy.parent, ignore_errors=True)
+        b.sh("/usr/bin/ditto", new["app"], copy)
+        tamper(copy)
+        # The checksum matches, so what refuses it is the check named.
+        feed.offer(new["version"], pack(copy, work / "tampered.zip"))
+        refused(name, expected)
+
+    ad_hoc = work / "ad-hoc/Axon.app"
+    b.sh("/usr/bin/ditto", old["app"], ad_hoc)
+    b.sh("/usr/bin/codesign", "--force", "--deep", "--sign", "-", ad_hoc)
+    before = b.sha(b.main_of(ad_hoc))
+    feed.offer(new["version"], new["zip"])
+    code, _, last = install("--json", program=ad_hoc)
+    b.verdict("R-running-copy-signed-ad-hoc", code == 1 and "not signed with a Developer ID" in last.get("message", "")
+              and b.sha(b.main_of(ad_hoc)) == before, exit=code, said=last)
+
+    # Two at once: the second is refused while the first is downloading, and the first is not disturbed.
+    feed.offer(new["version"], new["zip"], seconds=6)
+    first = subprocess.Popen([str(b.cli_of(app)), "update", "install", "--json"], env=env, stdout=subprocess.PIPE, text=True)
+    started = b.wait_for(lambda: "/zip" in feed.requests[-1:], 20)
+    code, _, last = install("--json")
+    untouched = same(old["app"], app)
+    printed = first.communicate(timeout=120)[0].splitlines()
+    placed = same(new["app"], app)
+    b.verdict("R-second-install-refused", started and code == 1 and "already running" in last.get("message", "") and untouched is True
+              and first.returncode == 0 and placed is True, second=last, untouchedMeanwhile=untouched, firstEnded=printed[-1:], placed=placed)
+
+    # The control: the same command accepts the real archive, and says what a person has to do next.
+    fresh()
+    feed.offer(new["version"], new["zip"])
+    code, out, _ = install()
+    placed = same(new["app"], app)
+    b.verdict("R-accepts-the-real-one", code == 0 and placed is True and not quarantined(app) and not leftovers(app.parent)
+              and out.splitlines()[-1].strip() == f"{b.cli_of(app.resolve())} daemon install"
+              and b.sh("/usr/sbin/spctl", "-a", "-t", "exec", app)[0] == 0,
+              exit=code, printed=out.splitlines(), placed=placed, quarantined=quarantined(app))
+    feed.server.shutdown()
+
+
+# ------------------------------------------------------------------------------------- this Mac
+
+def preconditions(old, new):
+    d, m = b.job(b.DAEMON), b.job(b.MENU)
+    program = pathlib.Path(d.get("program") or "/nowhere")
+    published = program.parents[2] if len(program.parents) > 2 else program
+    checks = {
+        "publishedMain": program.exists() and b.sha(program) == b.PUBLISHED_MAIN,
+        "versionedInstall": published == ROOT / "0.4.1/Axon.app" and (ROOT / "0.4.1" / MARKER).exists(),
+        "jobsRunning": d.get("state") == m.get("state") == "running",
+        "oneOfEach": t.one_of_each(published, t.state()),
+        "noLeftoverJobs": not any(b.job(label) for label in (b.UPDATER, b.PROBE, b.EYES)),
+        "noLiveLane": b.sh("/usr/bin/pgrep", "-f", "Runner.Worker")[0] == 1,
+        "calculatorClosed": not earlier.running("Calculator"),
+        "noDialogOpen": not any(b.alerts().values()),
+        "freshFolder": not (BENCH / "backup").exists(),
+        "linkIsALink": LINK.is_symlink() or not LINK.exists(),
+        "neitherVersionInstalled": not any((ROOT / build["version"]).exists() for build in (old, new)),
+        "nothingInPlace": not IN_PLACE.exists(),
+        "noOtherFeed": not b.sh("/bin/launchctl", "getenv", FEED)[1],
+    }
+    ok = b.verdict("0-preconditions", all(checks.values()), checks=checks, published=str(published), state=t.state(),
+                   inPlace=str(IN_PLACE), dialogs=b.alerts())
+    return {"app": published} if ok else None
+
+
+def remove_in_place():
+    """The one way this bench takes that bundle away again, proven before anything depends on it."""
+    if not IN_PLACE.exists():
+        return True
+    aside = BENCH / "removed" / f"in-place-{time.time_ns()}"
+    aside.parent.mkdir(exist_ok=True)
+    try:
+        shutil.move(str(IN_PLACE), str(aside))
+    except OSError as error:
+        b.say("in-place-removal-error", error=repr(error), removed=not IN_PLACE.exists())
+    return not IN_PLACE.exists()
+
+
+def put_in_place(build):
+    IN_PLACE.parent.mkdir(exist_ok=True)
+    return b.sh("/usr/bin/ditto", build["app"], IN_PLACE)
+
+
+def can_remove(old, new):
+    """macOS can refuse to let a program change an app bundle it did not create. So the updater places one here, with
+    nothing registered from it, and the restore's own removal has to work on that."""
+    feed = Feed()
+    feed.offer(new["version"], new["zip"])
+    placed = put_in_place(old)
+    code, out = b.sh(b.cli_of(IN_PLACE), "update", "install", env={**os.environ, FEED: feed.url})
+    feed.server.shutdown()
+    updated = same(new["app"], IN_PLACE)
+    status = b.sh(b.cli_of(IN_PLACE), "status")[1]
+    b.verdict("1-status-names-what-is-not-running", f"Not yet running:  {new['version']} at {IN_PLACE}" in status
+              and f"{b.cli_of(IN_PLACE)} daemon install" in status, status=status.splitlines()[:4])
+    gone = remove_in_place()
+    return b.verdict("1-can-remove-what-the-updater-placed", placed[0] == code == 0 and updated is True and gone,
+                     placed=placed, exit=code, printed=out.splitlines(), updated=updated, gone=gone)
+
+
+# ------------------------------------------------------------------------------------- the menu, pressed through Axon
+
+def menu_nodes():
+    r = b.rpc("look", {"app": b.MENU_ID, "screenshot": False})
+    return (r.get("result") or {}).get("app") or {}
+
+
+def press(name):
+    r = b.rpc("invoke", {"target": {"app": b.MENU_ID, "name": name}, "name": "AXPress"})
+    return outcome if (outcome := (r.get("result") or {}).get("dispatchSuccess")) is not None else r
+
+
+def press_item(title):
+    """Presses the menu item whose title starts with `title`, once it is there."""
+    item = b.wait_for(lambda: next((n for n in earlier.nodes(menu_nodes().get("menuBars") or [])
+                                    if (n.get("title") or "").startswith(title) and n.get("name")), None), 30)
+    pressed = press(item["name"]) if item else f"no item {title!r} in {b.menu_state()[0]}"
+    b.say("press-item", title=title, name=(item or {}).get("name"), pressed=pressed)
+    return bool(item)
+
+
+def dialog():
+    """The menu's own alert: everything it says, and its buttons by title."""
+    nodes = list(earlier.nodes(menu_nodes().get("windows") or []))
+    buttons = {n["title"]: n["name"] for n in nodes if n.get("role") == "AXButton" and n.get("title") and n.get("name")}
+    said = [n.get("value") for n in nodes if n.get("role") == "AXStaticText" and n.get("value")]
+    return {"said": " ".join(said), "buttons": buttons} if buttons else None
+
+
+def titles():
+    return b.menu_state()[0]
+
+
+def ask_for_update(step, app, version):
+    """Check for Updates, then Update, up to the confirmation. Returns whether the right question was put."""
+    again = any(title.startswith("Check Again") for title in titles())
+    if not press_item("Check Again" if again else "Check for Updates") or not press_item(f"Update to {version}"):
+        return b.verdict(f"{step}-menu-offers-it", False, items=titles())
+    asked = b.wait_for(lambda: (d := dialog()) and "Update" in d["buttons"] and d, 20)
+    return b.verdict(f"{step}-menu-asks", asked and f"replace {app}" in asked["said"] and "Homebrew" not in asked["said"], dialog=asked)
+
+
+def menu_refuses(step, feed, app, old, new):
+    """What a person sees when the archive is not what its checksum says."""
+    feed.offer(new["version"], new["zip"], digest="b" * 64)
+    before = [b.job(label).get("pid") for label in t.JOBS]
+    if not ask_for_update(step, app, new["version"]):
+        return False
+    press(dialog()["buttons"]["Update"])
+    told = b.wait_for(lambda: (d := dialog()) and "OK" in d["buttons"] and d, 60)
+    if told:
+        press(told["buttons"]["OK"])
+    b.wait_for(lambda: not dialog(), 10)
+    items, untouched = titles(), same(old["app"], app)
+    return b.verdict(f"{step}-menu-shows-the-refusal", told and "Update Failed" in told["said"] and "Checksum verification failed" in told["said"]
+                     and any("Open Release Page" in item for item in items) and untouched is True
+                     and before == [b.job(label).get("pid") for label in t.JOBS], dialog=told, items=items, untouched=untouched)
+
+
+def menu_updates(step, feed, app, target, new, before_rows):
+    """The menu of the older build installs the newer one and hands over to launchd."""
+    feed.offer(new["version"], new["zip"], seconds=6)
+    original, was = t.plists(), {label: b.job(label).get("pid") for label in t.JOBS}
+    log = b.HOME / "Library/Logs/Axon/updater.out.log"
+    logged = log.stat().st_size if log.exists() else 0
+    if not ask_for_update(step, app, new["version"]):
+        return False
+    shown, watching = [], True
+
+    def watch():
+        while watching:
+            for item in titles():
+                if item.startswith(("Downloading", "Installing", "Restarting")) and item not in shown:
+                    shown.append(item)
+            time.sleep(0.1)
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    pressed = press(dialog()["buttons"]["Update"])
+    # The menu the install starts clears the finished job, so launchd's record of how it ended is caught while it is
+    # there. A run that misses it proves nothing about the exit, and fails.
+    sightings, finished, end, plist = [], None, time.time() + 120, t.plist_of(b.UPDATER)
+    while time.time() < end:
+        job = b.job(b.UPDATER)
+        if job.get("last exit code", "").split(":")[0].isdigit() and not job.get("pid"):
+            finished = job
+        seen = earlier.updater_seen() if job.get("pid") else None
+        if seen and seen not in sightings:
+            sightings.append(seen)
+        if not job.get("pid") and (finished or not job) and not plist.exists() and b.job(b.MENU).get("pid") not in (
+                None, was[b.MENU]) and b.answering():
+            break
+        time.sleep(0.005)
+    watching = False
+    watcher.join()
+    with log.open("rb") if log.exists() else open(os.devnull, "rb") as stream:
+        stream.seek(logged)
+        printed = stream.read().decode(errors="replace").splitlines()
+    percents = {found[1] for item in shown if (found := re.match(rf"Downloading {re.escape(new['version'])}\.\.\. (\d+)%", item))}
+    b.verdict(f"{step}-menu-shows-progress", len(percents) > 1, shown=shown, pressed=pressed)
+    b.verdict(f"{step}-launchd-finished-it", finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1"
+              and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed)
+              and all(s["launchdProgram"] == str(b.cli_of(target)) for s in sightings),
+              sightings=sightings, jobAsItEnded=finished, plistLeft=plist.exists(), log=printed)
+    now, placed = t.plists(), same(new["app"], target)
+    b.verdict(f"{step}-the-new-bytes-are-there", placed is True and not quarantined(target) and not leftovers(target.parent)
+              and not leftovers(ROOT), placed=placed, quarantined=quarantined(target))
+    b.verdict(f"{step}-only-the-path-changed", all(now[label] == original[label].replace(str(app), str(target)) for label in t.JOBS), plists=now)
+    t.settled(target, new["main"], step, before_rows, f"tcc-{step}")
+    items = b.wait_for(lambda: (i := titles()) and any(f"Daemon {new['version']}: ready" in item for item in i) and i, 20)
+    b.verdict(f"{step}-new-menu-agrees", items and not any("differs" in item or "Login item" in item for item in items), items=items or titles())
+    return b.job(b.DAEMON).get("program") == str(b.main_of(target))
+
+
+# ------------------------------------------------------------------------------------- the run
+
+def serve_updates(feed):
+    """Tells launchd, and so every menu it starts from here on, where to look."""
+    code, out = b.sh("/bin/launchctl", "setenv", FEED, feed.url)
+    return b.verdict("2-feed-named", code == 0 and b.sh("/bin/launchctl", "getenv", FEED)[1] == feed.url, output=out, url=feed.url)
+
+
+def register(step, app, build, before_rows):
+    """The older build, registered by its own command line. Its menu is what the leg then uses."""
+    code, out = b.sh(b.cli_of(app), "daemon", "install")
+    b.wait_for(lambda: b.job(b.MENU).get("pid") and b.answering(), 30)
+    b.verdict(f"{step}-registered", code == 0, output=out.splitlines())
+    t.settled(app, build["main"], step, before_rows, f"tcc-{step}")
+    return code == 0
+
+
+def versioned_leg(feed, old, new, before_rows):
+    folder = ROOT / old["version"]
+    app, target = folder / "Axon.app", ROOT / new["version"] / "Axon.app"
+    folder.mkdir()
+    b.sh("/usr/bin/ditto", old["app"], app)
+    (folder / MARKER).write_text(old["version"] + "\n")
+    # As install.sh leaves it. This Mac has none, so that the link follows has never been seen.
+    LINK.parent.mkdir(parents=True, exist_ok=True)
+    LINK.unlink(missing_ok=True)
+    LINK.symlink_to(b.cli_of(app))
+    if not register("3-old", app, old, before_rows) or not menu_refuses("4", feed, app, old, new):
+        return False
+    updated = menu_updates("5", feed, app, target, new, before_rows)
+    found = os.readlink(LINK) if LINK.is_symlink() else None
+    b.verdict("5-link-follows", found == str(b.cli_of(target)) and b.sh(LINK, "version") == (0, new["version"]), link=found)
+    b.verdict("5-the-older-one-is-kept-whole", same(old["app"], app) is True and (ROOT / new["version"] / MARKER).read_text() == new["version"] + "\n",
+              installs=sorted(path.name for path in ROOT.iterdir()))
+    return updated
+
+
+def in_place_leg(feed, old, new, before_rows):
+    link = os.readlink(LINK)
+    put_in_place(old)
+    if not register("6-old", IN_PLACE, old, before_rows):
+        return
+    menu_updates("7", feed, IN_PLACE, IN_PLACE, new, before_rows)
+    b.verdict("7-link-left-alone", os.readlink(LINK) == link, link=os.readlink(LINK))
+
+
+def app_management(start, end):
+    """macOS asks this service whether a program may change another app. Denied, it can show only a passing banner, so the
+    log is asked as well as the screen."""
+    t.privacy_log(start, end)
+    groups = {}
+    for line in (BENCH / "private/tcc-log-candidate.ndjson").read_text().splitlines():
+        try:
+            message = str(json.loads(line).get("eventMessage") or "")
+        except ValueError:
+            continue
+        if found := re.search(r"msgID=([\w.]+)", message):
+            groups.setdefault(found[1], []).append(message)
+    asked = [" | ".join(parts) for parts in groups.values() if "SystemPolicyAppBundles" in " ".join(parts)]
+    axons = [text for text in asked if "com.bleugreen.axon" in text or "bin/axon" in text]
+    b.verdict("8-app-management-never-refused-axon", not any("authValue=0" in text for text in axons),
+              requests=len(asked), aboutAxon=[text[:600] for text in axons[:5]])
+
+
+def restore(facts, link, made_folder):
+    b.say("9-feed-forgotten", unsetenv=b.sh("/bin/launchctl", "unsetenv", FEED))
+    if open_dialog := dialog():
+        # Ours, not macOS's: a confirmation the run stopped in front of.
+        b.say("9-menu-dialog-left-open", dialog=open_dialog)
+    t.restore(facts, link)
+    # Last, when nothing is registered from it any more.
+    gone = remove_in_place()
+    if made_folder and gone:
+        try:
+            IN_PLACE.parent.rmdir()
+        except OSError as error:
+            b.say("9-applications-folder-kept", error=repr(error))
+    b.verdict("9-nothing-left-behind", gone and not b.sh("/bin/launchctl", "getenv", FEED)[1] and not b.job(b.UPDATER)
+              and not leftovers(ROOT), inPlace=IN_PLACE.exists(), updater=b.job(b.UPDATER))
+
+
+def go(facts, old, new):
+    if not b.can_load_jobs():
+        return
+    made_folder = not IN_PLACE.parent.exists()
+    if not can_remove(old, new):
+        b.say("stopped", why="nothing is registered from there, but look at whether it is still there", path=str(IN_PLACE), present=IN_PLACE.exists())
+        return
+    saved, link = t.save()
+    if not saved:
+        print("the backup is not identical; nothing was changed", flush=True)
+        return
+    before, feed = b.tcc("tcc-before"), Feed()
+    try:
+        start = time.strftime("%Y-%m-%d %H:%M:%S")
+        if serve_updates(feed) and versioned_leg(feed, old, new, before):
+            in_place_leg(feed, old, new, before)
+        time.sleep(3)
+        app_management(start, time.strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception as error:
+        b.verdict("run-error", False, error=repr(error))
+    finally:
+        restore(facts, link, made_folder)
+    t.settled(facts["app"], b.PUBLISHED_MAIN, "9", before, "tcc-after")
+
+
+def main(mode, files):
+    BENCH.mkdir(parents=True, exist_ok=True)
+    found = builds(pathlib.Path(files).resolve())
+    if found:
+        facts = None if mode == "refusals" else preconditions(*found)
+        if mode == "refusals" or facts:
+            refusals(*found)
+        if mode == "go" and facts and all(ok for _, ok in b.results):
+            go(facts, *found)
+    return b.finish()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("refusals", "check", "go"):
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1], sys.argv[2]))
