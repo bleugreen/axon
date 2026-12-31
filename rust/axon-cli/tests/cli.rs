@@ -337,9 +337,13 @@ fn unregistered_status_never_calls_the_install_in_use_safe_to_remove() {
 #[test]
 fn status_names_an_update_the_daemon_is_not_running_yet() {
     let root = temporary();
-    let installs = root.path().join(".local/lib/axon");
-    let [old, new] = ["0.4.2", "0.4.3"].map(|version| {
-        let install = installs.join(version);
+    // As the updater of a version folder leaves it.
+    let [old, new] = [
+        ("0.4.2", ".local/lib/axon/0.4.2"),
+        ("0.4.3", "Applications"),
+    ]
+    .map(|(version, folder)| {
+        let install = root.path().join(folder);
         let cli = fake_app(&install, "com.bleugreen.axon");
         fs::write(install.join(".axon-install-complete"), version).unwrap();
         let info = install.join("Axon.app/Contents/Info.plist");
@@ -514,6 +518,21 @@ fn lifecycle_verbs_find_their_bundle_through_any_link_and_refuse_one_they_cannot
             assert!(output.stdout.is_empty());
         }
     }
+}
+
+/// The bundle has no menu, so nothing may be registered from it, wherever it would go.
+#[test]
+fn an_incomplete_version_folder_is_refused_before_it_moves() {
+    let root = temporary();
+    let install = root.path().join(".local/lib/axon/0.5.1");
+    let cli = fake_app(&install, "com.bleugreen.axon");
+    fs::write(install.join(".axon-install-complete"), "0.5.1\n").unwrap();
+    let output = axon(&cli, root.path(), &["daemon", "install"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("the menu executable"));
+    assert!(!root.path().join("Applications").exists());
 }
 
 #[test]

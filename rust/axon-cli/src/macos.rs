@@ -1,6 +1,7 @@
 //! What only the macOS CLI knows: the daemon's socket, its launchd jobs, and the daemon's MCP facade.
 
 mod launchd;
+mod placement;
 mod signature;
 mod supervision;
 mod update;
@@ -62,14 +63,14 @@ pub fn main() -> i32 {
                 let registered = report.registration.path.as_ref().map(PathBuf::from);
                 // A daemon launched by hand runs without a registration.
                 let serving = report.daemon.provenance.as_ref();
-                let link = home().join(".local/bin/axon");
+                let link = placement::link(&home());
                 let in_use: Vec<PathBuf> = registered
                     .into_iter()
                     .chain(serving.map(|daemon| PathBuf::from(&daemon.executable_path)))
                     .chain(env::current_exe().ok())
                     .chain([link])
                     .collect();
-                installs(&install_root(), in_use, report)
+                installs(&home(), in_use, report)
             },
         ),
         Some("update") => return update::run(rest),
@@ -110,11 +111,12 @@ embedding lifecycle:
 `daemon install` registers the Axon.app this CLI is inside: its main executable as the
 daemon (`dev.axon.daemon`), so permissions ride the app bundle and survive upgrades, and its
 nested Axon Menu.app as the menu (`dev.axon.menu`). Run it from a permanent location. A CLI
-outside Axon.app cannot install: the macOS daemon ships only inside the bundle.
+outside Axon.app cannot install: the macOS daemon ships only inside the bundle. A copy in one of
+Axon's version folders, ~/.local/lib/axon/<version>, first moves to ~/Applications/Axon.app.
 
 updating:
   update check      say whether a newer release is out
-  update install    download and verify the latest release and put it where this Axon.app is
+  update install    download and verify the latest release and replace this Axon.app with it
 
 `update install` starts nothing. It ends by printing the `daemon install` command that switches to
 the release it placed. The menu's Check for Updates does both.
@@ -442,13 +444,10 @@ fn classify_session(attributes: u32) -> SessionHealth {
 
 // MARK: Side-by-side installs
 
-fn install_root() -> PathBuf {
-    home().join(".local/lib/axon")
-}
-
 /// The installs beside the running daemon: a newer one it was not started from, which is what
-/// `axon update install` leaves until `daemon install` runs, and the ones nothing uses.
-fn installs(root: &Path, mut in_use: Vec<PathBuf>, report: &HealthReport) -> Installs {
+/// `axon update install` leaves until `daemon install` runs, and the version folders nothing uses.
+fn installs(home: &Path, mut in_use: Vec<PathBuf>, report: &HealthReport) -> Installs {
+    let root = &placement::versions(home);
     let apps = in_use
         .iter()
         .filter_map(|program| enclosing_app(&fs::canonicalize(program).ok()?))
@@ -456,7 +455,8 @@ fn installs(root: &Path, mut in_use: Vec<PathBuf>, report: &HealthReport) -> Ins
             finished_installs(root)
                 .into_iter()
                 .map(|install| install.join("Axon.app")),
-        );
+        )
+        .chain([placement::fixed_app(home)]);
     let mut waiting: Option<Waiting> = None;
     for app in apps.filter(|_| report.daemon.running) {
         let newest = waiting
@@ -502,12 +502,12 @@ fn finished_installs(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// `install.sh` and the updater write the marker only into a whole install, so a directory without one
+/// `install.sh` and the updater up to 0.5.0 wrote the marker only into a whole install, so a directory without one
 /// is unfinished or not Axon's.
 fn is_finished_install(directory: &Path) -> bool {
     let name = directory.file_name().unwrap_or_default().to_string_lossy();
     is_version(&name)
-        && directory.join(update::MARKER).exists()
+        && directory.join(placement::MARKER).exists()
         && directory.join("Axon.app").exists()
 }
 

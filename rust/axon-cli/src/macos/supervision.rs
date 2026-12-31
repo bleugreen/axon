@@ -5,13 +5,16 @@
 //!
 //! An update ends here too. The menu of the release being replaced starts `dev.axon.updater`, which
 //! runs this release's `axon daemon install`, so what `install` does decides whether an updating user
-//! keeps a working daemon under the identity their permissions are recorded against.
+//! keeps a working daemon under the identity their permissions are recorded against. Releases up to
+//! 0.5.0 place this one in a folder named for its version, and `install` moves it out of there.
 
 use super::{
-    ACCESSIBILITY, BUNDLE_IDENTIFIER, Socket, axon_main_executable, enclosing_app,
-    finished_installs, home, is_executable_file, is_finished_install, is_inside,
+    ACCESSIBILITY, BUNDLE_IDENTIFIER, Socket, axon_main_executable, enclosing_app, home,
+    is_executable_file,
     launchd::{DAEMON_LABEL, Job, Jobs, MANAGED_KEY, MENU_LABEL, UPDATER_LABEL},
-    resolved_executable,
+    orphans, placement, replace_process, resolved_executable,
+    update::Brew,
+    version_of,
 };
 use axon_cli::{Failure, print};
 use axon_core::lifecycle::ephemeral_path_warning;
@@ -26,8 +29,6 @@ use std::{
 pub(super) const CLI: &str = "Contents/Resources/bin/axon";
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
-/// How many finished installs survive: this one, and the one before it to go back to by hand.
-const KEPT_INSTALLS: usize = 2;
 
 pub(super) fn run(
     verb: Option<&str>,
@@ -39,6 +40,8 @@ pub(super) fn run(
         jobs: &Jobs::installed(),
         cli: resolved_executable()?,
         home: home(),
+        brew: Brew::locate(),
+        hand_over: &|cli| Err(replace_process(cli, &["daemon".into(), "install".into()])),
     };
     match (verb, arguments.first().map(String::as_str)) {
         (Some("start"), _) => lifecycle.start(),
@@ -70,6 +73,9 @@ struct Lifecycle<'a> {
     jobs: &'a Jobs,
     cli: PathBuf,
     home: PathBuf,
+    brew: Option<Brew>,
+    /// Becomes the `daemon install` of the CLI it is given, so it returns only if it could not.
+    hand_over: &'a dyn Fn(&Path) -> Result<(), Failure>,
 }
 
 /// Axon's own bundle around the CLI, as paths a plist can hold.
@@ -176,7 +182,8 @@ impl Lifecycle<'_> {
         Ok(())
     }
 
-    /// `daemon install`: registers this copy, whichever was registered before.
+    /// `daemon install`: registers this copy, whichever was registered before. A copy in one of Axon's
+    /// version folders goes to the fixed place first, and is registered from there.
     fn install(&self) -> Result<(), Failure> {
         let Some(Bundle { app, main }) = self.bundle() else {
             return Err(Failure::failed(format!(
@@ -197,6 +204,19 @@ impl Lifecycle<'_> {
                      Reinstall Axon.",
                     job.program
                 )));
+            }
+        }
+        if placement::is_versioned(Path::new(&app), &self.home) {
+            match self
+                .move_to_fixed_place(Path::new(&app))
+                .and_then(|cli| (self.hand_over)(&cli))
+            {
+                Ok(()) => return Ok(()),
+                Err(failure) => eprintln!(
+                    "axon: Axon stays at {app}, because it could not be moved to {}: {}",
+                    placement::fixed_app(&self.home).display(),
+                    failure.message
+                ),
             }
         }
         if let Some(warning) = ephemeral_path_warning(&main) {
@@ -226,8 +246,26 @@ impl Lifecycle<'_> {
         ));
         // Only now that this install is known to answer.
         self.remove_retired_credential_index();
-        self.prune_superseded_installs(Path::new(&app));
-        self.retire_updater()
+        // Before the folder its plist names is removed.
+        self.retire_updater()?;
+        self.remove_version_folders(Path::new(&app));
+        Ok(())
+    }
+
+    /// Copies this bundle to the fixed place and returns the CLI in it. This one stays until the copy is
+    /// known to answer.
+    fn move_to_fixed_place(&self, app: &Path) -> Result<PathBuf, Failure> {
+        let target = placement::fixed_app(&self.home);
+        let version = version_of(app).unwrap_or_default();
+        // Let go of when this process becomes the copy's.
+        let _lock = placement::lock(&self.home)?;
+        placement::place(app, &target, &version, self.brew.as_ref())?;
+        print(&format!(
+            "moved Axon {version} from {} to {}, where every later version goes too",
+            app.display(),
+            target.display()
+        ));
+        Ok(target.join(CLI))
     }
 
     /// Bounces each registered job and rewrites neither, whatever copy is asking, so restarting from a
@@ -470,27 +508,56 @@ impl Lifecycle<'_> {
         };
     }
 
-    /// Removes older installs beside this one. Only for the versioned layout `install.sh` writes: a
-    /// bundle anywhere else is replaced in place and leaves nothing behind.
-    fn prune_superseded_installs(&self, app: &Path) {
-        let Some(version) = app
-            .parent()
-            .filter(|directory| is_finished_install(directory))
-        else {
+    /// Moves the `axon` on PATH out of the version folders and removes those nothing uses any more. Only
+    /// for an install that is Axon's own to manage: a copy anywhere else says nothing about them.
+    fn remove_version_folders(&self, app: &Path) {
+        if !placement::is_fixed(app, &self.home) && !placement::is_versioned(app, &self.home) {
             return;
-        };
-        let Some(root) = version.parent() else {
+        }
+        let versions = placement::versions(&self.home);
+        if orphans(&versions, &[]).is_empty() {
             return;
+        }
+        let _lock = match placement::lock(&self.home) {
+            Ok(lock) => lock,
+            Err(failure) => {
+                print(&format!(
+                    "left the old installs in {}: {}",
+                    versions.display(),
+                    failure.message
+                ));
+                return;
+            }
         };
-        let registered = self.jobs.program(DAEMON_LABEL);
-        let mut protected = vec![app];
-        protected.extend(registered.as_deref().map(Path::new));
-        for directory in superseded(root, &protected) {
+        let cli = app.join(CLI);
+        placement::repoint_link(&self.home, &cli);
+        let in_use: Vec<PathBuf> = [DAEMON_LABEL, MENU_LABEL]
+            .iter()
+            .filter_map(|label| self.jobs.program(label).map(PathBuf::from))
+            .chain([
+                app.to_path_buf(),
+                self.cli.clone(),
+                placement::link(&self.home),
+            ])
+            .collect();
+        let mut removed = false;
+        for directory in orphans(&versions, &in_use) {
             let path = directory.display();
             match fs::remove_dir_all(&directory) {
-                Ok(()) => print(&format!("pruned superseded install {path}")),
-                Err(error) => print(&format!("could not prune {path}: {error}")),
-            };
+                Ok(()) => {
+                    removed = true;
+                    print(&format!("removed the old install {path}"));
+                }
+                Err(error) => {
+                    print(&format!("could not remove {path}: {error}"));
+                }
+            }
+        }
+        if removed {
+            print(&format!(
+                "An MCP client or script that names a path in a removed folder has to name this one instead: {}",
+                cli.display()
+            ));
         }
     }
 
@@ -605,26 +672,23 @@ fn same_path(left: &str, right: &str) -> bool {
     real(left) == real(right)
 }
 
-/// Installs under `root` that may be removed, oldest first: every finished one but the newest few, and
-/// never one that holds a protected path.
-fn superseded(root: &Path, protected: &[&Path]) -> Vec<PathBuf> {
-    let mut installs = finished_installs(root);
-    installs.drain(..KEPT_INSTALLS.min(installs.len()));
-    installs.retain(|install| !protected.iter().any(|path| is_inside(path, install)));
-    installs.reverse();
-    installs
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::macos::launchd::MENU_EXECUTABLE;
+    use crate::macos::{
+        launchd::MENU_EXECUTABLE,
+        placement::{MARKER, fixed_app, link, lock, versions},
+        update::tests::{make_bundle, names},
+    };
     use serde_json::json;
     use std::{
         cell::RefCell,
         collections::BTreeMap,
         io::{BufRead, BufReader, Write},
-        os::unix::{fs::PermissionsExt, net::UnixListener},
+        os::unix::{
+            fs::{PermissionsExt, symlink},
+            net::UnixListener,
+        },
         rc::Rc,
     };
 
@@ -672,7 +736,7 @@ mod tests {
             fixture
         }
 
-        /// A finished install with everything `daemon install` needs.
+        /// An install with everything `daemon install` needs, in a place of its own.
         fn make_install(&self, version: &str) {
             let app = self.app(version);
             for program in [CLI, "Contents/MacOS/Axon", MENU_EXECUTABLE] {
@@ -686,7 +750,55 @@ mod tests {
                 ("CFBundleExecutable", "Axon"),
             ]));
             info.to_file_xml(app.join("Contents/Info.plist")).unwrap();
-            fs::write(app.with_file_name(".axon-install-complete"), version).unwrap();
+        }
+
+        /// The home as the updater up to 0.5.0 leaves it for `new`: a finished folder for each version, and
+        /// the link already moved to the new one.
+        fn make_versions(&self, old: &[&str], new: &str) {
+            for version in old.iter().chain([&new]) {
+                let folder = versions(self.root.path()).join(version);
+                make_bundle(&folder.join("Axon.app"), version);
+                fs::write(folder.join(MARKER), version).unwrap();
+            }
+            let link = link(self.root.path());
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(self.versioned(new).join(CLI), link).unwrap();
+        }
+
+        fn versioned(&self, version: &str) -> PathBuf {
+            versions(self.root.path()).join(version).join("Axon.app")
+        }
+
+        /// `daemon install` run by the CLI in `app`. Handing over runs the one in the copy.
+        fn install_from(&self, app: &Path) -> Result<(), Failure> {
+            let hand_over = |cli: &Path| {
+                assert!(
+                    lock(self.root.path()).is_ok(),
+                    "the lock is let go of first"
+                );
+                self.install_from(&cli.ancestors().nth(4).unwrap().canonicalize().unwrap())
+            };
+            Lifecycle {
+                cli: app.join(CLI),
+                hand_over: &hand_over,
+                ..self.lifecycle("0.4.1")
+            }
+            .install()
+        }
+
+        #[track_caller]
+        fn is_registered_from(&self, app: &Path) {
+            let app = path(&app.canonicalize().unwrap());
+            for (label, program) in [
+                (DAEMON_LABEL, "Contents/MacOS/Axon"),
+                (MENU_LABEL, MENU_EXECUTABLE),
+            ] {
+                let registered = self.jobs.program(label).unwrap();
+                assert!(
+                    same_path(&registered, &format!("{app}/{program}")),
+                    "{registered}"
+                );
+            }
         }
 
         fn app(&self, version: &str) -> PathBuf {
@@ -703,6 +815,8 @@ mod tests {
                 jobs: &self.jobs,
                 cli: self.app(version).join(CLI),
                 home: self.root.path().into(),
+                brew: None,
+                hand_over: &|cli| panic!("handed over to {}", cli.display()),
             }
         }
 
@@ -846,13 +960,11 @@ mod tests {
     // MARK: Installing
 
     #[test]
-    fn an_update_repoints_both_jobs_prunes_and_retires_the_job_that_ran_it() {
+    fn an_update_repoints_both_jobs_and_retires_the_job_that_ran_it() {
         let fixture = Fixture::new();
         fixture.lifecycle("0.4.1").install().unwrap();
         let old = BOTH.map(|label| fs::read_to_string(fixture.jobs.plist_path(label)).unwrap());
-        for version in ["0.3.9", "0.4.0", "0.4.2"] {
-            fixture.make_install(version);
-        }
+        fixture.make_install("0.4.2");
         let index = fixture
             .root
             .path()
@@ -881,11 +993,6 @@ mod tests {
         );
         assert!(!fixture.jobs.is_registered(UPDATER_LABEL));
         assert!(!index.exists());
-        let kept = finished_installs(fixture.root.path());
-        assert_eq!(
-            kept,
-            ["0.4.2", "0.4.1"].map(|name| fixture.root.path().join(name))
-        );
     }
 
     #[test]
@@ -1031,34 +1138,114 @@ mod tests {
         );
     }
 
+    // MARK: Out of the version folders
+
     #[test]
-    fn pruning_keeps_two_installs_and_whatever_is_protected() {
+    fn a_versioned_install_moves_to_the_fixed_place_and_every_old_folder_goes() {
         let fixture = Fixture::new();
-        let root = fixture.root.path();
-        for version in ["0.2.1", "0.3.3", "0.3.4", "0.3.10"] {
-            fixture.make_install(version);
+        let home = fixture.root.path();
+        fixture.make_versions(&["0.4.1", "0.5.0"], "0.5.1");
+        // Not Axon's, or not finished.
+        for kept in ["0.3.9", "notes"] {
+            fs::create_dir(versions(home).join(kept)).unwrap();
         }
-        fs::remove_file(root.join("0.3.4/.axon-install-complete")).unwrap();
-        let app = fixture.app("0.4.1");
-        let names = |protected: &[&Path]| superseded(root, protected);
-        assert_eq!(names(&[&app]), [root.join("0.2.1"), root.join("0.3.3")]);
-        let registered = fixture.main("0.2.1");
-        assert_eq!(names(&[&app, Path::new(&registered)]), [root.join("0.3.3")]);
+        fixture.write_old_registration(&path(
+            &fixture.versioned("0.5.0").join("Contents/MacOS/Axon"),
+        ));
+        fixture.jobs.write(UPDATER_LABEL, b"placeholder").unwrap();
+        fixture.load(UPDATER_LABEL, std::process::id());
+
+        fixture.install_from(&fixture.versioned("0.5.1")).unwrap();
+
+        let app = fixed_app(home);
+        fixture.is_registered_from(&app);
+        assert_eq!(version_of(&app).as_deref(), Some("0.5.1"));
+        assert_eq!(names(&versions(home)), ["0.3.9", "notes"]);
+        assert_eq!(
+            link(home).canonicalize().unwrap(),
+            app.join(CLI).canonicalize().unwrap()
+        );
+        assert!(!fixture.jobs.is_registered(UPDATER_LABEL));
+
+        // From the fixed place it is replaced and registered where it is.
+        let before = fs::read(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap();
+        make_bundle(&app, "0.5.2");
+        fixture.install_from(&app.canonicalize().unwrap()).unwrap();
+        assert_eq!(
+            fs::read(fixture.jobs.plist_path(DAEMON_LABEL)).unwrap(),
+            before
+        );
     }
 
     #[test]
-    fn a_bundle_outside_the_versioned_layout_prunes_nothing() {
+    fn a_refused_move_registers_from_the_folder_and_keeps_only_that_one() {
         let fixture = Fixture::new();
-        for version in ["0.1.0", "0.2.0", "0.3.0"] {
-            fixture.make_install(version);
+        let home = fixture.root.path();
+        fixture.make_versions(&["0.4.1", "0.5.0"], "0.5.1");
+        make_bundle(&fixed_app(home), "0.6.0");
+        fixture.install_from(&fixture.versioned("0.5.1")).unwrap();
+        fixture.is_registered_from(&fixture.versioned("0.5.1"));
+        assert_eq!(names(&versions(home)), ["0.5.1"]);
+        assert_eq!(version_of(&fixed_app(home)).as_deref(), Some("0.6.0"));
+        assert!(link(home).canonicalize().is_ok());
+    }
+
+    #[test]
+    fn an_update_in_progress_stops_the_move_and_the_cleanup_but_not_the_install() {
+        let fixture = Fixture::new();
+        let home = fixture.root.path();
+        fixture.make_versions(&["0.5.0"], "0.5.1");
+        let held = lock(home).unwrap();
+        fixture.install_from(&fixture.versioned("0.5.1")).unwrap();
+        fixture.is_registered_from(&fixture.versioned("0.5.1"));
+        assert!(!home.join("Applications").exists());
+        assert_eq!(names(&versions(home)), ["0.5.0", "0.5.1"]);
+        drop(held);
+        fixture.install_from(&fixture.versioned("0.5.1")).unwrap();
+        fixture.is_registered_from(&fixed_app(home));
+        assert!(names(&versions(home)).is_empty());
+    }
+
+    #[test]
+    fn folders_stay_until_the_new_daemon_answers_and_while_anything_uses_them() {
+        let fixture = Fixture::new();
+        let home = fixture.root.path();
+        fixture.make_versions(&["0.4.1", "0.5.0"], "0.5.1");
+        fixture.launchd.borrow_mut().refuses.push(DAEMON_LABEL);
+        let app = fixed_app(home);
+        make_bundle(&app, "0.5.1");
+        let app = app.canonicalize().unwrap();
+        fixture.install_from(&app).unwrap_err();
+        assert_eq!(names(&versions(home)), ["0.4.1", "0.5.0", "0.5.1"]);
+        assert!(link(home).canonicalize().unwrap().ends_with(CLI));
+        assert_ne!(link(home).canonicalize().unwrap(), app.join(CLI));
+        fixture.launchd.borrow_mut().refuses.clear();
+
+        // The menu's registration, the running command, and a link that is not Axon's to move but leads
+        // there by way of another.
+        fixture
+            .jobs
+            .register(&Job::menu(&path(&fixture.versioned("0.4.1")), "/tmp/x"))
+            .unwrap();
+        let other = home.join("other");
+        fs::rename(link(home), &other).unwrap();
+        symlink(&other, link(home)).unwrap();
+        Lifecycle {
+            cli: fixture.versioned("0.5.0").join(CLI),
+            ..fixture.lifecycle("0.4.1")
         }
-        fs::rename(
-            fixture.root.path().join("0.4.1"),
-            fixture.root.path().join("Applications"),
-        )
-        .unwrap();
-        fixture.lifecycle("Applications").install().unwrap();
-        assert_eq!(finished_installs(fixture.root.path()).len(), 3);
+        .remove_version_folders(&app);
+        assert_eq!(names(&versions(home)), ["0.4.1", "0.5.0"]);
+        assert_eq!(fs::read_link(link(home)).unwrap(), app.join(CLI));
+    }
+
+    #[test]
+    fn a_copy_anywhere_else_leaves_the_version_folders_alone() {
+        let fixture = Fixture::new();
+        fixture.make_versions(&["0.4.1"], "0.5.0");
+        fixture.lifecycle("0.4.1").install().unwrap();
+        assert_eq!(names(&versions(fixture.root.path())), ["0.4.1", "0.5.0"]);
+        assert!(!fixture.root.path().join("Applications").exists());
     }
 
     // MARK: Restarting and removing

@@ -14,7 +14,7 @@ temporary dev.axon.bench302.probe job, Calculator, and ~/AxonBench/u319. Everyth
 before it is changed and compared after it is put back. The privacy database and log are read, never written;
 their rows stay in ~/AxonBench/u319/private.
 """
-import importlib.util, os, pathlib, re, shutil, sys, time
+import importlib.util, os, pathlib, re, shlex, shutil, sys, time
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 spec = importlib.util.spec_from_file_location("axn318", REPO / "scripts/macos-toolkit-acceptance/live/axn318/bench.py")
@@ -26,6 +26,7 @@ ROOT, LINK = b.HOME / ".local/lib/axon", b.HOME / ".local/bin/axon"
 MARKER = ".axon-install-complete"
 OLDEST = ROOT / "0.0.1"  # a finished install the bench adds, so that there is one for the update to prune
 JOBS = (b.DAEMON, b.MENU)
+GONE_WITHIN = 60  # seconds after which a restore stops asking launchd to end them; a question already asked can take longer
 
 
 def plist_of(label):
@@ -149,15 +150,73 @@ def save():
     return b.verdict("0-backup", ok, diff=diff[:300], link=link, installs=sorted(p.name for p in ROOT.iterdir())), link
 
 
+def none_loaded(labels):
+    """Those of `labels` launchd has not said it does not have. 113 is that answer; a question that failed is no answer."""
+    return [label for label in labels if b.sh("/bin/launchctl", "print", f"{b.DOMAIN}/{label}")[0] != 113]
+
+
+# The daemons, menus and commands that can change an install. An `axon mcp` cannot.
+PROCESSES = r"/Axon\.app/Contents/(MacOS/Axon$|Resources/bin/axon (daemon|update))|/MacOS/AxonMenu$"
+
+
+def axon_processes():
+    """Those that run, or why they could not be listed."""
+    code, out = b.sh("/usr/bin/pgrep", "-fl", PROCESSES)
+    return [] if code == 1 and not out else out.splitlines() or [f"pgrep ended with {code}"]
+
+
+def by_hand(link):
+    """The restore as commands, for a person, when the bench could not be sure that it was safe."""
+    backup, aside, place = BENCH / "backup", BENCH / f"removed/by-hand-{int(time.time())}", b.HOME / "Applications/Axon.app"
+    q = lambda path: shlex.quote(str(path))
+    plists = [(backup / plist_of(label).name, plist_of(label)) for label in JOBS]
+    builds = sorted([*BENCH.glob("candidate/Axon.app"), *BENCH.glob("candidates/*/Axon.app")])
+    return "\n".join([
+        "To restore by hand:",
+        "1. Repeat both of these until, one right after the other, the first says three times that it could not find the service",
+        "   and the second prints nothing. Until then change nothing else, because Axon can still be changing the install.",
+        f"     for job in {b.MENU} {b.UPDATER} {b.DAEMON}; do launchctl bootout {b.DOMAIN}/$job; launchctl print {b.DOMAIN}/$job; done",
+        f"     pgrep -fl {shlex.quote(PROCESSES)}",
+        "   A process that stays has to be ended with `kill` and the number in front of it.",
+        "2. Set the test's folders aside. Copying the backup over them would leave them there.",
+        f"     mkdir -p {q(aside)}",
+        f"     mv {q(ROOT)} {q(aside)}/",
+        f"3. If there is a {place}, compare it with the bench's builds. Move it only if one of these prints nothing;",
+        "   otherwise it is someone else's and stays.",
+        *(f"     diff -rq {q(build)} {q(place)}" for build in builds),
+        f"     mv {q(place)} {q(aside)}/",
+        "4. Put the backup in place.",
+        f"     ditto {q(backup / 'root')} {q(ROOT)}",
+        *(f"     cp -p {q(saved)} {q(plist)}" for saved, plist in plists),
+        f"     ln -sfn {q(link)} {q(LINK)}" if link else f"     rm -f {q(LINK)}",
+        "5. Start it.",
+        *(f"     launchctl bootstrap {b.DOMAIN} {q(plist)}" for _, plist in plists)])
+
+
+def stop_axon(link):
+    """Returns only when nothing of Axon's that launchd runs is left to change what is about to be put back. Otherwise it
+    ends the bench, with the backup untouched."""
+    b.require_jobs()
+    labels, end, clear = (b.PROBE, b.MENU, b.UPDATER, b.DAEMON), time.time() + GONE_WITHIN, 0
+    while time.time() < end:
+        loaded, running = none_loaded(labels), axon_processes()
+        # Twice in a row, because the menu loads the updater, and the updater loads the menu and the daemon.
+        clear = 0 if loaded or running else clear + 1
+        if clear == 2:
+            return
+        for label in loaded:
+            b.bootout(label)
+        time.sleep(0.5)
+    b.verdict("9-axon-stopped", False, stillLoaded=loaded, stillRunning=running)
+    b.finish()
+    sys.exit(f"NOTHING WAS RESTORED, because Axon could not be shown to have stopped (loaded: {loaded}, running: {running}).\n{by_hand(link)}")
+
+
 def restore(facts, link):
     """The folder, the link and both plists as they were, loaded by launchd and not by either installer."""
-    b.require_jobs()
+    stop_axon(link)
     b.quit_calculator()
     backup, removed = BENCH / "backup", BENCH / "removed"
-    for label in (b.PROBE, b.UPDATER, b.MENU, b.DAEMON):
-        if b.job(label):
-            b.bootout(label)
-    b.wait_for(lambda: not b.answering() and not any(b.job(label) for label in JOBS), 20)
     removed.mkdir(exist_ok=True)
     if ROOT.exists():
         shutil.move(str(ROOT), str(removed / f"root-{int(time.time())}"))

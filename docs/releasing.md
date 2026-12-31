@@ -412,3 +412,10 @@ domain. What the menu will get is in the `environment` block of `launchctl print
 
 `scripts/macos-toolkit-acceptance/live/axn320/bench.py` does all of this on the bench, and works over ssh because
 it has a one-shot job in `gui/<uid>` run `launchctl setenv`.
+
+Where the update lands depends on the copy that asks. One at `~/Applications/Axon.app`, or anywhere else
+outside `~/.local/lib/axon`, is replaced in place. 0.5.0 and earlier in a version folder place the release
+in a folder beside their own, and the release's `daemon install` moves it to `~/Applications/Axon.app`.
+So qualify an update from both: the first raises macOS's screen-capture alert once on a Mac that has no
+recent capture from that path, and the second must not.
+`scripts/macos-toolkit-acceptance/live/axn335/bench.py` does both, and runs `install.sh` too.

@@ -198,7 +198,9 @@ health answer from the program it just registered, and only then starts the menu
 comes up against the daemon being replaced. Any failure puts the previous plists back and reloads
 whatever was loaded before, so a failed install leaves the old registration working rather than
 half-replaced. After a successful install it deletes the retired 1Password index file (see
-[Redaction](#redaction)) and prunes superseded versioned installs.
+[Redaction](#redaction)). An install that is Axon's own, at `~/Applications/Axon.app` or in a version
+folder under `~/.local/lib/axon`, then moves `~/.local/bin/axon` out of those folders and removes the
+ones nothing uses. An install anywhere else leaves both alone.
 
 `daemon restart` bounces each job whose plist exists and rewrites neither. A registration written
 by a release that had no menu job has only the daemon's plist, and restarting it restarts the
@@ -228,8 +230,9 @@ Registration is platform-native:
 
 ### What gets registered
 
-`daemon install` registers a daemon that lives inside the install it was invoked from. It never
-copies the binary anywhere. Which executable of that install it names depends on the platform, and
+`daemon install` registers a daemon that lives inside the install it was invoked from. It copies the
+binary nowhere, with [one exception](#install-from-a-permanent-path) that concerns only the folders
+Axon's own macOS installer used to make. Which executable of that install it names depends on the platform, and
 on macOS the answer is decided by the operating system's privacy model rather than by convenience.
 
 On macOS the release ships one `Axon.app`. Its main executable, `Contents/MacOS/Axon`, is the
@@ -238,9 +241,9 @@ it that also registers it, and the menu is nested at `Contents/Library/Applicati
 registers the main executable**, argument-less, beside the menu. macOS attributes a privacy grant —
 Accessibility, Screen Recording — to a bundle identity only for that bundle's *main* executable;
 anything else, including a helper binary under `Contents/Resources`, is recorded against its
-absolute path. Because every release installs at its own versioned path, a grant keyed by path
-would make each upgrade a new subject in System Settings and demand a fresh human approval, while
-grants held by the main executable ride `CFBundleIdentifier` and survive upgrades and moves alike.
+absolute path. A grant keyed by path would make an install at a new path a new subject in System
+Settings and demand a fresh human approval, while grants held by the main executable ride
+`CFBundleIdentifier` and survive upgrades and moves alike.
 The nested menu is a TCC subject of its own that asks for nothing, so it holds no grant to lose.
 Code signing plays no part in this; the designated requirements are stable across releases.
 
@@ -303,7 +306,8 @@ it shows. It accepts a downloaded bundle only when it carries
 the daemon, the CLI, and the nested menu (`com.bleugreen.axon.menu`) at the release's version, signed by
 the team that signed the CLI asking.
 Versions before 0.4.1 also require the editor that releases before 0.5.0 nested there, so they
-refuse 0.5.0 and later. The command places the bundle and starts nothing. The menu then hands the re-registration to a one-shot LaunchAgent labelled
+refuse 0.5.0 and later. The command replaces the bundle it runs from, or puts the release at
+`~/Applications/Axon.app` when it runs from a version folder, and starts nothing. The menu then hands the re-registration to a one-shot LaunchAgent labelled
 `dev.axon.updater` that runs the new bundle's `Contents/Resources/bin/axon daemon install`. A
 separate job is structurally necessary: re-registering boots out `dev.axon.menu`, and the menu that
 started the update is that job's process, so it cannot survive its own bootout to see the install
@@ -314,14 +318,15 @@ alone, because the install starts the new menu before it finishes.
 The release installers keep external client paths separate from that registration truth. Windows
 maintains `%LOCALAPPDATA%\Axon\current` as a junction to the active versioned directory and includes
 an `axon.exe` hard link to the signed `axon-win.exe`; Linux maintains
-`~/.local/lib/axon/current` as a symlink. On macOS `install.sh` makes the
-`~/.local/bin/axon` symlink, and both it and `axon update` move that link to each new version. MCP configurations must use the resolved
-absolute form of those stable paths; `%LOCALAPPDATA%` and `~` are shell notation, not portable process-launch
-expansion. An upgrade
-repoints the alias while launchd, Task Scheduler or systemd continues to record the immutable versioned
-daemon path, so clients and daemon advance together without making registration mutable.
+`~/.local/lib/axon/current` as a symlink. On macOS `install.sh` makes the `~/.local/bin/axon` symlink,
+which leads into `~/Applications/Axon.app`. MCP configurations must use the resolved absolute form of
+those stable paths; `%LOCALAPPDATA%` and `~` are shell notation, not portable process-launch expansion.
+On Windows and Linux an upgrade repoints the alias while Task Scheduler or systemd continues to record
+the immutable versioned daemon path, so clients and daemon advance together without making registration
+mutable. On macOS an upgrade replaces the app in place, so neither the link nor the path launchd records
+changes.
 
-The installer owns this alias because it owns the versioned directories the alias selects. The
+The installer owns the `current` alias because it owns the versioned directories the alias selects. The
 `daemon install` command deliberately does not move it: that command only registers the immutable
 install it was invoked from. A consumer that provisions release archives without Axon's installers
 must therefore create or atomically repoint `current` itself after daemon readiness succeeds. The
@@ -330,7 +335,18 @@ Linux.
 
 ### Install from a permanent path
 
-**The registered path is the one you invoked from; nothing is copied.** Invoking `daemon install`
+**The registered path is the one you invoked from; nothing is copied.** There is one exception, on
+macOS: an install that Axon's own installer or updater put in `~/.local/lib/axon/<version>`, marked by
+the `.axon-install-complete` file beside its `Axon.app`, first copies itself to
+`~/Applications/Axon.app` and is registered from there. If it cannot, it says why on stderr and is
+registered where it is. Do not use that folder and marker for an install of your own.
+
+On macOS, keep the path the same from one version to the next as well, and replace the bundle in place.
+Privacy grants follow the bundle identifier, but macOS records consent to capture the screen by path for
+an app outside `/Applications`, so each new path raises its "bypass the system private window picker"
+alert at the first capture.
+
+Invoking `daemon install`
 from a build directory, an unpacked temporary directory, or a CI workspace registers a path that
 disappears, leaving a registration that can never start again. Install from the permanent location
 the binary will live at. This holds for the app registration too: the path stops mattering to

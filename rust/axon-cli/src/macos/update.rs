@@ -4,14 +4,17 @@
 //! (`schema/fixtures/update/events.jsonl`). It places a bundle and stops there. Registering it is
 //! `axon daemon install`, run from the new bundle by the menu's `dev.axon.updater` job, or by hand.
 //!
+//! An install in one of Axon's version folders is not replaced there: the release goes to the one fixed
+//! place, and its `daemon install` moves the registration and the link and removes the folder.
+//!
 //! Every check comes before anything installed is touched, and each refuses the whole update.
 //!
 //! Shipped copies keep the checks they shipped with, so whatever [`verified_bundle`] requires has to
 //! stay in every later release this version should be able to update to.
 
 use super::{
-    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file, is_inside,
-    is_version, resolved_executable, shell_quoted, signature, supervision::CLI, version_of,
+    VERSION, axon_main_executable, enclosing_app, home, info, is_executable_file, is_version,
+    placement, resolved_executable, shell_quoted, signature, supervision::CLI, version_of,
 };
 use axon_cli::{Failure, report};
 use axon_core::exit_code;
@@ -19,11 +22,11 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    cmp::Ordering,
     env,
-    ffi::{CString, OsStr},
-    fs::{self, File, TryLockError},
+    ffi::OsStr,
+    fs::{self, File},
     io::{self, Read, Write},
-    os::unix::{ffi::OsStrExt, fs::symlink},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -36,7 +39,6 @@ const RELEASE_OVERRIDE: &str = "AXON_UPDATE_RELEASE_URL";
 const CASK: &str = "axon";
 const MENU: &str = "Contents/Library/Applications/Axon Menu.app";
 const MENU_IDENTIFIER: &str = "com.bleugreen.axon.menu";
-pub(super) const MARKER: &str = ".axon-install-complete";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,7 +169,7 @@ fn perform(request: &Request, emit: Emit) -> Result<i32, Failure> {
         })?;
     let updater = Updater {
         app: &app,
-        link: home().join(".local/bin/axon"),
+        home: home(),
         releases: Releases::from_environment(),
         brew: Brew::locate(),
         verify_signature: &signature::verify,
@@ -181,7 +183,7 @@ fn perform(request: &Request, emit: Emit) -> Result<i32, Failure> {
         emit(updater.check(current)?)?;
         return Ok(exit_code::SUCCESS);
     }
-    let _lock = lock(&home().join("Library/Application Support/Axon"))?;
+    let _lock = placement::lock(&updater.home).map_err(nothing_installed)?;
     let last = updater.install(request, &current, emit)?;
     let code = match last {
         Event::RouteChanged { .. } => exit_code::FAILURE,
@@ -190,6 +192,10 @@ fn perform(request: &Request, emit: Emit) -> Result<i32, Failure> {
     // The new bundle is in place whether or not anyone is left to hear it.
     let _ = emit(last);
     Ok(code)
+}
+
+fn nothing_installed(failure: Failure) -> Failure {
+    Failure::failed(format!("{} Nothing was installed.", failure.message))
 }
 
 fn say(event: &Event, json: bool) -> Result<(), Failure> {
@@ -252,27 +258,10 @@ impl Event {
     }
 }
 
-/// Held for as long as an install runs, so that a second one cannot start. The kernel lets go of it
-/// when the process ends, however it ends.
-fn lock(directory: &Path) -> Result<File, Failure> {
-    let path = directory.join("update.lock");
-    let failed =
-        |error: io::Error| Failure::failed(format!("could not lock {}: {error}", path.display()));
-    fs::create_dir_all(directory).map_err(failed)?;
-    let file = File::create(&path).map_err(failed)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(Failure::failed(
-            "Another Axon update is already running. This one changed nothing.",
-        )),
-        Err(TryLockError::Error(error)) => Err(failed(error)),
-    }
-}
-
 struct Updater<'a> {
     /// The Axon.app to replace.
     app: &'a Path,
-    link: PathBuf,
+    home: PathBuf,
     releases: Releases,
     brew: Option<Brew>,
     verify_signature: &'a dyn Fn(&Path) -> Result<(), Failure>,
@@ -322,7 +311,8 @@ impl Updater<'_> {
                 "The latest release, {version}, is not newer than {current}. Nothing was installed."
             )));
         }
-        self.refuse_to_go_back(&version)?;
+        // `current` is what the caller runs, which may not be what is installed.
+        placement::refuse_newer(&self.target(), &version).map_err(nothing_installed)?;
         let placed = match (route, &self.brew) {
             (Route::Homebrew, Some(brew)) => {
                 emit(Event::Installing {
@@ -339,18 +329,12 @@ impl Updater<'_> {
         })
     }
 
-    /// `current` is what the caller runs, and a menu can go on running after its bundle was replaced.
-    /// So the bundle itself is asked too. The same version is let through: installing it again is how
-    /// such a menu gets the jobs moved to it.
-    fn refuse_to_go_back(&self, version: &str) -> Result<(), Failure> {
-        match version_of(self.app).filter(|installed| is_newer(installed, version)) {
-            Some(installed) => Err(Failure::failed(format!(
-                "{} is already at {installed}, which is newer than {version}. Nothing was installed. \
-                 To switch to it, run: {} daemon install",
-                self.app.display(),
-                shell_quoted(&self.app.join(CLI).display().to_string())
-            ))),
-            None => Ok(()),
+    /// Where the release goes: over this bundle, or out of the version folders to the fixed place.
+    fn target(&self) -> PathBuf {
+        if placement::is_versioned(self.app, &self.home) {
+            placement::fixed_app(&self.home)
+        } else {
+            self.app.to_path_buf()
         }
     }
 
@@ -362,16 +346,10 @@ impl Updater<'_> {
                  it by hand."
             )));
         };
-        // Before the download: a user who is no administrator can run a copy in /Applications, but
-        // cannot replace it.
-        let parent = self.destination();
-        if !is_writable(parent) {
-            return Err(Failure::failed(format!(
-                "{} is not writable by this user, so Axon {version} cannot be placed there. Nothing was \
-                 installed. An administrator of this Mac can install it.",
-                parent.display()
-            )));
-        }
+        let target = self.target();
+        // Before the download. Whether Homebrew owns this bundle itself was asked already.
+        let brew = self.brew.as_ref().filter(|_| target != self.app);
+        placement::refuse(&target, version, brew).map_err(nothing_installed)?;
         let work = tempfile::Builder::new()
             .prefix("axon-update-")
             .tempdir()
@@ -409,166 +387,9 @@ impl Updater<'_> {
         emit(Event::Installing {
             version: version.clone(),
         })?;
-        self.place(&bundle, version)
+        placement::place(&bundle, &target, version, brew).map_err(nothing_installed)?;
+        Ok(target)
     }
-
-    // MARK: Placement
-
-    /// `install.sh` puts each release in a folder named for its version and marks it complete. The
-    /// marker is what tells that layout from a folder that happens to look like a version. A bundle
-    /// anywhere else is replaced where it stands.
-    fn versioned_root(&self) -> Option<&Path> {
-        let directory = self.app.parent()?;
-        let name = directory.file_name()?.to_str()?;
-        (is_version(name) && directory.join(MARKER).exists())
-            .then(|| directory.parent())
-            .flatten()
-    }
-
-    /// The folder the update gets its place in.
-    fn destination(&self) -> &Path {
-        self.versioned_root()
-            .or(self.app.parent())
-            .unwrap_or(Path::new("/"))
-    }
-
-    fn place(&self, bundle: &Path, version: &str) -> Result<PathBuf, Failure> {
-        let failed =
-            |error: io::Error| Failure::failed(format!("The update could not be placed: {error}"));
-        let root = self.versioned_root();
-        let name = self.app.file_name().unwrap_or(OsStr::new("Axon.app"));
-        // Beside the target, so that what follows is a rename on one volume.
-        let staging = tempfile::Builder::new()
-            .prefix(".axon-update-")
-            .tempdir_in(self.destination())
-            .map_err(failed)?;
-        let (staged, target, placed) = match root {
-            Some(root) => {
-                let staged = staging.path().join(version);
-                let target = root.join(version);
-                fs::create_dir(&staged).map_err(failed)?;
-                copy_bundle(bundle, &staged.join("Axon.app"))?;
-                // Before the rename, so that the folder is complete from the moment it has its name.
-                fs::write(staged.join(MARKER), format!("{version}\n")).map_err(failed)?;
-                let placed = target.join("Axon.app");
-                (staged, target, placed)
-            }
-            None => {
-                let staged = staging.path().join(name);
-                copy_bundle(bundle, &staged)?;
-                (staged, self.app.to_path_buf(), self.app.to_path_buf())
-            }
-        };
-        // Again, because the download can take long enough for something else to replace the bundle.
-        self.refuse_to_go_back(version)?;
-        swap_in(staging, &staged, &target, exchange)?;
-        if let Some(root) = root {
-            self.repoint_link(root, &placed.join(CLI));
-        }
-        Ok(placed)
-    }
-
-    /// Moves `~/.local/bin/axon`, which MCP clients run, to the new version. Only a link that already
-    /// leads into this folder: any other belongs to something else.
-    fn repoint_link(&self, root: &Path, cli: &Path) {
-        let Some(directory) = self.link.parent() else {
-            return;
-        };
-        let Ok(destination) = fs::read_link(&self.link) else {
-            return;
-        };
-        if !is_inside(&directory.join(destination), root) {
-            return;
-        }
-        let staged = directory.join(format!(".axon.{}", std::process::id()));
-        let _ = fs::remove_file(&staged);
-        if let Err(error) = symlink(cli, &staged).and_then(|()| fs::rename(&staged, &self.link)) {
-            let _ = fs::remove_file(&staged);
-            eprintln!(
-                "axon: could not move {} to the new version: {error}",
-                self.link.display()
-            );
-        }
-    }
-}
-
-fn copy_bundle(from: &Path, to: &Path) -> Result<(), Failure> {
-    tool(
-        Path::new("/usr/bin/ditto"),
-        &[from.as_os_str(), to.as_os_str()],
-    )
-}
-
-fn is_writable(directory: &Path) -> bool {
-    CString::new(directory.as_os_str().as_bytes()).is_ok_and(|path| {
-        // SAFETY: `path` is a NUL-terminated string that outlives the call.
-        unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
-    })
-}
-
-/// Exchanges `staged` for `target` and deletes `staging`, which then holds what was replaced. If the
-/// replaced copy could not be put back after a failure, `staging` has the only one, and is kept.
-fn swap_in(
-    staging: tempfile::TempDir,
-    staged: &Path,
-    target: &Path,
-    exchange: impl FnOnce(&Path, &Path) -> io::Result<()>,
-) -> Result<(), Failure> {
-    let directory = staging.path().to_path_buf();
-    if let Err(error) = exchange(staged, target) {
-        let saved = set_aside(staged);
-        let mut message = format!("The update could not be placed: {error}.");
-        if fs::symlink_metadata(&saved).is_ok() {
-            let _ = staging.keep();
-            message += &format!(
-                " The previous copy could not be put back either. It is safe at {}; move it to {}.",
-                saved.display(),
-                target.display()
-            );
-        }
-        return Err(Failure::failed(message));
-    }
-    if let Err(error) = staging.close() {
-        eprintln!(
-            "axon: could not remove the replaced copy at {}: {error}",
-            directory.display()
-        );
-    }
-    Ok(())
-}
-
-/// Where the old copy waits while the new one takes its place, on volumes that cannot swap.
-fn set_aside(new: &Path) -> PathBuf {
-    new.with_file_name("previous")
-}
-
-/// Puts `new` at `target` in one step. What was at `target` is left beside or in place of `new`.
-fn exchange(new: &Path, target: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(target).is_err() {
-        return fs::rename(new, target);
-    }
-    let [from, to] = [new, target].map(|path| CString::new(path.as_os_str().as_bytes()));
-    let (from, to) = (from?, to?);
-    // SAFETY: both are NUL-terminated strings that outlive the call.
-    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } == 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(libc::ENOTSUP) {
-        return Err(error);
-    }
-    exchange_by_renaming(new, target)
-}
-
-/// For volumes that cannot swap, such as HFS+. The old copy goes back if the new one cannot take its
-/// place.
-fn exchange_by_renaming(new: &Path, target: &Path) -> io::Result<()> {
-    let aside = set_aside(new);
-    fs::rename(target, &aside)?;
-    fs::rename(new, target).inspect_err(|_| {
-        // When this fails too, `aside` still being there is what says so.
-        let _ = fs::rename(&aside, target);
-    })
 }
 
 // MARK: Releases
@@ -618,25 +439,44 @@ impl Release {
     }
 }
 
-/// Compared number by number, so that 0.1.10 is newer than 0.1.2.
+/// Compared number by number, so that 0.1.10 is newer than 0.1.2, and with a pre-release older than its
+/// release, as SemVer orders them.
 pub(super) fn is_newer(version: &str, than: &str) -> bool {
-    let numbers = |version: &str| -> Vec<u64> {
-        let mut numbers: Vec<u64> = version
-            .trim_start_matches(['v', 'V'])
+    fn split(version: &str) -> (Vec<u64>, Option<&str>) {
+        let version = version.trim_start_matches(['v', 'V']);
+        let version = version.split('+').next().unwrap_or_default();
+        let (release, pre) = match version.split_once('-') {
+            Some((release, pre)) => (release, Some(pre)),
+            None => (version, None),
+        };
+        let mut numbers: Vec<u64> = release
             .split('.')
-            .map(|part| {
-                let end = part
-                    .find(|digit: char| !digit.is_ascii_digit())
-                    .unwrap_or(part.len());
-                part[..end].parse().unwrap_or(0)
-            })
+            .map(|part| part.parse().unwrap_or(0))
             .collect();
         while numbers.last() == Some(&0) {
             numbers.pop();
         }
-        numbers
-    };
-    numbers(version) > numbers(than)
+        (numbers, pre)
+    }
+    fn identifiers(left: &str, right: &str) -> Ordering {
+        let parts = |pre: &str| -> Vec<(bool, u64, String)> {
+            pre.split('.')
+                .map(|part| match part.parse() {
+                    Ok(number) => (false, number, String::new()),
+                    Err(_) => (true, 0, part.into()),
+                })
+                .collect()
+        };
+        parts(left).cmp(&parts(right))
+    }
+    let ((numbers, pre), (than_numbers, than_pre)) = (split(version), split(than));
+    let order = numbers
+        .cmp(&than_numbers)
+        .then_with(|| match (pre, than_pre) {
+            (Some(pre), Some(than)) => identifiers(pre, than),
+            (pre, than) => than.is_some().cmp(&pre.is_some()),
+        });
+    order == Ordering::Greater
 }
 
 /// GitHub's releases, or the feed named by `AXON_UPDATE_RELEASE_URL`.
@@ -901,12 +741,12 @@ pub(super) fn tool(program: &Path, arguments: &[&OsStr]) -> Result<(), Failure> 
 
 // MARK: Homebrew
 
-struct Brew {
+pub(super) struct Brew {
     program: PathBuf,
 }
 
 impl Brew {
-    fn locate() -> Option<Self> {
+    pub(super) fn locate() -> Option<Self> {
         ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
             .map(PathBuf::from)
             .into_iter()
@@ -919,7 +759,7 @@ impl Brew {
     /// An installed cask alone does not say so: its receipt can outlive its app, or describe another
     /// copy. Homebrew leaves a link to the app it moved at `<caskroom>/<cask>/<version>/<Name>.app`,
     /// and that is what this reads.
-    fn owns(&self, app: &Path) -> Result<bool, Failure> {
+    pub(super) fn owns(&self, app: &Path) -> Result<bool, Failure> {
         let caskroom = self.run(&["--caskroom"])?;
         let Ok(app) = fs::canonicalize(app) else {
             return Ok(false);
@@ -981,16 +821,24 @@ impl Brew {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::macos::BUNDLE_IDENTIFIER;
+    use crate::macos::{
+        BUNDLE_IDENTIFIER,
+        placement::{MARKER, copy_bundle, fixed_app, link, versions},
+    };
     use std::{
         collections::HashMap,
         io::{BufRead, BufReader},
         net::TcpListener,
-        os::unix::fs::PermissionsExt,
+        os::unix::fs::{PermissionsExt, symlink},
         sync::{Arc, Mutex},
     };
 
-    fn write_info(app: &Path, identifier: &str, executable: &str, version: &str) {
+    pub(in crate::macos) fn write_info(
+        app: &Path,
+        identifier: &str,
+        executable: &str,
+        version: &str,
+    ) {
         let info = plist::Value::Dictionary(plist::Dictionary::from_iter([
             ("CFBundleIdentifier", identifier),
             ("CFBundleExecutable", executable),
@@ -1122,7 +970,7 @@ pub(super) mod tests {
         fn updater<'a>(&self, app: &'a Path) -> Updater<'a> {
             Updater {
                 app,
-                link: self.path("bin/axon"),
+                home: self.path("home"),
                 releases: self.releases(),
                 brew: None,
                 verify_signature: &|_| Ok(()),
@@ -1158,7 +1006,7 @@ pub(super) mod tests {
         Ok(events)
     }
 
-    fn names(directory: &Path) -> Vec<String> {
+    pub(in crate::macos) fn names(directory: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(directory)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1298,7 +1146,7 @@ pub(super) mod tests {
         copy_bundle(&applications, &before).unwrap();
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o555)).unwrap();
         fixture.refuses(&format!(
-            "{} is not writable by this user, so Axon 0.3.5 cannot be placed there. Nothing was installed.",
+            "{} is not writable by this user, so Axon 0.3.5 cannot be placed there. An administrator of this Mac can install it. Nothing was installed.",
             applications.display()
         ));
         fs::set_permissions(&applications, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1345,18 +1193,6 @@ pub(super) mod tests {
             fixture.is_untouched();
         }
     }
-
-    #[test]
-    fn a_second_install_is_refused_while_one_runs() {
-        let root = tempfile::tempdir().unwrap();
-        let first = lock(root.path()).unwrap();
-        let refused = lock(root.path()).unwrap_err();
-        assert!(refused.message.contains("already running"), "{refused:?}");
-        drop(first);
-        lock(root.path()).unwrap();
-    }
-
-    // MARK: Fetching
 
     #[test]
     fn only_a_named_feed_may_be_plain_http() {
@@ -1423,6 +1259,11 @@ pub(super) mod tests {
             ("0.1.1", "0.1.2", false),
             ("1.0", "1.0.0", false),
             ("1.0.0-rc.1", "0.9.0", true),
+            ("0.5.1", "0.5.1-rc.1", true),
+            ("0.5.1-rc.1", "0.5.1", false),
+            ("0.5.1-rc.10", "0.5.1-rc.2", true),
+            ("0.5.1-rc.1", "0.5.1-rc.1", false),
+            ("0.5.1-rc.1", "0.5.0", true),
         ] {
             assert_eq!(is_newer(left, right), newer, "{left} {right}");
         }
@@ -1480,124 +1321,57 @@ pub(super) mod tests {
         assert_eq!(names(app.parent().unwrap()), ["Axon.app"]);
     }
 
+    /// The old folder, the link into it and the registration are `daemon install`'s to move.
     #[test]
-    fn a_versioned_install_gets_a_complete_folder_beside_it_and_its_link_follows() {
+    fn a_versioned_install_is_updated_at_the_fixed_place() {
         let fixture = Fixture::new();
         fixture.publish("0.3.5");
-        let root = fixture.path("axon");
-        let app = root.join("0.3.4/Axon.app");
+        let home = fixture.path("home");
+        let folder = versions(&home).join("0.3.4");
+        let app = folder.join("Axon.app");
         make_bundle(&app, "0.3.4");
-        fs::write(root.join("0.3.4").join(MARKER), "0.3.4\n").unwrap();
-        let link = fixture.path("bin/axon");
+        fs::write(folder.join(MARKER), "0.3.4\n").unwrap();
+        let link = link(&home);
         fs::create_dir(link.parent().unwrap()).unwrap();
         symlink(app.join(CLI), &link).unwrap();
 
-        let placed = root.join("0.3.5/Axon.app");
-        // The second time, the folder is already there and is replaced whole.
+        let placed = fixed_app(&home);
+        // The second time, it is already there and is replaced whole.
         for _ in 0..2 {
-            fixture.install(&app).unwrap();
-            assert_eq!(version_of(&placed).as_deref(), Some("0.3.5"));
+            let events = fixture.install(&app).unwrap();
             assert_eq!(
-                fs::read_to_string(root.join("0.3.5").join(MARKER)).unwrap(),
-                "0.3.5\n"
+                events.last(),
+                Some(&Event::Installed {
+                    version: "0.3.5".into(),
+                    bundle_path: placed.display().to_string()
+                })
             );
+            verified_bundle(placed.parent().unwrap(), "0.3.5").unwrap();
+            assert_eq!(names(placed.parent().unwrap()), ["Axon.app"]);
             assert_eq!(version_of(&app).as_deref(), Some("0.3.4"));
-            assert_eq!(names(&root), ["0.3.4", "0.3.5"]);
-            assert_eq!(fs::read_link(&link).unwrap(), placed.join(CLI));
-            assert_eq!(names(link.parent().unwrap()), ["axon"]);
+            assert_eq!(names(&versions(&home)), ["0.3.4"]);
+            assert_eq!(fs::read_link(&link).unwrap(), app.join(CLI));
         }
-    }
 
-    #[test]
-    fn a_link_to_anything_else_is_left_alone() {
-        let fixture = Fixture::new();
-        let root = fixture.path("axon");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir(fixture.path("bin")).unwrap();
-        let app = fixture.app();
-        let updater = fixture.updater(&app);
-        let elsewhere = app.join(CLI);
-        symlink(&elsewhere, &updater.link).unwrap();
-        updater.repoint_link(&root, &root.join("0.3.5/Axon.app").join(CLI));
-        assert_eq!(fs::read_link(&updater.link).unwrap(), elsewhere);
-        fs::remove_file(&updater.link).unwrap();
-        updater.repoint_link(&root, &root.join("0.3.5/Axon.app").join(CLI));
-        assert!(!updater.link.is_symlink(), "none is made where none was");
-    }
-
-    #[test]
-    fn only_a_marked_version_folder_is_a_versioned_install() {
-        let fixture = Fixture::new();
-        for (name, marked, versioned) in [
-            ("0.3.4", true, true),
-            ("1.0.0-rc.1", true, true),
-            ("0.3.9", false, false),
-            ("current", true, false),
-            ("v0.3.4", true, false),
-        ] {
-            let directory = fixture.path("axon").join(name);
-            fs::create_dir_all(&directory).unwrap();
-            if marked {
-                fs::write(directory.join(MARKER), "").unwrap();
-            }
-            let app = directory.join("Axon.app");
-            assert_eq!(
-                fixture.updater(&app).versioned_root().is_some(),
-                versioned,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_exchange_keeps_the_old_copy_and_puts_it_back_on_failure() {
-        for exchange in [exchange, exchange_by_renaming] {
-            let root = tempfile::tempdir().unwrap();
-            let [new, target] = ["new", "target"].map(|name| root.path().join(name));
-            for path in [&new, &target] {
-                fs::create_dir(path).unwrap();
-                fs::write(path.join("is"), path.file_name().unwrap().as_bytes()).unwrap();
-            }
-            exchange(&new, &target).unwrap();
-            assert_eq!(fs::read_to_string(target.join("is")).unwrap(), "new");
-            let old = [new.clone(), set_aside(&new)]
-                .into_iter()
-                .find(|path| path.exists())
-                .unwrap();
-            assert_eq!(fs::read_to_string(old.join("is")).unwrap(), "target");
-
-            fs::remove_dir_all(&old).unwrap();
-            assert!(exchange(&new, &target).is_err());
-            assert_eq!(fs::read_to_string(target.join("is")).unwrap(), "new");
-            assert!(!set_aside(&new).exists());
-        }
-    }
-
-    #[test]
-    fn an_old_copy_that_cannot_be_put_back_is_kept_and_its_place_reported() {
-        let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("Axon.app");
-        make_bundle(&target, "0.3.4");
-        let staging = tempfile::tempdir_in(root.path()).unwrap();
-        let staged = staging.path().join("Axon.app");
-        make_bundle(&staged, "0.3.5");
-        // Another installer takes the place while it is empty, so neither copy can have it.
-        let failure = swap_in(staging, &staged, &target, |new, target| {
-            fs::rename(target, set_aside(new))?;
-            fs::create_dir(target)?;
-            fs::write(target.join("theirs"), "")?;
-            fs::rename(new, target).inspect_err(|_| {
-                assert!(fs::rename(set_aside(new), target).is_err());
-            })
-        })
-        .unwrap_err();
-        let saved = set_aside(&staged);
-        assert_eq!(version_of(&saved).as_deref(), Some("0.3.4"));
-        assert!(
-            failure.message.contains(&saved.display().to_string()),
-            "{failure:?}"
-        );
-        assert!(target.join("theirs").exists());
+        // Whatever is in the way there is refused before the download, and stays.
+        fixture.requests.lock().unwrap().clear();
+        let refused = |brew: Option<Brew>, why: &str| {
+            let updater = Updater {
+                brew,
+                ..fixture.updater(&app)
+            };
+            let failure = install(&updater, &Request::default(), "0.3.4").unwrap_err();
+            assert!(failure.message.contains(why), "{failure:?}");
+            assert!(failure.message.ends_with("Nothing was installed."));
+        };
+        fixture.receipt("0.3.5", Some(&placed));
+        refused(fixture.brew("exit 9"), "Homebrew installed");
+        make_bundle(&placed, "0.3.6");
+        refused(None, "already at 0.3.6");
+        write_info(&placed, "com.example", "Axon", "0.1.0");
+        refused(None, "is not Axon");
+        assert_eq!(version_of(&placed).as_deref(), Some("0.1.0"));
+        assert!(!fixture.requests.lock().unwrap().contains(&"/zip".into()));
     }
 
     #[test]

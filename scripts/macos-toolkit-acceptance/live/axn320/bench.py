@@ -31,6 +31,7 @@ NESTED_MENU = "Contents/Library/Applications/Axon Menu.app"
 MENU_MAIN = f"{NESTED_MENU}/Contents/MacOS/AxonMenu"
 LAUNCHCTL = "dev.axon.bench320.launchctl"  # the job that runs launchctl inside the desktop session
 LOGS = b.HOME / "Library/Logs/Axon"
+OURS = []  # the unpacked builds: the only bundles this bench puts at IN_PLACE, so the only ones it may take away
 
 
 # ------------------------------------------------------------------------------------- the release feed
@@ -114,8 +115,9 @@ def number(version):
     return [int(n) for n in version.split(".")]
 
 
-def builds(files):
-    """Both archives, unpacked and checked, older first. None unless both are signed, notarized release bundles."""
+def builds(files, count=2):
+    """The archives, unpacked and checked, oldest first. None unless there are `count`, all signed, notarized release
+    bundles."""
     found, checks = [], {}
     for archive in files.glob("Axon-*-macos-aarch64.zip"):
         unpacked = BENCH / "candidates" / archive.stem
@@ -131,7 +133,8 @@ def builds(files):
         checks[f"{version} notarized"] = (code == 0 and "Notarized Developer ID" in assessed) or assessed
         checks[f"{version} higher than 0.4.1"] = number(version) > [0, 4, 1]
     found.sort(key=lambda build: number(build["version"]))
-    checks["two versions"] = len({build["version"] for build in found}) == len(found) == 2
+    OURS[:] = [build["app"] for build in found]
+    checks[f"{count} versions"] = len({build["version"] for build in found}) == len(found) == count
     ok = b.verdict("0-builds", all(value is True for value in checks.values()), checks=checks,
                    builds=[{k: str(v) for k, v in build.items()} for build in found])
     return found if ok else None
@@ -212,10 +215,8 @@ def refusals(old, new):
     feed, work = Feed(), BENCH / "refusals"
     shutil.rmtree(work, ignore_errors=True)
     app = work / "installed/Axon.app"
-    env = {**os.environ, FEED: feed.url}
-    if "AXON_BENCH_DIR" in os.environ:
-        # The one file the command writes outside the bundle is its lock, in the user's Library.
-        env["CFFIXED_USER_HOME"] = str(BENCH / "home")
+    # The one file the command writes outside the bundle is its lock, in the user's Library.
+    env = {**os.environ, FEED: feed.url, "CFFIXED_USER_HOME": str(BENCH / "home")}
 
     def fresh():
         shutil.rmtree(app.parent, ignore_errors=True)
@@ -318,30 +319,70 @@ def not_ours():
             "besideInPlace": sorted(path.name for path in IN_PLACE.parent.iterdir()) if IN_PLACE.parent.exists() else None}
 
 
+def is_ours(app):
+    """Whether it is one of the bench's builds, byte for byte. Everything that places one there does it in one step, so an
+    unfinished copy is never at that path."""
+    return not app.is_symlink() and any(same(build, app) is True for build in OURS)
+
+
 def remove_in_place():
-    """The one way this bench takes that bundle away again, proven before anything depends on it."""
-    if not IN_PLACE.exists():
+    """The one way this bench takes that bundle away again, proven before anything depends on it. Whatever else is there
+    belongs to someone, and stays."""
+    if not os.path.lexists(IN_PLACE):
         return True
     aside = BENCH / "removed" / f"in-place-{time.time_ns()}"
     aside.parent.mkdir(exist_ok=True)
+    if not is_ours(IN_PLACE):
+        b.say("in-place-left-alone", why="it is not one of this bench's builds", path=str(IN_PLACE))
+        return False
     try:
-        shutil.move(str(IN_PLACE), str(aside))
+        IN_PLACE.rename(aside)
+        # What was moved is what had to be ours. It can have been exchanged since it was looked at.
+        if not is_ours(aside):
+            aside.rename(IN_PLACE)
+            b.say("in-place-put-back", why="it is not one of this bench's builds", path=str(IN_PLACE))
     except OSError as error:
-        b.say("in-place-removal-error", error=repr(error), removed=not IN_PLACE.exists())
-    return not IN_PLACE.exists()
+        b.say("in-place-removal-error", error=repr(error), removed=not os.path.lexists(IN_PLACE), aside=str(aside))
+    return not os.path.lexists(IN_PLACE)
 
 
 def put_in_place(build):
+    """In one step, and never over something."""
     IN_PLACE.parent.mkdir(exist_ok=True)
-    return b.sh("/usr/bin/ditto", build["app"], IN_PLACE)
+    staging = IN_PLACE.parent / f".axon-bench-{time.time_ns()}"
+    staging.mkdir()
+    copied = b.sh("/usr/bin/ditto", build["app"], staging / "Axon.app")
+    if copied[0] == 0 and not os.path.lexists(IN_PLACE):
+        (staging / "Axon.app").rename(IN_PLACE)
+        staging.rmdir()
+        return copied
+    shutil.rmtree(staging)
+    return copied if copied[0] else (1, f"something is at {IN_PLACE}")
+
+
+def still_free():
+    """Asked last before the first change, because the checks were minutes ago."""
+    return b.verdict("0-still-nothing-in-place", not os.path.lexists(IN_PLACE), path=str(IN_PLACE))
+
+
+def clear_staging(beside):
+    """An updater or installer that was killed leaves its staging folder. `beside` names what was there before the run."""
+    (BENCH / "removed").mkdir(exist_ok=True)
+    for path in IN_PLACE.parent.glob(".axon-*"):
+        if path.name not in (beside or []):
+            shutil.move(str(path), str(BENCH / "removed" / f"{path.name}-{time.time_ns()}"))
 
 
 def can_remove(old, new):
     """macOS can refuse to let a program change an app bundle it did not create. So the updater places one here, with
-    nothing registered from it, and the restore's own removal has to work on that."""
-    feed = Feed()
+    nothing registered from it, and the restore's own removal has to work on that. Called when the backup is made and the
+    restore is certain to follow, because this is the first change to the Mac."""
+    feed, made_folder = Feed(), not IN_PLACE.parent.exists()
     feed.offer(new["version"], new["zip"])
     placed = put_in_place(old)
+    if placed[0]:
+        feed.server.shutdown()
+        return b.verdict("1-can-remove-what-the-updater-placed", False, placed=placed)
     code, out = b.sh(b.cli_of(IN_PLACE), "update", "install", env={**os.environ, FEED: feed.url})
     feed.server.shutdown()
     updated = same(new["app"], IN_PLACE)
@@ -349,6 +390,8 @@ def can_remove(old, new):
     b.verdict("1-status-names-what-is-not-running", f"Not yet running:  {new['version']} at {IN_PLACE}" in status
               and f"{b.cli_of(IN_PLACE)} daemon install" in status, status=status.splitlines()[:4])
     gone = remove_in_place()
+    if made_folder and gone:
+        IN_PLACE.parent.rmdir()  # so that what comes next finds the Mac as it was
     return b.verdict("1-can-remove-what-the-updater-placed", placed[0] == code == 0 and updated is True and gone,
                      placed=placed, exit=code, printed=out.splitlines(), updated=updated, gone=gone)
 
@@ -420,8 +463,9 @@ def menu_refuses(step, app, old, version, expected, may_be_withheld=False):
                      textRead=read, textWithheld=withheld, commandSaid=command_said)
 
 
-def menu_updates(step, feed, app, target, new, before_rows):
-    """The menu of the older build installs the newer one and hands over to launchd."""
+def menu_updates(step, feed, app, target, new, before_rows, finisher=None):
+    """The menu of the older build installs the newer one and hands over to launchd. Axon ends at `target`. launchd is
+    told to run the command in `finisher`, for an older build that places the newer one somewhere else first."""
     feed.offer(new["version"], new["zip"], seconds=6)
     original, was = t.plists(), {label: b.job(label).get("pid") for label in t.JOBS}
     log = LOGS / "updater.out.log"
@@ -459,9 +503,11 @@ def menu_updates(step, feed, app, target, new, before_rows):
     printed = printed_since(log, logged)
     percents = {found[1] for item in shown if (found := re.match(rf"Downloading {re.escape(new['version'])}\.\.\. (\d+)%", item))}
     b.verdict(f"{step}-menu-shows-progress", len(percents) > 1, shown=shown, pressed=pressed)
+    # The finished record has to name the command. The sightings of it running can be missed, so they only corroborate.
+    told = str(b.cli_of(finisher or target))
     b.verdict(f"{step}-launchd-finished-it", finished is not None and finished.get("last exit code") == "0" and finished.get("runs") == "1"
-              and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed)
-              and all(s["launchdProgram"] == str(b.cli_of(target)) for s in sightings),
+              and finished.get("program") == told and all(s["launchdProgram"] == told for s in sightings)
+              and not plist.exists() and any(line.startswith("daemon ready (pid ") for line in printed),
               sightings=sightings, jobAsItEnded=finished, plistLeft=plist.exists(), log=printed)
     now, placed = t.plists(), same(new["app"], target)
     b.verdict(f"{step}-the-new-bytes-are-there", placed is True and not quarantined(target) and not leftovers(target.parent)
@@ -546,8 +592,7 @@ def versioned_leg(feed, old, new, before_rows):
 
 def in_place_leg(feed, old, new, before_rows):
     link = os.readlink(LINK)
-    put_in_place(old)
-    if not register("6-old", IN_PLACE, old, before_rows):
+    if not b.verdict("6-put-in-place", (placed := put_in_place(old))[0] == 0, placed=placed) or not register("6-old", IN_PLACE, old, before_rows):
         return
     menu_updates("7", feed, IN_PLACE, IN_PLACE, new, before_rows)
     b.verdict("7-link-left-alone", os.readlink(LINK) == link, link=os.readlink(LINK))
@@ -555,7 +600,7 @@ def in_place_leg(feed, old, new, before_rows):
 
 def app_management(start, end):
     """macOS asks this service whether a program may change another app. Denied, it can show only a passing banner, so the
-    log is asked as well as the screen."""
+    log is asked as well as the screen. Returns every such request, whoever made it."""
     t.privacy_log(start, end)
     groups = {}
     for line in (BENCH / "private/tcc-log-candidate.ndjson").read_text().splitlines():
@@ -569,14 +614,16 @@ def app_management(start, end):
     axons = [text for text in asked if "com.bleugreen.axon" in text or "bin/axon" in text]
     b.verdict("8-app-management-never-refused-axon", not any("authValue=0" in text for text in axons),
               requests=len(asked), aboutAxon=[text[:600] for text in axons[:5]])
+    return asked
 
 
-def restore(facts, link, made_folder):
+def restore(facts, link, made_folder, beside):
     forget_feed()
     attempt(note_open_dialog)
     t.restore(facts, link)
     # Last, when nothing is registered from it any more.
     gone = remove_in_place()
+    attempt(clear_staging, beside)
     if made_folder and gone:
         try:
             IN_PLACE.parent.rmdir()
@@ -591,24 +638,23 @@ def go(facts, old, new):
     if not b.can_load_jobs():
         return
     made_folder, others = not IN_PLACE.parent.exists(), not_ours()
-    if not can_remove(old, new):
-        b.say("stopped", why="nothing is registered from there, but look at whether it is still there", path=str(IN_PLACE), present=IN_PLACE.exists())
-        return
     saved, link = t.save()
     if not saved:
         print("the backup is not identical; nothing was changed", flush=True)
         return
     before, feed = b.tcc("tcc-before"), Feed()
+    if not still_free():
+        return
     try:
         start = time.strftime("%Y-%m-%d %H:%M:%S")
-        if serve_updates(feed) and versioned_leg(feed, old, new, before):
+        if can_remove(old, new) and serve_updates(feed) and versioned_leg(feed, old, new, before):
             in_place_leg(feed, old, new, before)
         time.sleep(3)
         app_management(start, time.strftime("%Y-%m-%d %H:%M:%S"))
     except Exception as error:
         b.verdict("run-error", False, error=repr(error))
     finally:
-        restore(facts, link, made_folder)
+        restore(facts, link, made_folder, others["besideInPlace"])
         b.verdict("9-other-copies-and-apps-untouched", not_ours() == others, before=others, after=not_ours())
     t.settled(facts["app"], b.PUBLISHED_MAIN, "9", before, "tcc-after")
 
