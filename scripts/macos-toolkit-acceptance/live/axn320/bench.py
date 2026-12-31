@@ -88,13 +88,20 @@ def desktop_feed():
     return found[1] if found else ""
 
 
+def feed_job(url):
+    """The plist of the job that names the feed, or clears it for "". Written once, so that clearing needs no room on disk."""
+    plist = BENCH / f"{LAUNCHCTL}.{'set' if url else 'clear'}.plist"
+    action = ["setenv", FEED, url] if url else ["unsetenv", FEED]
+    content = plistlib.dumps({"Label": LAUNCHCTL, "ProgramArguments": ["/bin/launchctl", *action], "RunAtLoad": True})
+    if not plist.exists() or plist.read_bytes() != content:
+        plist.write_bytes(content)
+    return plist
+
+
 def set_desktop_feed(url):
     """Names the feed to the desktop session, or clears it for "". A job in that session runs launchctl, because
     launchctl changes the domain it is run from. Returns whether launchd now says so, and what happened."""
-    plist = BENCH / f"{LAUNCHCTL}.plist"
-    action = ["setenv", FEED, url] if url else ["unsetenv", FEED]
-    plist.write_bytes(plistlib.dumps({"Label": LAUNCHCTL, "ProgramArguments": ["/bin/launchctl", *action], "RunAtLoad": True}))
-    loaded = b.sh("/bin/launchctl", "bootstrap", b.DOMAIN, plist)
+    loaded = b.sh("/bin/launchctl", "bootstrap", b.DOMAIN, feed_job(url))
     ended = b.wait_for(lambda: (job := b.job(LAUNCHCTL)).get("last exit code", "").split(":")[0].isdigit() and job, 10) if loaded[0] == 0 else None
     unloaded = b.sh("/bin/launchctl", "bootout", f"{b.DOMAIN}/{LAUNCHCTL}")
     now = desktop_feed()
@@ -470,20 +477,34 @@ def menu_updates(step, feed, app, target, new, before_rows):
 
 def serve_updates(feed):
     """Tells launchd, and so every menu it starts from here on, where to look."""
+    feed_job("")
     named, how = set_desktop_feed(feed.url)
     return b.verdict("2-feed-named", named, url=feed.url, **how)
 
 
+def attempt(action, *arguments, **fields):
+    """For whatever comes before the installs are put back: nothing it raises may stop that, not even a transcript that
+    cannot be written. Returns the result, or the exception."""
+    try:
+        return action(*arguments, **fields)
+    except Exception as error:
+        return error
+
+
 def forget_feed():
-    """Never raises, because putting the installs back comes after it. `9-nothing-left-behind` judges the outcome."""
+    """Never raises. `9-nothing-left-behind` judges the outcome."""
     for _ in range(3):
-        try:
-            cleared, how = set_desktop_feed("")
-        except Exception as error:
-            cleared, how = False, {"error": repr(error)}
-        b.say("9-feed-forgotten", cleared=cleared, **how)
+        outcome = attempt(set_desktop_feed, "")
+        cleared, how = (False, {"error": repr(outcome)}) if isinstance(outcome, Exception) else outcome
+        attempt(b.say, "9-feed-forgotten", cleared=cleared, **how)
         if cleared:
             return
+
+
+def note_open_dialog():
+    if open_dialog := dialog():
+        # Ours, not macOS's: a confirmation the run stopped in front of.
+        b.say("9-menu-dialog-left-open", dialog=open_dialog)
 
 
 def register(step, app, build, before_rows):
@@ -552,9 +573,7 @@ def app_management(start, end):
 
 def restore(facts, link, made_folder):
     forget_feed()
-    if open_dialog := dialog():
-        # Ours, not macOS's: a confirmation the run stopped in front of.
-        b.say("9-menu-dialog-left-open", dialog=open_dialog)
+    attempt(note_open_dialog)
     t.restore(facts, link)
     # Last, when nothing is registered from it any more.
     gone = remove_in_place()
