@@ -1904,7 +1904,7 @@ mod tests {
         observed.app.windows[0].title = Some(PHONE.into());
         let mut registry = SemanticNameRegistry::default();
         let names = registry.register(&observed, SemanticRegistrationCoverage::Complete);
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 3, "the window, the code and the button");
         for name in &names[1..] {
             let target = target("App", name.name.clone());
             let (handle, resolution) = registry
@@ -1916,7 +1916,7 @@ mod tests {
         }
 
         // The reasons still say which texts matched.
-        let button = target("App", names[4].name.clone());
+        let button = target("App", names[2].name.clone());
         let (_, resolution) = registry
             .resolve(&button, &observed)
             .into_rpc_result()
@@ -1941,7 +1941,7 @@ mod tests {
         let mut doubled = observed.clone();
         let list = &mut doubled.app.windows[0].root.children[0].children[0].children;
         list.extend(list.clone());
-        for index in [3, 4] {
+        for index in [1, 2] {
             let target = target("App", names[index].name.clone());
             let error = registry
                 .resolve(&target, &doubled)
@@ -1956,24 +1956,19 @@ mod tests {
 
     #[test]
     fn candidates_recorded_under_one_name_quote_only_shown_text() {
-        // Two unlabelled status items of one application both take its name.
-        let mut observed = snapshot("status", vec![]);
-        let item = |value: &str| Node {
+        let share = |value: &str| Node {
             value: Some(value.into()),
-            subrole: Some("AXMenuExtra".into()),
-            ..text("AXMenuBarItem", value)
+            ..button("Share", None)
         };
-        observed.app.menu_bars = vec![Node {
-            role: "AXExtrasMenuBar".into(),
-            children: vec![item("ada@example.com"), item("bob@example.com")],
-            ..empty_node()
-        }];
+        let mut observed = snapshot(
+            "shared",
+            vec![share("ada@example.com"), share("bob@example.com")],
+        );
+        observed.app.windows[0].title = Some("carol@example.com".into());
         let mut registry = SemanticNameRegistry::default();
         let names = registry.register(&observed, SemanticRegistrationCoverage::Complete);
-        let shared = names
-            .iter()
-            .find(|name| names.iter().filter(|other| other.name == name.name).count() == 2)
-            .expect("two status items share a name");
+        let shared = &names[1];
+        assert_eq!(shared.name, names[2].name);
         let error = registry
             .resolve(&target("App", shared.name.clone()), &observed)
             .into_rpc_result()
