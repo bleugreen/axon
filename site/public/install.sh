@@ -97,16 +97,73 @@ executable_file() {
   [ -f "$1" ] && [ -x "$1" ]
 }
 
-INSTALL_DIR="$HOME/.local/lib/axon/$VERSION"
-INSTALL_ROOT="$HOME/.local/lib/axon"
 BIN_DIR="$HOME/.local/bin"
 LINK_PATH="$BIN_DIR/axon"
-MARKER="$INSTALL_DIR/.axon-install-complete"
-CLI="$INSTALL_DIR/$RELATIVE_CLI"
+
+bundle_value() {
+  plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null
+}
+
+# Whether version $1 is newer than $2, as `axon update` orders them.
+newer() {
+  awk -v a="$1" -v b="$2" '
+    function release(v, i) { i = index(v, "-"); return i ? substr(v, 1, i - 1) : v }
+    function pre(v, i) { i = index(v, "-"); return i ? substr(v, i + 1) : "" }
+    BEGIN {
+      n = split(release(a), x, "."); m = split(release(b), y, ".")
+      for (i = 1; i <= n || i <= m; i++)
+        if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0)
+      p = pre(a); q = pre(b)
+      if (p == "" || q == "") exit !(p == "" && q != "")
+      n = split(p, x, "."); m = split(q, y, ".")
+      for (i = 1; i <= n && i <= m; i++) {
+        if (x[i] "" == y[i] "") continue
+        u = (x[i] ~ /^[0-9]+$/); w = (y[i] ~ /^[0-9]+$/)
+        if (u && w) exit !(x[i] + 0 > y[i] + 0)
+        if (u != w) exit !w
+        exit !(x[i] "" > y[i] "")
+      }
+      exit !(n > m)
+    }'
+}
 
 ALREADY_INSTALLED=0
-if [ -f "$MARKER" ] && executable_file "$CLI"; then
-  ALREADY_INSTALLED=1
+if [ "$OS" = macos ]; then
+  # One place for every version, replaced in place: macOS asks again about screen capture for an app at
+  # a new path.
+  INSTALL_DIR="$HOME/Applications"
+  APP="$INSTALL_DIR/Axon.app"
+  CLI="$INSTALL_DIR/$RELATIVE_CLI"
+  INSTALLED=""
+  [ ! -L "$APP" ] || fail "$APP is a link, not Axon itself; move it away and run this installer again. Nothing was changed"
+  if [ -e "$APP" ]; then
+    IDENTIFIER="$(bundle_value "$APP" CFBundleIdentifier)" || IDENTIFIER=""
+    [ "$IDENTIFIER" = com.bleugreen.axon ] || fail "$APP is not Axon; move it away and run this installer again. Nothing was changed"
+    INSTALLED="$(bundle_value "$APP" CFBundleShortVersionString)" || INSTALLED=""
+    if [ "$INSTALLED" = "$VERSION" ]; then
+      if executable_file "$CLI" && executable_file "$APP/Contents/MacOS/Axon"; then
+        ALREADY_INSTALLED=1
+      fi
+    elif [ -n "$INSTALLED" ] && newer "$INSTALLED" "$VERSION"; then
+      [ -n "${AXON_VERSION:-}" ] || fail "Axon $INSTALLED at $APP is newer than the latest release, $VERSION. Nothing was changed; to go back to it, set AXON_VERSION=$VERSION"
+      printf 'Going back from Axon %s to %s, which AXON_VERSION asks for.\n' "$INSTALLED" "$VERSION"
+    fi
+  fi
+  if [ "$ALREADY_INSTALLED" -eq 0 ]; then
+    WRITTEN_DIR="$INSTALL_DIR"
+    [ -e "$INSTALL_DIR" ] || WRITTEN_DIR="$HOME"
+    if [ ! -d "$WRITTEN_DIR" ] || [ ! -w "$WRITTEN_DIR" ]; then
+      fail "$WRITTEN_DIR is not a folder this user can write, so Axon cannot be installed at $APP. Nothing was changed"
+    fi
+  fi
+else
+  INSTALL_DIR="$HOME/.local/lib/axon/$VERSION"
+  INSTALL_ROOT="$HOME/.local/lib/axon"
+  MARKER="$INSTALL_DIR/.axon-install-complete"
+  CLI="$INSTALL_DIR/$RELATIVE_CLI"
+  if [ -f "$MARKER" ] && executable_file "$CLI"; then
+    ALREADY_INSTALLED=1
+  fi
 fi
 
 case "$ARCHIVE_KIND" in
@@ -121,12 +178,43 @@ else
   fail "neither shasum nor sha256sum was found; install one and run this installer again"
 fi
 
+TMP_DIR=""
+STAGING=""
+PREVIOUS=""
+MADE_INSTALL_DIR=0
+REGISTERING=0
+
+# macOS only: the replaced Axon takes its place again, unless the new one was registered.
+put_back() {
+  if [ -e "$APP" ]; then
+    mv "$APP" "$STAGING/refused" || return 1
+  fi
+  mv "$PREVIOUS" "$APP" || return 1
+  PREVIOUS=""
+  printf 'Axon %s was put back at %s.\n' "$INSTALLED" "$APP" >&2
+  if [ "$REGISTERING" -eq 1 ]; then
+    "$CLI" daemon install || printf 'It could not be registered; run: %s daemon install\n' "$CLI" >&2
+  fi
+}
+
+cleanup() {
+  [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
+  if [ -n "$PREVIOUS" ] && ! put_back; then
+    printf 'The Axon that was at %s could not be put back. It is safe at %s; move it there.\n' "$APP" "$PREVIOUS" >&2
+    return
+  fi
+  if [ -n "$STAGING" ] && ! rm -rf "$STAGING"; then
+    printf 'warning: could not remove the replaced copy in %s\n' "$STAGING" >&2
+  fi
+  if [ "$MADE_INSTALL_DIR" -eq 1 ]; then
+    rmdir "$INSTALL_DIR" 2>/dev/null || :
+  fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   TMP_DIR="$(mktemp -d 2>/dev/null)" || fail "could not create a temporary directory"
-  cleanup() {
-    rm -rf "$TMP_DIR"
-  }
-  trap cleanup EXIT HUP INT TERM
 
   ARCHIVE_PATH="$TMP_DIR/$ARCHIVE"
   CHECKSUM_PATH="$ARCHIVE_PATH.sha256"
@@ -170,18 +258,36 @@ if [ "$ALREADY_INSTALLED" -eq 0 ]; then
   fi
   executable_file "$SOURCE_DIR/$RELATIVE_CLI" || fail "$ARCHIVE did not contain the expected executable $RELATIVE_CLI"
 
-  STAGED_INSTALL="$INSTALL_DIR.installing"
-  rm -rf "$STAGED_INSTALL" || fail "could not clear incomplete staging directory $STAGED_INSTALL"
-  mkdir -p "$STAGED_INSTALL" || fail "could not create staging directory $STAGED_INSTALL"
-  cp -R "$SOURCE_DIR"/. "$STAGED_INSTALL"/ || fail "could not stage Axon beside permanent install directory $INSTALL_DIR"
-  executable_file "$STAGED_INSTALL/$RELATIVE_CLI" || fail "the staged CLI is not executable"
-  if [ -e "$INSTALL_DIR" ]; then
-    rm -rf "$INSTALL_DIR" || fail "could not replace incomplete install directory $INSTALL_DIR"
+  if [ "$OS" = macos ]; then
+    if [ ! -e "$INSTALL_DIR" ]; then
+      # -m sets the mode whatever the umask.
+      mkdir -m 755 "$INSTALL_DIR" || fail "could not create $INSTALL_DIR"
+      MADE_INSTALL_DIR=1
+    fi
+    # Beside the target, so that what follows are renames on one volume.
+    STAGING="$(mktemp -d "$INSTALL_DIR/.axon-install.XXXXXX")" || fail "could not create a staging directory in $INSTALL_DIR"
+    cp -R "$SOURCE_DIR/Axon.app" "$STAGING/Axon.app" || fail "could not stage Axon beside $APP"
+    executable_file "$STAGING/$RELATIVE_CLI" || fail "the staged CLI is not executable"
+    if [ -e "$APP" ]; then
+      mv "$APP" "$STAGING/previous" ||
+        fail "could not move the old Axon at $APP aside, so nothing was changed. If macOS says your terminal was prevented from modifying apps, allow it in System Settings -> Privacy & Security -> App Management and run this installer again"
+      PREVIOUS="$STAGING/previous"
+    fi
+    mv "$STAGING/Axon.app" "$APP" || fail "could not move the verified Axon to $APP"
+  else
+    STAGED_INSTALL="$INSTALL_DIR.installing"
+    rm -rf "$STAGED_INSTALL" || fail "could not clear incomplete staging directory $STAGED_INSTALL"
+    mkdir -p "$STAGED_INSTALL" || fail "could not create staging directory $STAGED_INSTALL"
+    cp -R "$SOURCE_DIR"/. "$STAGED_INSTALL"/ || fail "could not stage Axon beside permanent install directory $INSTALL_DIR"
+    executable_file "$STAGED_INSTALL/$RELATIVE_CLI" || fail "the staged CLI is not executable"
+    if [ -e "$INSTALL_DIR" ]; then
+      rm -rf "$INSTALL_DIR" || fail "could not replace incomplete install directory $INSTALL_DIR"
+    fi
+    mv "$STAGED_INSTALL" "$INSTALL_DIR" || fail "could not move the verified install into permanent path $INSTALL_DIR"
+    printf '%s\n' "$VERSION" > "$MARKER" || fail "could not write installation marker at $MARKER"
   fi
-  mv "$STAGED_INSTALL" "$INSTALL_DIR" || fail "could not move the verified install into permanent path $INSTALL_DIR"
-  printf '%s\n' "$VERSION" > "$MARKER" || fail "could not write installation marker at $MARKER"
 else
-  printf 'Axon %s is already installed at %s; reconciling daemon and PATH state.\n' "$VERSION" "$INSTALL_DIR"
+  printf 'Axon %s is already installed at %s; reconciling daemon and PATH state.\n' "$VERSION" "${APP:-$INSTALL_DIR}"
 fi
 
 mkdir -p "$BIN_DIR" || fail "could not create PATH directory $BIN_DIR"
@@ -202,10 +308,13 @@ else
 fi
 
 printf 'Registering the daemon from permanent path %s...\n' "$CLI"
+REGISTERING=1
 if ! "$CLI" daemon install; then
   [ "$OS" != linux ] || rm -f "$STAGED_CURRENT"
   fail "daemon registration failed; the stable client path was not changed"
 fi
+# Registered, so whatever it replaced is no longer needed.
+PREVIOUS=""
 if [ "$OS" = linux ]; then
   mv -fT "$STAGED_CURRENT" "$CURRENT_LINK" || fail "could not update stable install link $CURRENT_LINK"
 fi
@@ -222,4 +331,5 @@ printf "  claude mcp add axon -- '%s' mcp\n" "$CLIENT_CLI"
 printf "  codex mcp add axon -- '%s' mcp\n" "$CLIENT_CLI"
 if [ "$OS" = macos ]; then
   printf '\nApprove Axon.app in System Settings -> Privacy & Security -> Accessibility.\n'
+  printf 'macOS also asks once whether Axon may bypass the system private window picker; choose Allow.\n'
 fi

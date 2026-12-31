@@ -555,7 +555,7 @@ impl Lifecycle<'_> {
         }
         if removed {
             print(&format!(
-                "An MCP client or script that names a path in a removed folder has to name this one                  instead: {}",
+                "An MCP client or script that names a path in a removed folder has to name this one instead: {}",
                 cli.display()
             ));
         }
