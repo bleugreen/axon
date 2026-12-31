@@ -19,12 +19,12 @@ seconds. The Mac was put back exactly. `transcript-run1.jsonl` has both, one JSO
 
 - **From 0.5.0's version folder:** its own menu installed 0.5.1. launchd ran the finisher once, and it exited 0. That one
   process, 67595, was seen first as the command in the version folder and then as the one at the fixed path. The folders of
-  0.4.1, 0.5.0 and 0.5.1 were removed, and ten older ones without Axon's marker were left alone.
+  0.4.1, 0.5.0 and 0.5.1 were removed. Ten older ones, which are not finished installs with a marker and an `Axon.app`, were left alone.
 - **Every way after that ended at the fixed path**: the menu of 0.5.1, `install.sh` back to 0.5.0 from Terminal, the menu of
   that 0.5.0, and `install.sh` over ssh onto a Mac with no Axon installed by it.
 - **Permissions:** both grants held, and the same 121 privacy rows were there at every stage.
 - **Screen capture:** macOS recorded a capture from the fixed path at each of steps 4 to 8 and asked at none. It was not
-  expected to ask, because it had captured from there seven hours before. Its last alert for that path stayed at
+  expected to ask, because it had captured from there six hours before. Its last alert for that path stayed at
   2026-12-31 05:39:04 UTC, from axn/320's run 3.
 - **MCP clients:** the one started from 0.5.0's folder was still answered after that folder was deleted, and the one started
   through the link was still answered after its app was replaced.
