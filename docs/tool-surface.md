@@ -76,7 +76,7 @@ For tasks with a clear result, ask the agent to wait for it:
 
 When your agent looks at an app or waits for it to settle, Axon replaces text it recognizes
 as a credential, financial detail, or personal data with a marker such as
-`<redacted: auth-credential>`. In 0.5.0 text can still get through in these places:
+`<redacted: auth-credential>`. Text can still get through in these places:
 
 - `wait_for_value` returns the text that matched and the element's last observed text, with no
   exception for password fields.

@@ -102,8 +102,8 @@ npm install axon-cmd      # or: bun add axon-cmd
 uv add axon-cmd           # or: pip install axon-cmd
 ```
 
-Both packages have zero runtime dependencies and are versioned with the daemon, so `axon-cmd 0.5.0`
-is the client for Axon 0.5.0. Neither package installs or contains the daemon: Axon is a separate
+Both packages have zero runtime dependencies and are versioned with the daemon, so `axon-cmd 0.5.1`
+is the client for Axon 0.5.1. Neither package installs or contains the daemon: Axon is a separate
 install (see [Install Axon](install.md)) and has to be running, which is exactly what
 `Axon.connect()` confirms before it returns. The Python import name is `axon_cmd`, which is not the
 `axon` distribution on PyPI — that name belongs to an unrelated project.
