@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "axon-cmd"
-version = "0.5.0"
+version = "0.5.1"
 description = "Programmatic Python and TypeScript clients for sending commands to a local Axon daemon."
 readme = "README.md"
 requires-python = ">=3.11"

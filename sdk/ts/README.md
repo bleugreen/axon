@@ -20,7 +20,7 @@ bun add axon-cmd
 and running before any call succeeds — see [Install Axon](../../docs/install.md). `Axon.connect()`
 is where that is checked, and it throws there with a reason rather than at the first action.
 
-Versions track the daemon: `axon-cmd 0.5.0` is generated from the 0.5.0 tool surface and warns when
+Versions track the daemon: `axon-cmd 0.5.1` is generated from the 0.5.1 tool surface and warns when
 it connects to a daemon reporting something else. Pin the pair when reproducibility matters.
 
 The package has zero runtime dependencies, ships ESM with type declarations, and runs on Node 20+

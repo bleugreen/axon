@@ -45,7 +45,9 @@ signing identifier is `axon`, from its file name; no grant or update check depen
 The Homebrew cask installs the one app and links `Axon.app/Contents/Resources/bin/axon`.
 
 The archive layout and its consumers — `site/public/install.sh`, the tap cask written by
-`release.yml`, and the site's instructions — must ship in one release cut. `install.sh` accepts both
+`release.yml`, and the site's instructions — must ship in one release cut. The site deploys when `main`
+changes, so a change to `install.sh` is live at the merge, before any tag, and has to work with the
+release that is then the latest. `install.sh` accepts both
 this layout and the older `Axon-<version>/` directory holding the app, so a pinned `AXON_VERSION`
 still resolves.
 
@@ -416,6 +418,6 @@ it has a one-shot job in `gui/<uid>` run `launchctl setenv`.
 Where the update lands depends on the copy that asks. One at `~/Applications/Axon.app`, or anywhere else
 outside `~/.local/lib/axon`, is replaced in place. 0.5.0 and earlier in a version folder place the release
 in a folder beside their own, and the release's `daemon install` moves it to `~/Applications/Axon.app`.
-So qualify an update from both: the first raises macOS's screen-capture alert once on a Mac that has no
-recent capture from that path, and the second must not.
+So qualify an update from both: the move raises macOS's screen-capture alert once on a Mac that has no
+recent capture from that path, and the replacement in place must not.
 `scripts/macos-toolkit-acceptance/live/axn335/bench.py` does both, and runs `install.sh` too.
